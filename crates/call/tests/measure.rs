@@ -11,10 +11,13 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
-use connect_net::Connection;
-use support::{Loss, MS, Pair, SECOND, Shape, Time, talk};
+use connect_net::{Connection, MAX_MESSAGE_LEN, Rates};
+use support::{Loss, MS, Pair, SECOND, Shape, Talk, Time, talk};
 
 fn from_env(name: &str, default: u64) -> u64 {
     std::env::var(name)
@@ -48,7 +51,7 @@ async fn stream(
     granted: bool,
     mut change: impl FnMut(&Pair, f64),
 ) -> Flow {
-    let control = granted.then(|| pair.a.start_media().unwrap());
+    let mut control = granted.then(|| pair.a.start_media().unwrap());
     let start = Instant::now();
     let end = start + Duration::from_secs(seconds);
     let receive = async |conn: &Connection| {
@@ -72,8 +75,12 @@ async fn stream(
         while Instant::now() < end {
             let elapsed = start.elapsed().as_secs_f64();
             change(pair, elapsed);
-            if let Some(control) = &control {
-                control.set_rate((mbits * 1.5e6) as u64);
+            if let Some(control) = &mut control {
+                control.set_rates(Rates {
+                    alone: (mbits * 1.5e6) as u64,
+                    shared: (mbits * 1.5e6) as u64,
+                    messages: 0,
+                });
             }
             while (sent as f64) < elapsed * mbits * 1e6 / 8.0 / DATAGRAM as f64 {
                 let mut datagram = vec![0; DATAGRAM];
@@ -221,5 +228,97 @@ async fn calls() {
             println!("{name}, seed {seed}:\n  {audio:.3?}\n  {video:.3?}");
             assert_eq!(talk.at_b.damaged, 0);
         }
+    }
+}
+
+/// Prints what `b` heard and saw in some periods, in seconds.
+fn show(name: &str, talk: &Talk, periods: &[(&str, Time, Time)]) {
+    println!("{name}");
+    for (label, from, to) in periods {
+        let audio = talk.at_b.audio(from * SECOND, to * SECOND, 0);
+        let video = talk.at_b.video(from * SECOND, to * SECOND, 0);
+        println!("  {label}:\n    {audio:.3?}\n    {video:.3?}");
+    }
+    assert_eq!(talk.at_b.damaged, 0);
+}
+
+/// Networks that change during the call.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "takes a minute"]
+async fn changes() {
+    let pause = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+    let bandwidth = async {
+        let pair = Pair::new(1, &[Shape::new(8.0, 60)]).await;
+        let change = async {
+            pause(15).await;
+            pair.paths[0].reshape(Shape::new(1.0, 60));
+            pause(12).await;
+            pair.paths[0].reshape(Shape::new(8.0, 60));
+        };
+        let call = talk(&pair.a, &pair.b, false, Duration::from_secs(41));
+        let (talk, ()) = tokio::join!(call, change);
+        pair.close().await;
+        talk
+    };
+    let outage = async {
+        let shape = Shape::new(8.0, 60);
+        let pair = Pair::new(2, &[shape]).await;
+        let change = async {
+            pause(10).await;
+            pair.paths[0].reshape(shape.down());
+            pause(3).await;
+            pair.paths[0].reshape(shape);
+        };
+        let call = talk(&pair.a, &pair.b, false, Duration::from_secs(21));
+        let (talk, ()) = tokio::join!(call, change);
+        pair.close().await;
+        talk
+    };
+    let (bandwidth, outage) = tokio::join!(bandwidth, outage);
+    let periods = [("the drop", 14, 20), ("narrow", 20, 27), ("again", 35, 40)];
+    show("8 to 1 to 8 Mbit/s", &bandwidth, &periods);
+    let periods = [("sound after", 13, 20), ("all", 9, 20)];
+    show("3 s without network", &outage, &periods);
+}
+
+/// Files sent during a call on the same connection.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "takes a minute"]
+async fn files() {
+    let runs = [10.0, 3.0, 0.5, 0.2].into_iter().flat_map(|mbits| {
+        [false, true].map(move |transfer| async move {
+            let shape = Shape::new(mbits, 60);
+            let pair = Pair::new(1, &[shape]).await;
+            let message = vec![7; MAX_MESSAGE_LEN];
+            let received = AtomicUsize::new(0);
+            let file = async {
+                let send = async { while pair.a.send_message(&message).await.is_ok() {} };
+                let receive = async {
+                    while let Ok(message) = pair.b.recv_message().await {
+                        received.fetch_add(message.len(), Ordering::Relaxed);
+                    }
+                };
+                if transfer {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    tokio::join!(send, receive);
+                }
+                std::future::pending::<()>().await;
+            };
+            let call = talk(&pair.a, &pair.b, false, Duration::from_secs(41));
+            let talk = tokio::select! {
+                talk = call => talk,
+                () = file => unreachable!(),
+            };
+            let all = pair.paths[0].delivered(0, 10 * SECOND);
+            pair.close().await;
+            let mbits_of_files = received.into_inner() as f64 * 8.0 / 36e6;
+            (mbits, transfer, talk, mbits_of_files, all)
+        })
+    });
+    for (mbits, transfer, talk, files, all) in join_all(runs).await {
+        let name = format!(
+            "{mbits} Mbit/s, files {transfer}: files got {files:.2} Mbit/s, everything {all:.2}"
+        );
+        show(&name, &talk, &[("steady", 15, 40)]);
     }
 }

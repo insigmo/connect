@@ -9,17 +9,21 @@ use connect_media::{
     AudioPlayout, Config, Event, MIN_DATAGRAM, PACE, PathKind, PushError, Session, Stats,
     VideoFrame,
 };
-use connect_net::{CloseReason, Connection, DatagramError, MediaControl, PathInfo};
+use connect_net::{CloseReason, Connection, DatagramError, MediaControl, PathInfo, Rates};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
     time::sleep_until,
 };
 
-/// Rate of everything on the connection, relative to the rate of the session.
-/// The part above [`PACE`] keeps QUIC from delaying the media when a timer is
-/// late, and lets messages through while the media uses its full rate.
-const TOTAL: f64 = PACE * 1.2;
+/// Limit for the connection relative to the rate of the session. The part above
+/// [`PACE`] keeps QUIC from delaying the media when a timer is late.
+const ALONE: f64 = PACE * 1.2;
+/// The same while messages or files are sent as well. Less than [`PACE`], because
+/// data that the connection had accepted before the call uses all that is left.
+const SHARED: f64 = 1.15;
+/// Share that messages and files get even if the call uses its full rate.
+const MESSAGES: f64 = 0.12;
 /// Datagrams given to QUIC in advance cover this time. Those that wait in the
 /// session instead can still be reordered, replaced or dropped.
 const QUEUE_TIME: f64 = 0.02;
@@ -141,12 +145,15 @@ impl Call {
             stop: Notify::new(),
             ended: watch::Sender::new(None),
         });
-        let driver = Driver {
+        let mut driver = Driver {
             shared: shared.clone(),
             conn,
             control,
             marks: 0,
         };
+        // Before anybody can queue a file at the rate of a connection without
+        // a call.
+        driver.step();
         Ok(Self {
             shared,
             driver: Some(tokio::spawn(driver.run(path))),
@@ -379,11 +386,15 @@ impl Driver {
             clippy::cast_sign_loss,
             reason = "positive and far below 2^53"
         )]
-        let (total, queue) = (
-            (target * TOTAL) as u64,
+        let (rates, queue) = (
+            Rates {
+                alone: (target * ALONE) as u64,
+                shared: (target * SHARED) as u64,
+                messages: session.spare_bitrate().max(target * MESSAGES) as u64,
+            },
             (target / 8.0 * QUEUE_TIME) as usize,
         );
-        self.control.set_rate(total);
+        self.control.set_rates(rates);
 
         let mut held_back = false;
         loop {

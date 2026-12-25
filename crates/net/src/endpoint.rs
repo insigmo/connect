@@ -192,7 +192,7 @@ impl From<IrohConnectError> for ConnectError {
 /// notice only after a timeout that the device is gone.
 #[derive(Clone)]
 pub struct Endpoint {
-    inner: iroh::Endpoint,
+    pub(crate) inner: iroh::Endpoint,
     node: NodeId,
     record: Arc<[u8]>,
     has_relays: bool,

@@ -10,9 +10,8 @@ mod support;
 use std::{net::Ipv4Addr, time::Duration};
 
 use connect_call::{Call, EndReason, StartError, media, media::PathKind};
-use connect_net::{CloseReason, MAX_MESSAGE_LEN, Relays};
-use iroh_relay::server::{RelayConfig, Server, ServerConfig};
-use support::{Loss, Pair, SECOND, Shape, endpoint, join, talk};
+use connect_net::{CloseReason, MAX_MESSAGE_LEN, Rates};
+use support::{Loss, Pair, SECOND, Shape, endpoint, join, relay, talk};
 use tokio::time::timeout;
 
 const SOON: Duration = Duration::from_secs(10);
@@ -22,13 +21,17 @@ const SOON: Duration = Duration::from_secs(10);
 async fn withheld(granted: bool) -> f64 {
     let shape = Shape::new(50.0, 40).loss(Loss::Random(0.05));
     let pair = Pair::new(1, &[shape]).await;
-    let control = granted.then(|| pair.a.start_media().unwrap());
+    let mut control = granted.then(|| pair.a.start_media().unwrap());
     let before = pair.a.datagrams_sent();
     let start = std::time::Instant::now();
     let mut queued = 0_u32;
     while start.elapsed() < Duration::from_secs(6) {
-        if let Some(control) = &control {
-            control.set_rate(6_000_000);
+        if let Some(control) = &mut control {
+            control.set_rates(Rates {
+                alone: 6_000_000,
+                shared: 6_000_000,
+                messages: 0,
+            });
         }
         // 4 Mbit/s.
         while f64::from(queued) < start.elapsed().as_secs_f64() * 455.0 {
@@ -75,6 +78,7 @@ async fn sound_and_video_get_through_loss_in_both_directions() {
 async fn messages_pass_during_a_call_without_silencing_it() {
     let pair = Pair::new(3, &[Shape::new(6.0, 40)]).await;
     let message = vec![7; MAX_MESSAGE_LEN];
+    // Begins before the call, which finds the connection busy.
     let transfer = async {
         let send = async {
             for _ in 0..4 {
@@ -91,7 +95,7 @@ async fn messages_pass_during_a_call_without_silencing_it() {
         started.elapsed()
     };
     let call = talk(&pair.a, &pair.b, false, Duration::from_secs(9));
-    let (talk, took) = tokio::join!(call, timeout(4 * SOON, transfer));
+    let (took, talk) = tokio::join!(timeout(4 * SOON, transfer), call);
     let audio = talk.at_b.audio(SECOND, 8 * SECOND, 0);
     println!("1 MiB took {:?}\n{audio:.2?}", took.unwrap());
     assert!(audio.delivered > 0.9, "{audio:?}");
@@ -118,16 +122,6 @@ async fn a_call_follows_a_narrower_path() {
     assert_eq!(talk.at_b.damaged, 0);
     assert!(video.frames > 30, "{video:?}");
     pair.close().await;
-}
-
-/// A relay without encryption of its own, for which no certificate is needed.
-async fn relay() -> (Server, Relays) {
-    let mut config = ServerConfig::default();
-    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
-    let server = Server::spawn(config).await.unwrap();
-    let url = format!("http://{}", server.http_addr().unwrap());
-    let relays = Relays::Urls(vec![url.parse().unwrap()]);
-    (server, relays)
 }
 
 #[tokio::test(flavor = "multi_thread")]

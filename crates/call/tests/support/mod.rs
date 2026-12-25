@@ -35,7 +35,9 @@ use connect_call::{
 };
 use connect_core::identity::{DeviceRecord, ProfileKey};
 use connect_net::{Config, Connection, DeviceKey, Endpoint, PeerAddress, Relays};
+use iroh_relay::server::{RelayConfig, Server, ServerConfig};
 
+#[allow(unused_imports, reason = "not every test uses everything")]
 pub use link::{Link, Loss, MS, SECOND, Shape, Time};
 
 /// Added to every packet by UDP and IP.
@@ -164,6 +166,16 @@ pub async fn endpoint(bind: SocketAddr, relays: Relays) -> Endpoint {
         ..Config::new(relays)
     };
     Endpoint::bind(key, &record, config).await.unwrap()
+}
+
+/// A relay without encryption of its own, for which no certificate is needed.
+pub async fn relay() -> (Server, Relays) {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let server = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", server.http_addr().unwrap());
+    let relays = Relays::Urls(vec![url.parse().unwrap()]);
+    (server, relays)
 }
 
 /// Two connected devices, `a` being the dialer.

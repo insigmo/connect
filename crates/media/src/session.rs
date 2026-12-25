@@ -306,6 +306,18 @@ impl Session {
         self.rate.target()
     }
 
+    /// Part of the target rate that this side does not use and does not miss, in
+    /// bits per second. Other data may have it. Zero while the user wants to
+    /// send video but the rate is too low for it.
+    #[must_use]
+    pub fn spare_bitrate(&self) -> f64 {
+        if self.video_enabled && !self.video_on() {
+            0.0
+        } else {
+            (self.rate.target() - self.sent.rate(self.now)).max(0.0)
+        }
+    }
+
     /// Sets the largest datagram that fits, limited to [`MIN_DATAGRAM`] and
     /// [`MAX_DATAGRAM`]. Datagrams already queued with a larger size are dropped.
     pub fn set_max_datagram(&mut self, len: usize) {

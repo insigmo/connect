@@ -1,4 +1,8 @@
-use std::{fmt, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use bytes::Bytes;
 use connect_core::identity::{DeviceRecord, NodeId, ProfileId};
@@ -9,6 +13,8 @@ use iroh::{
         SendDatagramError, SendStream, TransportErrorCode, VarInt, WriteError,
     },
 };
+
+use tokio::time::sleep;
 
 use crate::media::{MediaControl, Shared};
 
@@ -247,7 +253,7 @@ impl Connection {
     ///
     /// Returns when the message is queued, which is no proof of delivery:
     /// closing the connection right after discards it. Waits while the peer has
-    /// too many unread messages. If the call is cancelled, the peer drops the
+    /// too many unread messages, and during a call for its turn. If the call is cancelled, the peer drops the
     /// partial message.
     ///
     /// # Errors
@@ -261,7 +267,19 @@ impl Connection {
             });
         }
         let mut stream = self.inner.open_uni().await?;
-        write_frame(&mut stream, message).await
+        write_len(&mut stream, message.len()).await?;
+        let mut rest = message;
+        while !rest.is_empty() {
+            match self.media.admit(rest.len(), Instant::now()) {
+                Ok(admitted) => {
+                    let (piece, later) = rest.split_at(admitted.min(rest.len()));
+                    stream.write_all(piece).await?;
+                    rest = later;
+                }
+                Err(wait) => sleep(wait).await,
+            }
+        }
+        stream.finish().map_err(|_| MessageError::Incomplete)
     }
 
     /// Waits for the next message. Messages arrive in the order in which the
@@ -341,7 +359,7 @@ impl Connection {
     /// exists.
     #[must_use]
     pub fn start_media(&self) -> Option<MediaControl> {
-        MediaControl::new(&self.media)
+        MediaControl::new(&self.media, &self.inner)
     }
 
     /// The path in use now. `None` for a moment while no path is selected, and
@@ -422,11 +440,15 @@ pub(crate) async fn write_part(
     stream: &mut SendStream,
     payload: &[u8],
 ) -> Result<(), MessageError> {
-    let len = u32::try_from(payload.len()).map_err(|_| MessageError::TooLarge {
+    write_len(stream, payload.len()).await?;
+    Ok(stream.write_all(payload).await?)
+}
+
+async fn write_len(stream: &mut SendStream, len: usize) -> Result<(), MessageError> {
+    let len = u32::try_from(len).map_err(|_| MessageError::TooLarge {
         max: MAX_MESSAGE_LEN,
     })?;
-    stream.write_all(&len.to_be_bytes()).await?;
-    Ok(stream.write_all(payload).await?)
+    Ok(stream.write_all(&len.to_be_bytes()).await?)
 }
 
 /// Reads what [`write_frame`] wrote, including the end of the stream.
