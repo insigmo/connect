@@ -6,8 +6,8 @@
 //! cargo test -p connect-call --test measure -- --ignored --nocapture --test-threads 1
 //! ```
 //!
-//! `SEEDS` and `SECONDS` in the environment change the number of runs and the
-//! measured time of each call.
+//! In the environment, `SECONDS` changes the measured time, `SEEDS` the number of
+//! runs of `calls` and `SEED` its first random number.
 
 mod support;
 
@@ -212,7 +212,8 @@ async fn calls() {
             random(10.0, 300, 0.01).jitter(15 * MS),
         ),
     ];
-    for seed in 1..=seeds {
+    let first = from_env("SEED", 1);
+    for seed in first..first + seeds {
         let runs = cases.iter().map(async |(name, shape)| {
             let pair = Pair::new(seed, &[*shape]).await;
             let length = settle + SECOND * (seconds + 1) as Time;
