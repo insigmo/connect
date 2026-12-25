@@ -3,7 +3,11 @@
 //! relay has a self-signed certificate.
 
 use std::{
-    net::{Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -17,12 +21,12 @@ use iroh::{
     test_utils::run_relay_server,
     tls::CaTlsConfig,
 };
-use tokio::time::timeout;
+use tokio::{net::UdpSocket, time::timeout};
 
 use crate::{
     ALPN, BindError, CloseReason, Config, ConnectError, Connection, DatagramError, DeviceKey,
     Endpoint, InvalidAddress, MAX_ADDRESS_TEXT_LEN, MAX_MESSAGE_LEN, MessageError, PathKind, Paths,
-    PeerAddress, RelayUrl, Relays, connection::write_frame, key,
+    PeerAddress, Rates, RelayState, RelayUrl, Relays, connection::write_frame, key,
 };
 
 const SOON: Duration = Duration::from_secs(10);
@@ -237,6 +241,57 @@ async fn datagrams_arrive() {
 }
 
 #[tokio::test]
+async fn a_call_controls_the_rate_and_gives_messages_the_smaller_one() {
+    const ALONE: u64 = 8_000_000;
+    const SHARED: u64 = 4_000_000;
+    const RATES: Rates = Rates {
+        alone: ALONE,
+        shared: SHARED,
+        messages: 1_000_000,
+    };
+    let (a, _) = start_direct().await;
+    let (b, _) = start_direct().await;
+    let (at_a, at_b) = connect_pair(&a, &b).await;
+    let granted = || {
+        let path = at_a.inner.paths().iter().next().unwrap().id();
+        let state = at_a.inner.congestion_state(path).unwrap();
+        state.metrics().pacing_rate.map(|rate| rate * 8)
+    };
+    assert_eq!(granted(), None);
+
+    let mut control = at_a.start_media().unwrap();
+    assert!(at_a.start_media().is_none(), "one call at a time");
+    timeout(SOON, async {
+        // First it makes sure that no message from before is on its way.
+        while granted().is_none() {
+            control.set_rates(RATES);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(granted(), Some(ALONE));
+    at_a.send_message(b"a file").await.unwrap();
+    assert_eq!(at_b.recv_message().await.unwrap(), b"a file");
+    control.set_rates(RATES);
+    assert_eq!(granted(), Some(SHARED));
+    timeout(SOON, async {
+        while granted() != Some(ALONE) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            control.set_rates(RATES);
+        }
+    })
+    .await
+    .expect("the transfer is over");
+
+    drop(control);
+    assert_eq!(granted(), None);
+    assert!(at_a.start_media().is_some());
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
 async fn listener_refuses_a_record_of_another_device() {
     let error = answer_to(
         async |_, stream| {
@@ -443,6 +498,44 @@ async fn closing_is_seen_by_everyone_waiting() {
 }
 
 #[tokio::test]
+async fn a_false_relay_is_told_from_a_silent_one() {
+    let (_, url, _relay) = run_relay_server().await.unwrap();
+    // The certificate of this relay comes from no known authority, as that of a
+    // filter which answers in the name of the relay.
+    let key = DeviceKey::generate();
+    let record = record_for(key.node_id());
+    let endpoint = Endpoint::bind(key, &record, config(Relays::Urls(vec![url.clone()])))
+        .await
+        .unwrap();
+    timeout(SOON, async {
+        while endpoint.relay_state() == RelayState::NoAnswer {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(endpoint.relay_state(), RelayState::NotGenuine);
+    endpoint.close().await;
+
+    let unused = std::net::TcpListener::bind(loopback()).unwrap();
+    let nobody = format!("https://{}", unused.local_addr().unwrap());
+    drop(unused);
+    let silent = Relays::Urls(vec![nobody.parse().unwrap()]);
+    let (endpoint, _) = start(config(silent)).await;
+    assert!(!endpoint.wait_for_relay(Duration::from_millis(500)).await);
+    assert_eq!(endpoint.relay_state(), RelayState::NoAnswer);
+    endpoint.close().await;
+
+    let (endpoint, _) = start(config(Relays::Urls(vec![url]))).await;
+    assert!(endpoint.wait_for_relay(SOON).await);
+    assert_eq!(endpoint.relay_state(), RelayState::Connected);
+    endpoint.close().await;
+    let (endpoint, _) = start_direct().await;
+    assert_eq!(endpoint.relay_state(), RelayState::NotConfigured);
+    endpoint.close().await;
+}
+
+#[tokio::test]
 async fn relay_only_traffic_is_reported_as_relayed() {
     let (_, url, _relay) = run_relay_server().await.unwrap();
     let relay_only = || Config {
@@ -558,4 +651,77 @@ fn address_text_round_trips_and_bad_text_is_refused() {
     ] {
         assert_eq!(bad.parse::<PeerAddress>(), Err(InvalidAddress), "{bad}");
     }
+}
+
+/// Carries packets between an IPv4 and an IPv6 address until it is stopped.
+async fn forward(front: UdpSocket, listener: SocketAddr, alive: Arc<AtomicBool>) {
+    let rear = UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).await.unwrap();
+    let (mut there, mut back) = (vec![0; 2048], vec![0; 2048]);
+    let mut dialer = None;
+    loop {
+        // An error only means that an earlier packet found its port closed.
+        tokio::select! {
+            Ok((len, from)) = front.recv_from(&mut there) => {
+                dialer = Some(from);
+                if alive.load(Ordering::Relaxed) {
+                    let _ = rear.send_to(&there[..len], listener).await;
+                }
+            }
+            Ok((len, _)) = rear.recv_from(&mut back) => {
+                if let Some(dialer) = dialer && alive.load(Ordering::Relaxed) {
+                    let _ = front.send_to(&back[..len], dialer).await;
+                }
+            }
+        }
+    }
+}
+
+/// How long a connection stays on a direct path that died without a word, as
+/// when a phone leaves the Wi-Fi and the system does not say so.
+#[tokio::test]
+#[ignore = "a measurement that takes half a minute"]
+async fn time_until_a_dead_direct_path_is_left() {
+    let (_, url, _relay) = run_relay_server().await.unwrap();
+    let relays = Relays::Urls(vec![url]);
+    let (a, _) = start(config(relays.clone())).await;
+    let (b, _) = start(Config {
+        bind: vec![(Ipv6Addr::LOCALHOST, 0).into()],
+        ..config(relays)
+    })
+    .await;
+    assert!(a.wait_for_relay(SOON).await && b.wait_for_relay(SOON).await);
+    let front = UdpSocket::bind(loopback()).await.unwrap();
+    // The two have no common address family, so this is the only direct way.
+    b.inner.add_external_addr(front.local_addr().unwrap()).await;
+    let inside = b.inner.bound_sockets()[0];
+    let alive = Arc::new(AtomicBool::new(true));
+    let forwarder = tokio::spawn(forward(front, inside, alive.clone()));
+    let address = b.address().without_direct();
+    let (dialed, accepted) = tokio::join!(a.connect(&address), accept(&b));
+    let conns = [dialed.unwrap(), accepted.unwrap()];
+
+    let reach = async |conn: &Connection, kind| {
+        while conn.path().is_none_or(|path| path.kind != kind) {
+            // Traffic as in a call.
+            let _ = conn.send_datagram(&b"media"[..]);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let both = async |kind| {
+        let started = Instant::now();
+        let [a, b] = &conns;
+        let until = async |conn| {
+            reach(conn, kind).await;
+            started.elapsed()
+        };
+        tokio::join!(until(a), until(b))
+    };
+    timeout(SOON, both(PathKind::Direct)).await.unwrap();
+    alive.store(false, Ordering::Relaxed);
+    let left = timeout(SOON * 4, both(PathKind::Relay)).await;
+    println!("left the dead path after {left:?}");
+    left.unwrap();
+    forwarder.abort();
+    a.close().await;
+    b.close().await;
 }

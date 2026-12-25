@@ -13,7 +13,7 @@ use crate::{
     secrets::tests::Memory,
 };
 
-const LIMIT: Duration = Duration::from_secs(60);
+const LIMIT: Duration = Duration::from_mins(1);
 const TICK: Duration = Duration::from_millis(20);
 
 struct Computer {
@@ -412,7 +412,7 @@ async fn invites_are_shown_again_and_revoked() {
         Err(Code::BadInvite)
     );
     host.app.revoke_invite(&permanent.link).await.unwrap();
-    assert_eq!(host.app.invites().await.unwrap(), [once.clone()]);
+    assert_eq!(host.app.invites().await.unwrap(), [once]);
 
     let guest = Computer::new("Олег", &relays).await;
     guest

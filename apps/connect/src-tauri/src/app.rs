@@ -101,7 +101,7 @@ impl App {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set_status(&self, status: Status) {
+    pub(crate) fn set_status(&self, status: Status) {
         self.state().status = status;
         (self.report)(AppEvent::Status { status });
     }
@@ -249,22 +249,22 @@ impl App {
         // A locked messenger uses no network.
         while !messenger.is_locked() {
             if messenger.wait_for_relay(RELAY_PATIENCE).await {
-                let was_unreachable = self.network() == NetworkState::Unreachable;
+                let had_problem = self.network().is_problem();
                 self.set_network(NetworkState::Reachable);
-                if was_unreachable {
+                if had_problem {
                     // The pauses between attempts have grown in the meantime.
                     let _ = messenger.retry_now().await;
                 }
                 sleep(RELAY_PAUSE).await;
             } else if !messenger.is_locked() {
-                self.set_network(NetworkState::Unreachable);
+                self.set_network(NetworkState::of_failure(messenger.relay_state()));
             }
         }
     }
 
     /// Tries to reach everyone, because the user asked or the network is back.
     pub(crate) async fn retry_now(&self) -> Result<(), Code> {
-        if self.network() == NetworkState::Unreachable {
+        if self.network().is_problem() {
             self.set_network(NetworkState::Connecting);
         }
         self.state().last_retry = Some(Instant::now());

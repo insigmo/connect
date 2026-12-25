@@ -136,6 +136,19 @@ impl RateControl {
         self.target = start;
     }
 
+    /// A router marked datagrams instead of dropping them: the rate is too high.
+    pub fn marked(&mut self, now: Micros, rtt: Micros) {
+        if now - self.decreased_at < rtt + 200 * MS {
+            return;
+        }
+        self.decreased_at = now;
+        self.queue_at_decrease = self.standing;
+        self.startup = false;
+        self.trial = None;
+        self.capacity = Some(self.target);
+        self.lower_to(self.target * 0.85);
+    }
+
     pub fn update(&mut self, now: Micros, digest: &Digest, rtt: Micros) {
         self.losses.add(now, digest.losses);
         let elapsed = (now - self.updated_at).clamp(0, 200 * MS);
@@ -368,6 +381,19 @@ mod tests {
             let (control, _) = run(8e6, 20e6, loss, 30);
             assert!(control.target() > 7.9e6, "{loss}: {}", control.target());
         }
+    }
+
+    #[test]
+    fn marks_lower_the_rate_once_per_round_trip() {
+        let (mut control, _) = run(4e6, 20e6, 0.0, 20);
+        let now = 20 * SECOND;
+        for step in 0..10 {
+            control.marked(now + step * 10 * MS, 40 * MS);
+        }
+        let target = control.target();
+        assert!((target - 4e6 * 0.85).abs() < 1.0, "{target}");
+        control.marked(now + 300 * MS, 40 * MS);
+        assert!(control.target() < target);
     }
 
     #[test]

@@ -6,13 +6,26 @@ use std::{fmt, time::Duration};
 use connect_net::PathKind;
 use serde::Serialize;
 
-use crate::measure::{Direction, Outcome, PathChange, Plan, RoundTrip};
+use crate::{
+    call::{self, Way},
+    measure::{Direction, Outcome, PathChange, Plan, RoundTrip},
+};
 
-/// Everything the dialer prints. The field names are the JSON format.
+/// The text to print, ending with a new line.
+pub fn render<T: Serialize + fmt::Display>(
+    summary: &T,
+    json: bool,
+) -> Result<String, serde_json::Error> {
+    if json {
+        serde_json::to_string_pretty(summary).map(|text| text + "\n")
+    } else {
+        Ok(summary.to_string())
+    }
+}
+
+/// The part that every kind of measurement reports.
 #[derive(Debug, Serialize)]
-pub struct Summary {
-    seconds: u32,
-    target_kbit_s: u32,
+struct Route {
     /// From the start of the attempt until both sides were authenticated.
     connected_after_ms: f64,
     /// From the start of the attempt until the first direct path was in use.
@@ -21,6 +34,163 @@ pub struct Summary {
     path: Option<&'static str>,
     listener_path: Option<&'static str>,
     path_history: Vec<PathEntry>,
+}
+
+impl Route {
+    fn new(
+        connected_after: Duration,
+        paths: &[PathChange],
+        listener_path: Option<PathKind>,
+        show_addresses: bool,
+    ) -> Self {
+        let first_direct = paths.iter().find(|path| path.kind == PathKind::Direct);
+        Self {
+            connected_after_ms: millis(connected_after),
+            direct_after_ms: first_direct.map(|path| millis(path.at)),
+            path: paths.last().map(|path| name(path.kind)),
+            listener_path: listener_path.map(name),
+            path_history: paths
+                .iter()
+                .map(|path| PathEntry {
+                    at_ms: millis(path.at),
+                    path: name(path.kind),
+                    address: show_addresses.then(|| path.remote.clone()),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl fmt::Display for Route {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "connected after:   {:.0} ms", self.connected_after_ms)?;
+        match self.direct_after_ms {
+            Some(after) => writeln!(f, "direct path after: {after:.0} ms")?,
+            None => writeln!(f, "direct path after: never")?,
+        }
+        writeln!(
+            f,
+            "path at the end:   {} here, {} at the listener",
+            self.path.unwrap_or("unknown"),
+            self.listener_path.unwrap_or("unknown")
+        )?;
+        for entry in &self.path_history {
+            write!(f, "  {:>8.0} ms  {}", entry.at_ms, entry.path)?;
+            match &entry.address {
+                Some(address) => writeln!(f, "  {address}")?,
+                None => writeln!(f)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Everything the dialer prints after a call. The field names are the JSON
+/// format.
+#[derive(Debug, Serialize)]
+pub struct CallSummary {
+    mode: &'static str,
+    seconds: u32,
+    #[serde(flatten)]
+    route: Route,
+    /// Median and highest.
+    round_trip_ms: Option<[f64; 2]>,
+    to_listener: Way,
+    from_listener: Way,
+}
+
+impl CallSummary {
+    pub fn new(
+        seconds: u32,
+        connected_after: Duration,
+        outcome: call::Outcome,
+        show_addresses: bool,
+    ) -> Self {
+        Self {
+            mode: "call",
+            seconds,
+            route: Route::new(
+                connected_after,
+                &outcome.paths,
+                outcome.listener_path,
+                show_addresses,
+            ),
+            round_trip_ms: outcome.round_trip,
+            to_listener: outcome.to_listener,
+            from_listener: outcome.from_listener,
+        }
+    }
+}
+
+impl fmt::Display for CallSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.route)?;
+        if let Some([middle, highest]) = self.round_trip_ms {
+            writeln!(f, "round trip:        p50 {middle:.0}  max {highest:.0} ms")?;
+        }
+        writeln!(
+            f,
+            "call of {} s with imitated sound and video:",
+            self.seconds
+        )?;
+        write_way(f, "to listener", &self.to_listener)?;
+        write_way(f, "from listener", &self.from_listener)
+    }
+}
+
+fn write_way(f: &mut fmt::Formatter<'_>, label: &str, way: &Way) -> fmt::Result {
+    let delay = |delay: Option<[f64; 2]>| {
+        delay.map_or("unknown".to_owned(), |[p50, p95]| {
+            format!("p50 {p50:.0}  p95 {p95:.0} ms")
+        })
+    };
+    writeln!(f, "  {label}:")?;
+    writeln!(
+        f,
+        "    sound:    {:.2}% arrived, longest gap {}, delay {}",
+        way.audio_delivered_percent,
+        way.audio_longest_gap_ms
+            .map_or("unknown".to_owned(), |gap| format!("{gap:.0} ms")),
+        delay(way.audio_delay_ms)
+    )?;
+    writeln!(
+        f,
+        "    video:    {} freezes, longest gap {:.0} ms, {} lines, {:.0} kbit/s, delay {}",
+        way.video_freezes,
+        way.video_longest_gap_ms,
+        way.video_height,
+        way.video_kbit_s,
+        delay(way.video_delay_ms)
+    )?;
+    writeln!(
+        f,
+        "    network:  loss {:.2}%, {:.0} kbit/s in total",
+        way.loss_percent, way.received_kbit_s
+    )?;
+    if way.video_suspensions > 0 {
+        writeln!(
+            f,
+            "    video was switched off {} times: path too slow",
+            way.video_suspensions
+        )?;
+    }
+    if way.damaged_frames > 0 {
+        writeln!(
+            f,
+            "    {} frames were damaged: a defect",
+            way.damaged_frames
+        )?;
+    }
+    Ok(())
+}
+
+/// Everything the dialer prints. The field names are the JSON format.
+#[derive(Debug, Serialize)]
+pub struct Summary {
+    seconds: u32,
+    target_kbit_s: u32,
+    #[serde(flatten)]
+    route: Route,
     round_trip_ms: Option<RoundTrip>,
     to_listener: Direction,
     from_listener: Direction,
@@ -41,26 +211,15 @@ impl Summary {
         outcome: Outcome,
         show_addresses: bool,
     ) -> Self {
-        let first_direct = outcome
-            .paths
-            .iter()
-            .find(|path| path.kind == PathKind::Direct);
         Self {
             seconds: plan.seconds,
             target_kbit_s: plan.bitrate,
-            connected_after_ms: millis(connected_after),
-            direct_after_ms: first_direct.map(|path| millis(path.at)),
-            path: outcome.paths.last().map(|path| name(path.kind)),
-            listener_path: outcome.listener_path.map(name),
-            path_history: outcome
-                .paths
-                .iter()
-                .map(|path| PathEntry {
-                    at_ms: millis(path.at),
-                    path: name(path.kind),
-                    address: show_addresses.then(|| path.remote.clone()),
-                })
-                .collect(),
+            route: Route::new(
+                connected_after,
+                &outcome.paths,
+                outcome.listener_path,
+                show_addresses,
+            ),
             round_trip_ms: outcome.round_trip,
             to_listener: outcome.to_listener,
             from_listener: outcome.from_listener,
@@ -70,24 +229,7 @@ impl Summary {
 
 impl fmt::Display for Summary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "connected after:   {:.0} ms", self.connected_after_ms)?;
-        match self.direct_after_ms {
-            Some(after) => writeln!(f, "direct path after: {after:.0} ms")?,
-            None => writeln!(f, "direct path after: never")?,
-        }
-        writeln!(
-            f,
-            "path at the end:   {} here, {} at the listener",
-            self.path.unwrap_or("unknown"),
-            self.listener_path.unwrap_or("unknown")
-        )?;
-        for entry in &self.path_history {
-            write!(f, "  {:>8.0} ms  {}", entry.at_ms, entry.path)?;
-            match &entry.address {
-                Some(address) => writeln!(f, "  {address}")?,
-                None => writeln!(f)?,
-            }
-        }
+        write!(f, "{}", self.route)?;
         match &self.round_trip_ms {
             Some(rtt) => writeln!(
                 f,

@@ -123,7 +123,8 @@ pub fn run() {
                 if is_configured {
                     app.start().await;
                 } else {
-                    app.fail(Failure::BadConfiguration);
+                    let code = Failure::BadConfiguration;
+                    app.set_status(Status::Failed { code });
                 }
             });
             Ok(())
@@ -260,13 +261,6 @@ fn on_run_event(handle: &AppHandle, event: RunEvent) {
             }
         }
         _ => {}
-    }
-}
-
-impl App {
-    /// Shows why the app cannot start.
-    fn fail(&self, code: Failure) {
-        self.set_status(Status::Failed { code });
     }
 }
 

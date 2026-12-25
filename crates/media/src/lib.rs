@@ -48,6 +48,6 @@ mod video_out;
 pub use audio_in::AudioPlayout;
 pub use encoder::{EncoderTarget, VideoStep, VideoTarget};
 pub use packet::{MAX_AUDIO_FRAME, MAX_DATAGRAM, MAX_VIDEO_FRAME, MIN_DATAGRAM, PacketError};
-pub use session::{Config, Event, PathKind, PushError, Session};
+pub use session::{Config, Event, PACE, PathKind, PushError, Session};
 pub use stats::{SPEECH_DELIVERED, Stats};
 pub use video_in::{FREEZE_MARGIN, VideoFrame};

@@ -16,7 +16,12 @@ base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 bytes = "1.11"
 connect-core = { path = "../core" }
 iroh = { workspace = true, features = ["fast-apple-datapath", "portmapper", "tls-ring-ml-kem"] }
+# The default congestion control, which iroh does not export. Same version as in
+# iroh.
+noq-proto = { version = "=1.7.0", default-features = false }
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+# For the check of relay certificates. Same version as in iroh.
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.24"
 tokio = { workspace = true, features = ["sync", "time"] }
@@ -24,4 +29,4 @@ zeroize = "1.9.2"
 
 [dev-dependencies]
 iroh = { workspace = true, features = ["test-utils"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }

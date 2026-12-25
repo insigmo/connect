@@ -12,6 +12,7 @@ use connect_core::{
     identity::ProfileId,
     invite::{Invite, InviteKind},
 };
+use connect_net::RelayState;
 use connect_store::{
     Contact, ContactState, FileState, FollowState, FollowedInvite, Message, MessageId, MessageRef,
     MessageStatus, PageStart, Position, Store, StoreError,
@@ -85,7 +86,30 @@ pub(crate) enum NetworkState {
     None,
     Connecting,
     Reachable,
+    /// No relay answers.
     Unreachable,
+    /// Something else answers in the place of a relay.
+    Intercepted,
+    /// The certificate of a relay is not valid at the time of this device.
+    WrongClock,
+}
+
+impl NetworkState {
+    /// Why no relay can be used.
+    pub(crate) fn of_failure(state: Option<RelayState>) -> Self {
+        match state {
+            Some(RelayState::NotGenuine) => Self::Intercepted,
+            Some(RelayState::WrongTime) => Self::WrongClock,
+            _ => Self::Unreachable,
+        }
+    }
+
+    pub(crate) fn is_problem(self) -> bool {
+        matches!(
+            self,
+            Self::Unreachable | Self::Intercepted | Self::WrongClock
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -584,6 +608,21 @@ mod tests {
     }
 
     #[test]
+    fn each_reason_for_a_missing_relay_has_its_own_state() {
+        let cases = [
+            (Some(RelayState::NoAnswer), "unreachable"),
+            (Some(RelayState::NotGenuine), "intercepted"),
+            (Some(RelayState::WrongTime), "wrongClock"),
+        ];
+        for (relay, expected) in cases {
+            let state = NetworkState::of_failure(relay);
+            assert!(state.is_problem());
+            assert_eq!(to_value(state).unwrap(), expected);
+        }
+        assert!(!NetworkState::Reachable.is_problem() && !NetworkState::Connecting.is_problem());
+    }
+
+    #[test]
     fn a_message_has_the_shape_that_the_interface_expects() {
         let reference = ReferenceDto {
             mine: true,
@@ -633,7 +672,7 @@ mod tests {
     fn what_the_interface_sends_is_understood() {
         let start: PageStartDto = from_value(json!({ "from": "newest" })).unwrap();
         assert_eq!(start, PageStartDto::Newest);
-        let start = from_value(json!({ "from": "before", "position": 5 })).unwrap();
+        let start: PageStartDto = from_value(json!({ "from": "before", "position": 5 })).unwrap();
         assert_eq!(
             PageStart::from(start),
             PageStart::Before(Position::from_number(5))

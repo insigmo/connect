@@ -84,11 +84,10 @@ impl Folder {
             None => None,
         };
         match keys {
-            // Creation stopped before the first message could be written.
-            None if !has_data => Ok(None),
+            // Creation never began, or stopped before there was any data.
+            _ if !has_data => Ok(None),
             // Starting over would make the conversations unreadable for good.
             None => Err(Failure::KeysMissing),
-            Some(_) if !has_data => Ok(None),
             Some(keys) => {
                 let store = Store::open(&self.database(), &keys.database, keys.profile.public())?;
                 self.complete(keys, store)

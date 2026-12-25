@@ -15,7 +15,7 @@ use connect_core::{
     },
     invite::{Invite, InviteKind, InviteSecret},
 };
-use connect_net::{DeviceKey, Endpoint, InviteEndpoint, InviteKey, Relays};
+use connect_net::{DeviceKey, Endpoint, InviteEndpoint, InviteKey, RelayState, Relays};
 use connect_store::{
     Attachment, ContactState, MessageContent, MessageId, MessageRef, Position, Store, StoreError,
 };
@@ -252,6 +252,15 @@ impl Messenger {
             Some(network) if !self.is_locked() => network.endpoint.wait_for_relay(limit).await,
             _ => false,
         }
+    }
+
+    /// What is known about the relays, to tell the user why
+    /// [`wait_for_relay`](Self::wait_for_relay) failed. Nothing if the messenger
+    /// was locked from the start and uses no network.
+    #[must_use]
+    pub fn relay_state(&self) -> Option<RelayState> {
+        let network = self.context.network.as_ref();
+        network.map(|network| network.endpoint.relay_state())
     }
 
     /// Changes what the owner calls themselves. Those who get to know the owner

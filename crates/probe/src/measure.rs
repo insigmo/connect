@@ -1,7 +1,7 @@
 //! The measurement itself: both devices send a steady stream of datagrams for a
 //! fixed time and count what arrives from the other side.
 //!
-//! The dialer sends [`Control::Start`]. Both sides then send datagrams, say
+//! The dialer sends [`Control::Start`]. For [`Control::Call`] see [`crate::call`]. Both sides then send datagrams, say
 //! [`Control::Finished`] when done, and wait a moment for late packets. Last, the
 //! listener returns its counts in [`Control::Report`].
 
@@ -10,6 +10,8 @@ use std::{convert::Infallible, pin::pin, time::Duration};
 use connect_net::{CloseReason, Connection, DatagramError, MessageError, PathKind};
 use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
+
+use crate::call::Seen;
 
 /// Longest measurement, in seconds. The listener enforces it as well.
 pub const MAX_SECONDS: u32 = 3600;
@@ -47,6 +49,8 @@ pub enum MeasureError {
     Protocol,
     #[error("the requested duration or bitrate is outside the limits")]
     PlanRefused,
+    #[error("the call failed: {0}")]
+    Call(String),
 }
 
 /// What the dialer asks both sides to do.
@@ -70,7 +74,7 @@ impl Plan {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct SendCounts {
+pub struct SendCounts {
     sent: u64,
     /// Not sent because the local queue was full: the connection was slower than
     /// the bitrate.
@@ -78,20 +82,57 @@ struct SendCounts {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-struct ReceiveCounts {
+pub struct ReceiveCounts {
     packets: u64,
     bytes: u64,
     jitter_us: f64,
 }
 
+/// Messages between the two devices. New ones go to the end, so that the others
+/// keep their numbers.
 #[derive(Debug, Serialize, Deserialize)]
-enum Control {
+pub enum Control {
     Start(Plan),
     Finished(SendCounts),
     Report {
         received: ReceiveCounts,
         relayed: Option<bool>,
     },
+    /// Asks for a call instead of a stream.
+    Call {
+        seconds: u32,
+    },
+    AskClock,
+    /// The listener's time in microseconds.
+    Clock(i64),
+    /// Both start their devices now.
+    Begin,
+    /// What the listener saw of the call.
+    Seen {
+        seen: Seen,
+        relayed: Option<bool>,
+    },
+}
+
+/// What the dialer wants.
+pub enum Request {
+    Stream(Plan),
+    Call { seconds: u32 },
+}
+
+/// Waits for the wish of the dialer.
+pub async fn request(conn: &Connection) -> Result<Request, MeasureError> {
+    match receive(conn).await? {
+        Control::Start(plan) => Ok(Request::Stream(plan)),
+        Control::Call { seconds } => Ok(Request::Call { seconds }),
+        _ => Err(MeasureError::Protocol),
+    }
+}
+
+/// Waits until the dialer has the last message and closes. Closing here would
+/// discard it.
+pub async fn wait_for_close(conn: &Connection) {
+    let _ = timeout(PATIENCE, conn.closed()).await;
 }
 
 /// Results of one direction.
@@ -200,11 +241,11 @@ pub async fn dial(conn: &Connection, plan: Plan, since: Instant) -> Result<Outco
 
 /// Runs a measurement as the side that was called. Returns the traffic that
 /// arrived and the paths used.
-pub async fn serve(conn: &Connection) -> Result<(Direction, Vec<PathChange>), MeasureError> {
+pub async fn serve(
+    conn: &Connection,
+    plan: Plan,
+) -> Result<(Direction, Vec<PathChange>), MeasureError> {
     let since = Instant::now();
-    let Control::Start(plan) = receive(conn).await? else {
-        return Err(MeasureError::Protocol);
-    };
     let plan = plan.check()?;
     let mut paths = Vec::new();
     let traffic = with_path_log(conn, since, &mut paths, exchange(conn, plan, false)).await?;
@@ -213,13 +254,11 @@ pub async fn serve(conn: &Connection) -> Result<(Direction, Vec<PathChange>), Me
         relayed: conn.path().map(|path| path.kind == PathKind::Relay),
     };
     send(conn, &report).await?;
-    // The dialer closes once it has the report. Closing here would discard it.
-    let _ = timeout(PATIENCE, conn.closed()).await;
     Ok((Direction::new(traffic.peer, traffic.received, plan), paths))
 }
 
 /// Runs `work` and meanwhile records every path the connection uses.
-async fn with_path_log<T>(
+pub async fn with_path_log<T>(
     conn: &Connection,
     since: Instant,
     log: &mut Vec<PathChange>,
@@ -428,12 +467,12 @@ fn queue(conn: &Connection, kind: u8, time: u64, len: usize) -> Result<bool, Mea
     }
 }
 
-async fn send(conn: &Connection, message: &Control) -> Result<(), MeasureError> {
+pub async fn send(conn: &Connection, message: &Control) -> Result<(), MeasureError> {
     let bytes = postcard::to_stdvec(message).map_err(|_| MeasureError::Protocol)?;
     Ok(conn.send_message(&bytes).await?)
 }
 
-async fn receive(conn: &Connection) -> Result<Control, MeasureError> {
+pub async fn receive(conn: &Connection) -> Result<Control, MeasureError> {
     let message = timeout(PATIENCE, conn.recv_message())
         .await
         .map_err(|_| MeasureError::Timeout)??;
@@ -449,7 +488,7 @@ fn micros(duration: Duration) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::net::Ipv4Addr;
 
     use connect_core::identity::{DeviceRecord, ProfileKey};
@@ -560,7 +599,20 @@ mod tests {
         }
     }
 
-    async fn start() -> Endpoint {
+    /// Serves the next connection as `connect-probe listen` does.
+    async fn serve_stream(
+        listener: &Endpoint,
+    ) -> Result<(Direction, Vec<PathChange>), MeasureError> {
+        let conn = listener.accept().await.unwrap().accept().await.unwrap();
+        let Request::Stream(plan) = request(&conn).await? else {
+            panic!("a stream was asked for");
+        };
+        let result = serve(&conn, plan).await?;
+        wait_for_close(&conn).await;
+        Ok(result)
+    }
+
+    pub async fn start() -> Endpoint {
         let key = DeviceKey::generate();
         let record = DeviceRecord::issue(&ProfileKey::generate().unwrap(), key.node_id(), 1, 0);
         let config = Config {
@@ -577,10 +629,7 @@ mod tests {
             seconds: 1,
             bitrate: 1000,
         };
-        let serving = async {
-            let conn = listener.accept().await.unwrap().accept().await.unwrap();
-            serve(&conn).await.unwrap()
-        };
+        let serving = async { serve_stream(&listener).await.unwrap() };
         let dialing = async {
             let since = Instant::now();
             let conn = dialer.connect(&listener.address()).await.unwrap();
@@ -606,10 +655,7 @@ mod tests {
     #[tokio::test]
     async fn listener_refuses_an_excessive_plan() {
         let (dialer, listener) = (start().await, start().await);
-        let serving = async {
-            let conn = listener.accept().await.unwrap().accept().await.unwrap();
-            serve(&conn).await
-        };
+        let serving = serve_stream(&listener);
         let dialing = async {
             let conn = dialer.connect(&listener.address()).await.unwrap();
             let plan = Plan {
