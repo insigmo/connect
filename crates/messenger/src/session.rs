@@ -1,0 +1,573 @@
+//! One connection to a contact, from the decision to let the peer in to the end.
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
+
+use connect_core::{
+    contact_request::{RequestState, is_valid_name},
+    identity::{DeviceRecord, ProfileId, RecordDecision},
+};
+use connect_net::{Connection, MAX_INTRODUCTION_RELAYS, MessageError, PeerAddress};
+use connect_store::{
+    AddContactOutcome, Change, ContactState, Event as ConversationChange, EventId, FollowState,
+    ReceiveOutcome, Store, StoreError,
+};
+use tokio::{
+    select,
+    sync::mpsc::{self, error::TrySendError},
+    time::{sleep, timeout},
+};
+
+use crate::{
+    Error, Event,
+    context::{Context, now, placeholder_name},
+    files,
+    peers::{Dial, Session},
+    protocol::{
+        Acknowledgement, ConversationEvent, Hello, MAX_FILE_REQUESTS, MAX_UNACKNOWLEDGED, Message,
+        Outdated, VERSION, Violation,
+    },
+    transfer::{self, Answer},
+};
+
+/// Messages that wait to be sent. An honest peer can cause at most
+/// [`MAX_UNACKNOWLEDGED`] acknowledgements at a time, and this side adds a
+/// bounded number of its own, so the queue fills up only if the peer breaks the
+/// rules.
+const MAX_QUEUED: usize = 256;
+
+/// Parts of files that wait to be sent. Few, so that nothing is read from the
+/// disk long before it is needed.
+const MAX_QUEUED_PARTS: usize = 2;
+
+/// Direct addresses that are accepted from a contact.
+const MAX_DIRECT_ADDRESSES: usize = 16;
+
+/// Why a session is over.
+pub(crate) enum End {
+    /// The connection ended.
+    Closed,
+    /// The peer broke the rules or is not welcome any more.
+    Refused,
+    /// The contact has moved to another device.
+    Outdated,
+    /// This device's own storage failed.
+    Failed(Error),
+    /// The owner's profile has moved to the device in this record.
+    Superseded(Box<DeviceRecord>),
+}
+
+impl From<MessageError> for End {
+    fn from(_: MessageError) -> Self {
+        // Neither side ever gives up on a single message, so anything but a
+        // complete one means that something is wrong.
+        Self::Closed
+    }
+}
+
+impl From<Violation> for End {
+    fn from(Violation: Violation) -> Self {
+        Self::Refused
+    }
+}
+
+impl From<Error> for End {
+    fn from(error: Error) -> Self {
+        match error {
+            // The contact was removed while the connection was open.
+            Error::Store(StoreError::UnknownContact) => Self::Refused,
+            error => Self::Failed(error),
+        }
+    }
+}
+
+impl From<StoreError> for End {
+    fn from(error: StoreError) -> Self {
+        Error::from(error).into()
+    }
+}
+
+impl From<std::io::Error> for End {
+    fn from(error: std::io::Error) -> Self {
+        Error::from(error).into()
+    }
+}
+
+/// What to do with a peer whose device and profile are proven.
+enum Admission {
+    Serve {
+        is_new: bool,
+    },
+    /// The peer's profile has moved on to the device in this record.
+    TellOutdated(DeviceRecord),
+    Refuse,
+    Conflict,
+    /// This device's own profile has moved on.
+    Superseded(DeviceRecord),
+}
+
+/// Serves an authenticated connection until it ends. `dial` is the claim of the
+/// side that connected.
+pub(crate) async fn run(context: &Arc<Context>, conn: Connection, dial: Option<Dial>) {
+    let contact = conn.profile();
+    let has_dialed = dial.is_some();
+    let (own, peer) = (context.record.clone(), conn.record().clone());
+    let admission = context
+        .db
+        .run(move |store| admit(store, &own, &peer, now()))
+        .await;
+    match admission {
+        Ok(Ok(Admission::Serve { is_new })) => {
+            if is_new {
+                let peers = &context.peers;
+                peers.retire_other_devices(&contact, conn.node_id());
+                context.report_new_contact();
+            }
+            return serve(context, conn, dial).await;
+        }
+        Ok(Ok(Admission::TellOutdated(record))) => tell_outdated(context, &conn, &record).await,
+        Ok(Ok(Admission::Superseded(record))) => context.lock(record).await,
+        Ok(Ok(Admission::Conflict)) => context.reporter.report(Event::DeviceConflict { contact }),
+        Ok(Ok(Admission::Refuse)) | Err(_) => {}
+        Ok(Err(error)) => context.report_failure(&error.into()),
+    }
+    if has_dialed {
+        postpone(context, contact).await;
+    }
+}
+
+/// Tells a peer that its profile has moved on, and closes the connection.
+async fn tell_outdated(context: &Context, conn: &Connection, newer: &DeviceRecord) {
+    let record = newer.encode();
+    let message = Message::Outdated(Outdated { record }).encode();
+    // Closing at once would discard the message.
+    let _ = timeout(context.patience, async {
+        conn.send_message(&message).await?;
+        Ok::<_, MessageError>(conn.closed().await)
+    })
+    .await;
+    conn.close();
+}
+
+/// Waits longer before the next attempt to reach a contact.
+async fn postpone(context: &Context, contact: ProfileId) {
+    let failed = move |store: &mut Store| store.sending_failed(&contact, now());
+    if !matches!(context.db.run(failed).await, Ok(Ok(_))) {
+        // Without a stored time the next attempt would follow at once.
+        sleep(Duration::from_secs(1)).await;
+    }
+}
+
+fn admit(
+    store: &mut Store,
+    own: &DeviceRecord,
+    peer: &DeviceRecord,
+    now: u64,
+) -> Result<Admission, StoreError> {
+    let profile = peer.profile();
+    if profile == own.profile() {
+        return Ok(match own.evaluate(peer) {
+            RecordDecision::Replace => Admission::Superseded(peer.clone()),
+            _ => Admission::Refuse,
+        });
+    }
+    let Some(contact) = store.contact(&profile)? else {
+        let Some(name) = agreed_name(store, &profile, now)? else {
+            return Ok(Admission::Refuse);
+        };
+        let _ = store.complete_introduction(peer, &name, None, now)?;
+        return Ok(Admission::Serve { is_new: true });
+    };
+    if contact.state != ContactState::Approved {
+        return Ok(Admission::Refuse);
+    }
+    Ok(match store.update_device_record(peer)? {
+        RecordDecision::Replace => Admission::Serve { is_new: true },
+        RecordDecision::AlreadyKnown => Admission::Serve { is_new: false },
+        RecordDecision::Outdated => Admission::TellOutdated(contact.device),
+        RecordDecision::Conflict => Admission::Conflict,
+        RecordDecision::DifferentProfile => Admission::Refuse,
+    })
+}
+
+/// The name of someone who is not a contact yet although both sides agreed: the
+/// connection that would have told their device broke. Either the owner approved
+/// their request, or they know this device because they approved the owner's.
+fn agreed_name(store: &Store, profile: &ProfileId, now: u64) -> Result<Option<String>, StoreError> {
+    let requests = store.contact_requests()?;
+    let approved = requests
+        .requests()
+        .iter()
+        .find(|r| r.profile() == *profile && r.state() == RequestState::Approved);
+    if let Some(request) = approved {
+        return Ok(Some(request.name().to_owned()));
+    }
+    let mut followed = store.followed_invites(now)?.into_iter();
+    Ok(followed
+        .find(|f| f.invite.issuer() == *profile && f.state == FollowState::Asking)
+        .map(|followed| followed.name))
+}
+
+async fn serve(context: &Arc<Context>, conn: Connection, dial: Option<Dial>) {
+    let entry = context.peers.register(conn, context.reporter.clone());
+    drop(dial);
+    let session = entry.session.clone();
+    let contact = session.contact;
+
+    let end = converse(context, &session, || entry.establish()).await;
+    if matches!(end, End::Outdated) {
+        let known = context.db.run(move |store| store.contact(&contact)).await;
+        if let Ok(Ok(Some(known))) = known {
+            tell_outdated(context, &session.conn, &known.device).await;
+        }
+    }
+    session.conn.close();
+    let has_failed = matches!(end, End::Failed(_));
+    match end {
+        End::Superseded(record) => return context.lock(*record).await,
+        End::Failed(error) => context.report_failure(&error),
+        End::Closed | End::Refused | End::Outdated => {}
+    }
+    if !entry.has_successor() {
+        if session.has_progress.load(Ordering::Relaxed) && !has_failed {
+            let _ = context.db.run(move |store| store.retry_now(&contact)).await;
+        } else {
+            postpone(context, contact).await;
+        }
+    }
+    drop(entry);
+    context.deliveries.notify_one();
+}
+
+/// The ways out of a session, shared by its parts.
+#[derive(Clone)]
+pub(crate) struct Outbound {
+    urgent: mpsc::Sender<Vec<u8>>,
+    parts: mpsc::Sender<Vec<u8>>,
+}
+
+impl Outbound {
+    /// For the part that reads: it must not wait for the peer to read, or two
+    /// devices could wait for each other.
+    fn reply(&self, message: &Message) -> Result<(), End> {
+        self.urgent
+            .try_send(message.encode())
+            .map_err(|error| match error {
+                TrySendError::Full(_) => End::Refused,
+                TrySendError::Closed(_) => End::Closed,
+            })
+    }
+
+    pub(crate) async fn send(&self, message: &Message) -> Result<(), End> {
+        let sent = self.urgent.send(message.encode()).await;
+        sent.map_err(|_| End::Closed)
+    }
+
+    /// Everything else overtakes parts of files.
+    pub(crate) async fn send_part(&self, message: &Message) -> Result<(), End> {
+        let sent = self.parts.send(message.encode()).await;
+        sent.map_err(|_| End::Closed)
+    }
+}
+
+async fn converse(context: &Arc<Context>, session: &Session, establish: impl FnOnce()) -> End {
+    let contact = session.contact;
+    // Asked again now that the session is listed: if the contact was blocked or
+    // changed the device in between, either this sees it or the session is
+    // ended from there.
+    let state = context.db.run(move |store| store.contact(&contact)).await;
+    match state.map_err(End::from).and_then(|r| r.map_err(End::from)) {
+        Ok(Some(contact)) if contact.state == ContactState::Approved => {
+            if contact.device.node() != session.conn.node_id() {
+                return End::Outdated;
+            }
+        }
+        Ok(_) => return End::Refused,
+        Err(end) => return end,
+    }
+
+    let (urgent, urgent_queue) = mpsc::channel(MAX_QUEUED);
+    let (parts, part_queue) = mpsc::channel(MAX_QUEUED_PARTS);
+    let (requests, request_queue) = mpsc::channel(MAX_FILE_REQUESTS);
+    let (answers, answer_queue) = mpsc::channel(MAX_FILE_REQUESTS);
+    let outbound = Outbound { urgent, parts };
+    let hello = Message::Hello(Hello {
+        version: VERSION,
+        name: context.name.clone(),
+        address: context.own_address().to_string(),
+    });
+    if let Err(end) = outbound.reply(&hello) {
+        return end;
+    }
+
+    // All in one task, so that they end together.
+    let reader = Reader {
+        context,
+        session,
+        outbound: outbound.clone(),
+        requests,
+        answers,
+    };
+    let result = select! {
+        () = session.is_outdated.notified() => Err(End::Outdated),
+        result = write(&session.conn, urgent_queue, part_queue) => result,
+        result = reader.run(establish) => result,
+        result = send_events(context, session, &outbound) => result,
+        result = transfer::serve(context, session, &outbound, request_queue) => result,
+        result = transfer::fetch(context, session, &outbound, answer_queue) => result,
+    };
+    match result {
+        Ok(never) => match never {},
+        Err(end) => end,
+    }
+}
+
+/// A part of a session that runs until something ends the whole.
+pub(crate) type Endless = Result<std::convert::Infallible, End>;
+
+async fn write(
+    conn: &Connection,
+    mut urgent: mpsc::Receiver<Vec<u8>>,
+    mut parts: mpsc::Receiver<Vec<u8>>,
+) -> Endless {
+    loop {
+        let message = select! {
+            biased;
+            message = urgent.recv() => message,
+            message = parts.recv() => message,
+        };
+        let message = message.ok_or(End::Closed)?;
+        conn.send_message(&message).await?;
+    }
+}
+
+/// Sends the queue in order whenever this is the connection in use.
+async fn send_events(context: &Arc<Context>, session: &Session, outbound: &Outbound) -> Endless {
+    let contact = session.contact;
+    let mut is_current = session.is_current.subscribe();
+    // Sent on this connection and not acknowledged yet.
+    let mut sent: HashSet<EventId> = HashSet::new();
+    loop {
+        let _ = is_current.wait_for(|current| *current).await;
+        let events = context
+            .db
+            .run(move |store| store.outgoing(&contact, MAX_UNACKNOWLEDGED))
+            .await??;
+        sent.retain(|id| events.iter().any(|event| event.id == *id));
+        for event in events {
+            if sent.insert(event.id) {
+                let message = Message::Event(ConversationEvent {
+                    id: event.id,
+                    event: event.encode(),
+                });
+                outbound.send(&message).await?;
+            }
+        }
+        // After a time as the second connection everything has to be read again.
+        select! {
+            () = session.outbox_changed.notified() => {}
+            _ = is_current.wait_for(|current| !*current) => {}
+        }
+    }
+}
+
+/// Handles what the peer sends, one message after the other.
+struct Reader<'a> {
+    context: &'a Arc<Context>,
+    session: &'a Session,
+    outbound: Outbound,
+    requests: mpsc::Sender<crate::protocol::FileRequest>,
+    answers: mpsc::Sender<Answer>,
+}
+
+impl Reader<'_> {
+    async fn run(self, establish: impl FnOnce()) -> Endless {
+        let greeting = timeout(self.context.patience, self.greeting()).await;
+        let hello = greeting.map_err(|_| End::Refused)??;
+        self.greeted(hello).await?;
+        establish();
+        loop {
+            let bytes = self.session.conn.recv_message().await?;
+            let Some(message) = Message::decode(&bytes)? else {
+                continue;
+            };
+            match message {
+                // Nothing in a second one matters.
+                Message::Hello(_) => {}
+                Message::Outdated(outdated) => self.outdated(&outdated)?,
+                Message::Event(event) => self.event(event).await?,
+                Message::Acknowledgement(Acknowledgement { event }) => {
+                    self.acknowledged(event).await?;
+                }
+                Message::FileRequest(request) => queue(&self.requests, request)?,
+                Message::FilePart(part) => queue(&self.answers, Answer::Part(part))?,
+                Message::FileUnavailable(answer) => {
+                    queue(&self.answers, Answer::Unavailable(answer.hash))?;
+                }
+            }
+        }
+    }
+
+    async fn greeting(&self) -> Result<Hello, End> {
+        loop {
+            let bytes = self.session.conn.recv_message().await?;
+            match Message::decode(&bytes)? {
+                Some(Message::Hello(hello)) => return Ok(hello),
+                Some(Message::Outdated(outdated)) => self.outdated(&outdated)?,
+                Some(_) => return Err(End::Refused),
+                None => {}
+            }
+        }
+    }
+
+    async fn greeted(&self, hello: Hello) -> Result<(), End> {
+        let contact = self.session.contact;
+        let address = Some(hello.address).filter(|text| self.is_acceptable_address(text));
+        let name = Some(hello.name).filter(|name| is_valid_name(name));
+        let is_renamed = self
+            .context
+            .db
+            .run(move |store| {
+                if let Some(address) = address {
+                    store.set_contact_address(&contact, &address)?;
+                }
+                // A name that the user chose stays.
+                let known = store.contact(&contact)?.map(|contact| contact.name);
+                match name {
+                    Some(name) if known == Some(placeholder_name(&contact)) => {
+                        store.rename_contact(&contact, &name).map(|()| true)
+                    }
+                    _ => Ok(false),
+                }
+            })
+            .await??;
+        if is_renamed {
+            self.context.reporter.report(Event::ContactsChanged);
+        }
+        Ok(())
+    }
+
+    fn is_acceptable_address(&self, text: &str) -> bool {
+        text.parse::<PeerAddress>().is_ok_and(|address| {
+            address.node() == self.session.conn.node_id()
+                && address.relays().len() <= MAX_INTRODUCTION_RELAYS
+                && address.direct().len() <= MAX_DIRECT_ADDRESSES
+        })
+    }
+
+    /// The peer says that this device is outdated. Only a newer record signed by
+    /// the owner's own profile proves it.
+    fn outdated(&self, outdated: &Outdated) -> Result<(), End> {
+        match DeviceRecord::decode(&outdated.record) {
+            Ok(record) if self.context.record.evaluate(&record) == RecordDecision::Replace => {
+                Err(End::Superseded(Box::new(record)))
+            }
+            _ => Err(End::Refused),
+        }
+    }
+
+    async fn event(&self, message: ConversationEvent) -> Result<(), End> {
+        let contact = self.session.contact;
+        let id = message.id;
+        match ConversationChange::decode(&message.event) {
+            Ok(event) if event.id == id => {
+                let has_files = matches!(
+                    &event.change,
+                    Change::Message { content, .. } if !content.attachments.is_empty()
+                );
+                let (outcome, unused) = self
+                    .context
+                    .db
+                    .run(move |store| receive(store, &contact, &event, now()))
+                    .await??;
+                if !outcome.should_acknowledge() {
+                    return Err(End::Refused);
+                }
+                if outcome == ReceiveOutcome::Applied {
+                    self.context.report_conversation(contact);
+                }
+                if has_files || !unused.is_empty() {
+                    self.session.files_changed.notify_one();
+                }
+                if !unused.is_empty() {
+                    let release = move |files: &mut _| files::release(files, &contact, &unused);
+                    self.context.files.post(release);
+                }
+            }
+            // It would hold up everything behind it, so it is confirmed all the
+            // same, and the user is told.
+            _ => self
+                .context
+                .reporter
+                .report(Event::UnreadableMessage { contact }),
+        }
+        self.session.has_progress.store(true, Ordering::Relaxed);
+        self.outbound
+            .reply(&Message::Acknowledgement(Acknowledgement { event: id }))
+    }
+
+    async fn acknowledged(&self, event: EventId) -> Result<(), End> {
+        let contact = self.session.contact;
+        let is_news = self
+            .context
+            .db
+            .run(move |store| store.acknowledge(&contact, event))
+            .await??;
+        if is_news {
+            self.session.has_progress.store(true, Ordering::Relaxed);
+            self.context.report_conversation(contact);
+            self.session.outbox_changed.notify_one();
+        }
+        Ok(())
+    }
+}
+
+/// Stores an event and returns the files that its message no longer uses.
+fn receive(
+    store: &mut Store,
+    contact: &ProfileId,
+    event: &ConversationChange,
+    now: u64,
+) -> Result<(ReceiveOutcome, files::Uses), StoreError> {
+    let used = match &event.change {
+        Change::Delete { target } if target.author == *contact => {
+            files::used_by(store, contact, *target)?
+        }
+        _ => Vec::new(),
+    };
+    let outcome = store.receive(contact, event, now)?;
+    Ok((outcome, used))
+}
+
+fn queue<T>(queue: &mpsc::Sender<T>, item: T) -> Result<(), End> {
+    queue.try_send(item).map_err(|error| match error {
+        TrySendError::Full(_) => End::Refused,
+        TrySendError::Closed(_) => End::Closed,
+    })
+}
+
+/// Connects to a contact and serves the connection until it ends.
+pub(crate) async fn dial(context: &Arc<Context>, contact: ProfileId, dial: Dial) {
+    let result = async {
+        let _permit = context.dials.acquire().await;
+        let address = context.address_of(contact).await?;
+        let Some(address) = address else {
+            return Ok(None);
+        };
+        Ok::<_, Error>(context.network()?.endpoint.connect(&address).await.ok())
+    };
+    match result.await {
+        Ok(Some(conn)) => return run(context, conn, Some(dial)).await,
+        Ok(None) => {}
+        Err(error) => context.report_failure(&error),
+    }
+    postpone(context, contact).await;
+}
+
+/// Whether [`Store::complete_introduction`] found two devices with equal right.
+pub(crate) fn is_conflict(outcome: AddContactOutcome) -> bool {
+    outcome == AddContactOutcome::AlreadyKnown(RecordDecision::Conflict)
+}

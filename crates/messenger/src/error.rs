@@ -1,0 +1,45 @@
+use connect_core::{content_store, invite::CreateInviteError};
+use connect_net::BindError;
+use connect_store::StoreError;
+
+/// Why the messenger could not start or carry out a command.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The messenger was stopped.
+    #[error("the messenger has stopped")]
+    Stopped,
+    /// The profile has moved to another device, so this one may only be read.
+    #[error("the profile has moved to another device")]
+    Locked,
+    /// The device record or the database belongs to another profile than the key.
+    #[error("the configuration mixes several profiles")]
+    WrongProfile,
+    /// The owner's name is empty, too long or has control characters.
+    #[error("the name is not acceptable")]
+    InvalidName,
+    /// Invites need a relay and none is configured.
+    #[error("invites need a relay")]
+    NoRelay,
+    /// This person has not asked to become a contact.
+    #[error("no such contact request")]
+    UnknownRequest,
+    /// The message has no such file, or the file is there already.
+    #[error("there is no such file to fetch")]
+    UnknownFile,
+    /// The network could not be set up.
+    #[error(transparent)]
+    Network(#[from] BindError),
+    /// An invite could not be made.
+    #[error(transparent)]
+    CreateInvite(#[from] CreateInviteError),
+    /// The database refused or failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The content store refused or failed.
+    #[error(transparent)]
+    Files(#[from] content_store::StoreError),
+    /// Access to a file outside of the content store failed.
+    #[error("file access failed: {0}")]
+    Io(#[from] std::io::Error),
+}

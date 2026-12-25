@@ -1,0 +1,197 @@
+//! Which connections are kept and which devices are believed.
+
+use connect_core::identity::DeviceRecord;
+
+use super::{
+    Phone, Rogue, alice_and_bob, befriend, hear_acknowledgement, profile_key, relay, tell,
+    tell_event, text_event, until, until_closed,
+};
+use crate::{
+    Draft, Error, Event,
+    protocol::{Message, Outdated},
+};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_of_two_simultaneous_connections_remains() {
+    let (relay, _server) = relay().await;
+    let (mut alice, mut bob) = alice_and_bob(&relay).await;
+    let mut expected = 0;
+    for _ in 0..5 {
+        tokio::join!(alice.stop(), bob.stop());
+        // Both connect at the start, because they are contacts.
+        tokio::join!(alice.start(), bob.start());
+        tokio::join!(alice.say(bob.id(), "a"), bob.say(alice.id(), "b"));
+        expected += 2;
+        until("all messages and one connection", async || {
+            alice.messenger.is_online(&bob.id())
+                && bob.messenger.is_online(&alice.id())
+                && alice.messenger.context.peers.count(&bob.id()) == 1
+                && bob.messenger.context.peers.count(&alice.id()) == 1
+                && alice.texts(bob.id()).await.len() == expected
+                && bob.texts(alice.id()).await.len() == expected
+        })
+        .await;
+    }
+}
+
+/// The owner with the smaller id decides, so this covers both roles.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_connection_of_a_contact_takes_over() {
+    let (relay, _server) = relay().await;
+    let phone = Phone::new(1, "Phone", &relay).await;
+    let is_smaller = |seed: &u8| profile_key(*seed).public() < phone.id();
+    let smaller = (2..50).find(is_smaller).unwrap();
+    let larger = (2..50).find(|seed| !is_smaller(seed)).unwrap();
+    for (seed, phone_decides) in [(larger, true), (smaller, false)] {
+        let rogue = Rogue::new(seed, &relay).await;
+        rogue.befriend(&phone).await;
+        let first = rogue.join(&phone).await;
+        let second = rogue.join(&phone).await;
+        if phone_decides {
+            until_closed(&first).await;
+        } else {
+            // Both work until the peer closes one.
+            let event = text_event("on the old one");
+            tell_event(&first, &event).await;
+            hear_acknowledgement(&first, &event).await;
+            first.close();
+        }
+        until("one connection", async || {
+            phone.messenger.context.peers.count(&rogue.id()) == 1
+        })
+        .await;
+        assert!(phone.messenger.is_online(&rogue.id()));
+        let event = text_event("on the new one");
+        tell_event(&second, &event).await;
+        hear_acknowledgement(&second, &event).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_phone_locks_itself() {
+    let (relay, _server) = relay().await;
+    let (mut old, bob) = alice_and_bob(&relay).await;
+    old.say(bob.id(), "from the old phone").await;
+    until("the message", async || {
+        !bob.texts(old.id()).await.is_empty()
+    })
+    .await;
+    old.stop().await;
+
+    let new = Phone::on_device(1, 50, 2, "Alice", &relay).await;
+    new.add(bob.record(), "Bob", bob.address()).await;
+    new.say(bob.id(), "from the new phone").await;
+    until("the new phone", async || {
+        bob.texts(new.id()).await.len() == 2
+    })
+    .await;
+
+    old.start().await;
+    old.until_event(|event| *event == Event::Locked).await;
+    assert!(old.messenger.is_locked());
+    let refused = old.messenger.send(bob.id(), Draft::text("x")).await;
+    assert!(matches!(refused, Err(Error::Locked)));
+    until("the end of its connections", async || {
+        old.messenger.context.peers.count(&bob.id()) == 0
+    })
+    .await;
+
+    // It stays locked without asking anyone, and can still be read.
+    bob.stop().await;
+    old.restart().await;
+    assert!(old.messenger.is_locked());
+    assert_eq!(old.texts(bob.id()).await, ["from the old phone"]);
+}
+
+/// Whichever side decides about duplicate connections.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_phone_is_told_while_it_is_connected() {
+    let (relay, _server) = relay().await;
+    for (moving, staying) in [(1, 2), (2, 1)] {
+        let (mut old, friend) = tokio::join!(
+            Phone::new(moving, "Old", &relay),
+            Phone::new(staying, "Friend", &relay)
+        );
+        befriend(&old, &friend).await;
+        old.say(friend.id(), "hello").await;
+        until("the connection", async || {
+            friend.messenger.is_online(&old.id()) && old.messenger.is_online(&friend.id())
+        })
+        .await;
+
+        let new = Phone::on_device(moving, 50, 2, "New", &relay).await;
+        new.add(friend.record(), "Friend", friend.address()).await;
+        new.say(friend.id(), "from the new phone").await;
+        old.until_event(|event| *event == Event::Locked).await;
+        until("only the new phone", async || {
+            friend.texts(new.id()).await.len() == 2
+                && friend.messenger.is_online(&new.id())
+                && friend.messenger.context.peers.count(&new.id()) == 1
+        })
+        .await;
+        let moved = new.id();
+        let known = friend.messenger.read(move |store| store.contact(&moved));
+        assert_eq!(known.await.unwrap().unwrap().device, new.record());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_cannot_lock_a_device_without_proof() {
+    let (relay, _server) = relay().await;
+    let phone = Phone::new(1, "Phone", &relay).await;
+    let rogue = Rogue::new(2, &relay).await;
+    rogue.befriend(&phone).await;
+    let newer_of_rogue = DeviceRecord::issue(&rogue.profile, rogue.record.node(), 9, 0);
+    let claims = [
+        b"nonsense".to_vec(),
+        newer_of_rogue.encode(),
+        phone.record().encode(),
+    ];
+    for record in claims {
+        let conn = rogue.connect(&phone).await;
+        tell(&conn, &Message::Outdated(Outdated { record })).await;
+        until_closed(&conn).await;
+        assert!(!phone.messenger.is_locked());
+    }
+    // It works as before.
+    let conn = rogue.join(&phone).await;
+    let event = text_event("hello");
+    tell_event(&conn, &event).await;
+    hear_acknowledgement(&conn, &event).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_devices_with_equal_right_are_reported() {
+    let (relay, _server) = relay().await;
+    let mut phone = Phone::new(1, "Phone", &relay).await;
+    let known = Rogue::new(2, &relay).await;
+    known.befriend(&phone).await;
+    let other = Rogue::on_device(2, 60, 1, &relay).await;
+    let conn = other.connect(&phone).await;
+    let contact = known.id();
+    let conflict = Event::DeviceConflict { contact };
+    phone.until_event(|event| *event == conflict).await;
+    until_closed(&conn).await;
+    // The known device is still welcome.
+    known.join(&phone).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_replaces_the_known_one() {
+    let (relay, _server) = relay().await;
+    let (phone, bob) = tokio::join!(Phone::new(1, "Phone", &relay), Phone::new(2, "Bob", &relay));
+    befriend(&phone, &bob).await;
+    bob.stop().await;
+    phone.say(bob.id(), "for the new device").await;
+
+    let moved = Phone::on_device(2, 70, 2, "Bob", &relay).await;
+    moved.add(phone.record(), "Phone", phone.address()).await;
+    moved.messenger.retry_now().await.unwrap();
+    until("the message on the new device", async || {
+        moved.texts(phone.id()).await == ["for the new device"]
+    })
+    .await;
+    let bob_id = bob.id();
+    let known = phone.messenger.read(move |store| store.contact(&bob_id));
+    assert_eq!(known.await.unwrap().unwrap().device, moved.record());
+}

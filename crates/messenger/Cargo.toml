@@ -1,0 +1,27 @@
+[package]
+name = "connect-messenger"
+description = "The 1:1 messenger of Connect without a user interface"
+version.workspace = true
+edition.workspace = true
+# As for the network crate.
+rust-version = "1.91"
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+connect-core = { path = "../core" }
+connect-net = { path = "../net" }
+connect-store = { path = "../store" }
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.24"
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+# The same version as iroh itself. Only for a relay on this computer.
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"] }
+tempfile = "3.27.0"
+tokio = { workspace = true, features = ["rt-multi-thread"] }
