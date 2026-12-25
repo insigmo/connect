@@ -87,7 +87,7 @@ async fn messages_pass_during_a_call_without_silencing_it() {
         };
         let receive = async {
             for _ in 0..4 {
-                assert!(pair.b.recv_message().await.unwrap() == message);
+                assert_eq!(pair.b.recv_message().await.unwrap(), message);
             }
         };
         let started = std::time::Instant::now();

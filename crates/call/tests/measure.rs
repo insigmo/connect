@@ -9,6 +9,14 @@
 //! In the environment, `SECONDS` changes the measured time, `SEEDS` the number of
 //! runs of `calls` and `SEED` its first random number.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "numbers of a short measurement, far below 2^52"
+)]
+
 mod support;
 
 use std::{
@@ -70,7 +78,7 @@ async fn stream(
             }
         }
     };
-    let send = async {
+    let source = async {
         let (mut sent, mut queue) = (0, 0);
         while Instant::now() < end {
             let elapsed = start.elapsed().as_secs_f64();
@@ -95,7 +103,7 @@ async fn stream(
         (sent, queue)
     };
     let before = pair.a.datagrams_sent();
-    let (mut delays, (sent, queue)) = tokio::join!(receive(&pair.b), send);
+    let (mut delays, (sent, queue)) = tokio::join!(receive(&pair.b), source);
     let wire = pair.a.datagrams_sent() - before;
     delays.sort_unstable();
     let quantile = |share: f64| {
@@ -316,7 +324,7 @@ async fn files() {
             (mbits, transfer, talk, mbits_of_files, all)
         })
     });
-    for (mbits, transfer, talk, files, all) in join_all(runs).await {
+    for (mbits, transfer, talk, files, all) in Box::pin(join_all(runs)).await {
         let name = format!(
             "{mbits} Mbit/s, files {transfer}: files got {files:.2} Mbit/s, everything {all:.2}"
         );

@@ -441,7 +441,7 @@ mod tests {
         let start = Instant::now();
         for step in 1..50 {
             let now = start + Duration::from_millis(step * 100);
-            let sent = now - Duration::from_millis(1);
+            let sent = start + Duration::from_millis(step * 100 - 1);
             controller.on_congestion_event(now, sent, false, ecn, 1200, step);
         }
     }
