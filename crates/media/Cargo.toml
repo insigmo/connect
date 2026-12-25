@@ -1,0 +1,18 @@
+[package]
+name = "connect-media"
+description = "Transport logic of a call for Connect: loss protection, bitrate and playout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reed-solomon-simd = "3.1.0"
+thiserror = "2.0.24"
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
