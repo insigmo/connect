@@ -17,7 +17,18 @@ npm run tauri dev
 
 `npm run dev:demo` shows the interface in a browser with invented people, without Rust.
 
-Options come after `-- --`, for example `npm run tauri dev -- -- --profile ../../first`:
+With `tauri dev` use the environment for options, for example `CONNECT_PROFILE`; relative folders start at `src-tauri`.
+
+For two profiles side by side, build the program once and start it twice, from the root of the repository:
+
+```
+npm --prefix apps/connect run build
+cargo build -p connect-app --features tauri/custom-protocol
+target/debug/connect-app --profile .profiles/first
+target/debug/connect-app --profile .profiles/second
+```
+
+Without `--profile` the app uses the usual folder of the user.
 
 | Option | Environment | Meaning |
 |---|---|---|
