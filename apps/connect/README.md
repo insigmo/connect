@@ -30,6 +30,9 @@ target/debug/connect-app --profile .profiles/second
 
 Without `--profile` the app uses the usual folder of the user.
 
+Two profiles that find each other without any outside server, on Windows: build the example `local_relay` as well and run
+`powershell -ExecutionPolicy Bypass -File apps/connect/try-two-profiles.ps1` from the root.
+
 | Option | Environment | Meaning |
 |---|---|---|
 | `--profile <folder>` | `CONNECT_PROFILE` | Another profile. Two profiles can run side by side |
