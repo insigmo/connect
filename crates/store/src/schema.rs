@@ -10,7 +10,11 @@ use crate::{StoreError, search};
 type Migration = fn(&Transaction<'_>) -> Result<(), StoreError>;
 
 /// Step `n` takes a database from version `n` to `n + 1`.
-const MIGRATIONS: &[Migration] = &[|tx| Ok(tx.execute_batch(VERSION_1)?), search::create_index];
+const MIGRATIONS: &[Migration] = &[
+    |tx| Ok(tx.execute_batch(VERSION_1)?),
+    search::create_index,
+    |tx| Ok(tx.execute_batch(VERSION_3)?),
+];
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
 ///
@@ -96,6 +100,26 @@ CREATE TABLE group_starts (
     author BLOB NOT NULL,
     sequence INTEGER NOT NULL,
     PRIMARY KEY (group_id, author)
+) STRICT, WITHOUT ROWID;
+";
+
+/// The states of files and invites are those of `FileState` and `FollowState`.
+const VERSION_3: &str = "
+ALTER TABLE contacts ADD COLUMN address TEXT;
+
+ALTER TABLE attachments ADD COLUMN size INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE attachments ADD COLUMN state INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX attachments_by_hash ON attachments (hash);
+CREATE INDEX waiting_files ON attachments (message) WHERE state = 1;
+
+CREATE TABLE followed_invites (
+    issuer BLOB PRIMARY KEY,
+    invite TEXT NOT NULL,
+    name TEXT NOT NULL,
+    followed_at INTEGER NOT NULL,
+    state INTEGER NOT NULL DEFAULT 0,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
 ";
 

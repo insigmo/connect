@@ -558,6 +558,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "connect-messenger"
+version = "0.1.0"
+dependencies = [
+ "connect-core",
+ "connect-net",
+ "connect-store",
+ "iroh-relay",
+ "postcard",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
 name = "connect-net"
 version = "0.1.0"
 dependencies = [

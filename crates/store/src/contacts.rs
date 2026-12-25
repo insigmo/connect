@@ -19,6 +19,7 @@ use crate::{
 pub const MAX_CONTACT_NAME_LEN: usize = 256;
 
 const CONTACT_REQUESTS: &str = "contact_requests";
+const SUPERSEDING_RECORD: &str = "superseding_record";
 
 /// What a contact may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -109,22 +110,7 @@ impl Store {
         }
         check_name(name)?;
         let tx = self.transaction()?;
-        let outcome = if let Some(decision) = update_record(&tx, device)? {
-            AddContactOutcome::AlreadyKnown(decision)
-        } else {
-            tx.execute(
-                "INSERT INTO contacts (profile, name, state, device_record, added_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    profile.as_bytes(),
-                    name,
-                    state.to_db(),
-                    device.encode(),
-                    time_to_db(now)
-                ],
-            )?;
-            AddContactOutcome::Added
-        };
+        let outcome = add_contact(&tx, device, name, state, now)?;
         tx.commit()?;
         Ok(outcome)
     }
@@ -208,17 +194,89 @@ impl Store {
     }
 
     /// Removes a contact with the whole conversation and everything still
-    /// waiting to be sent.
+    /// waiting to be sent. Their contact request is forgotten too, so that an
+    /// old approval does not bring them back.
+    ///
+    /// The files of the conversation are not touched: release them in the
+    /// content store.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::UnknownContact`] or a database error.
     pub fn remove_contact(&mut self, profile: &ProfileId) -> Result<(), StoreError> {
-        let changed = self.conn.execute(
+        let mut requests = self.contact_requests()?;
+        requests.forget(*profile);
+        let tx = self.transaction()?;
+        let changed = tx.execute(
             "DELETE FROM contacts WHERE profile = ?1",
             [profile.as_bytes()],
         )?;
+        require_contact(changed)?;
+        set_meta(&tx, CONTACT_REQUESTS, &requests.to_bytes())?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remembers where a contact's device can be reached. The text is not
+    /// interpreted here. It is dropped when the contact moves to another
+    /// device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn set_contact_address(
+        &mut self,
+        profile: &ProfileId,
+        address: &str,
+    ) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE contacts SET address = ?2 WHERE profile = ?1",
+            params![profile.as_bytes(), address],
+        )?;
         require_contact(changed)
+    }
+
+    /// Where the contact's device was last known to be reachable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn contact_address(&self, profile: &ProfileId) -> Result<Option<String>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT address FROM contacts WHERE profile = ?1",
+                [profile.as_bytes()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownContact)
+    }
+
+    /// Remembers that the owner's profile has moved on to the device in
+    /// `record`, so that this one must not act for the profile any more.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongOwner`] if another profile signed the record,
+    /// or a database error.
+    pub fn save_superseding_record(&mut self, record: &DeviceRecord) -> Result<(), StoreError> {
+        if record.profile() != self.owner {
+            return Err(StoreError::WrongOwner);
+        }
+        set_meta(&self.conn, SUPERSEDING_RECORD, &record.encode())
+    }
+
+    /// The record stored by
+    /// [`save_superseding_record`](Self::save_superseding_record), if any. It
+    /// matters only if it is newer than this device's own record.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be read.
+    pub fn superseding_record(&self) -> Result<Option<DeviceRecord>, StoreError> {
+        meta(&self.conn, SUPERSEDING_RECORD)?
+            .map(|bytes| DeviceRecord::decode(&bytes).map_err(|_| StoreError::Damaged))
+            .transpose()
     }
 
     /// Stores the owner's invites together with the requests that came in
@@ -267,6 +325,32 @@ pub(crate) fn approved_contact(conn: &Connection, profile: &ProfileId) -> Result
     }
 }
 
+/// Adds a contact other than the owner with a valid name, or updates the device
+/// record of a known one.
+pub(crate) fn add_contact(
+    conn: &Connection,
+    device: &DeviceRecord,
+    name: &str,
+    state: ContactState,
+    now: u64,
+) -> Result<AddContactOutcome, StoreError> {
+    if let Some(decision) = update_record(conn, device)? {
+        return Ok(AddContactOutcome::AlreadyKnown(decision));
+    }
+    conn.execute(
+        "INSERT INTO contacts (profile, name, state, device_record, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            device.profile().as_bytes(),
+            name,
+            state.to_db(),
+            device.encode(),
+            time_to_db(now)
+        ],
+    )?;
+    Ok(AddContactOutcome::Added)
+}
+
 /// Returns nothing if the profile is not a contact.
 fn update_record(
     conn: &Connection,
@@ -288,7 +372,8 @@ fn update_record(
     if decision == RecordDecision::Replace {
         // The contact may be reachable on the new device, so try at once.
         conn.execute(
-            "UPDATE contacts SET device_record = ?2, failed_attempts = 0, next_attempt_at = 0
+            "UPDATE contacts
+             SET device_record = ?2, address = NULL, failed_attempts = 0, next_attempt_at = 0
              WHERE profile = ?1",
             params![profile.as_bytes(), incoming.encode()],
         )?;
@@ -312,7 +397,7 @@ fn read_contact(row: &Row<'_>) -> Result<Contact, StoreError> {
     })
 }
 
-fn check_name(name: &str) -> Result<(), InvalidContent> {
+pub(crate) fn check_name(name: &str) -> Result<(), InvalidContent> {
     if name.is_empty() || name.len() > MAX_CONTACT_NAME_LEN {
         return Err(InvalidContent::ContactName);
     }

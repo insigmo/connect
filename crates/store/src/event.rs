@@ -19,9 +19,10 @@ pub const MAX_REACTION_LEN: usize = 64;
 pub const MAX_READ_MESSAGES: usize = 256;
 /// Longest encoded event, in bytes: the largest message with ample room for
 /// the fixed fields.
-pub const MAX_EVENT_LEN: usize = MAX_TEXT_LEN + MAX_ATTACHMENTS * (MAX_FILE_NAME_LEN + 34) + 256;
+pub const MAX_EVENT_LEN: usize = MAX_TEXT_LEN + MAX_ATTACHMENTS * (MAX_FILE_NAME_LEN + 44) + 256;
 
-const EVENT_VERSION: u8 = 1;
+// Version 1 did not tell the size of a file.
+const EVENT_VERSION: u8 = 2;
 
 macro_rules! random_id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -100,6 +101,8 @@ pub struct Attachment {
     pub hash: ContentHash,
     /// Name to show, without any folder.
     pub file_name: String,
+    /// Size of the file in bytes, as claimed by the author.
+    pub size: u64,
 }
 
 impl fmt::Debug for Attachment {
@@ -107,6 +110,7 @@ impl fmt::Debug for Attachment {
         f.debug_struct("Attachment")
             .field("hash", &self.hash)
             .field("file_name", &Redacted(&self.file_name))
+            .field("size", &self.size)
             .finish()
     }
 }

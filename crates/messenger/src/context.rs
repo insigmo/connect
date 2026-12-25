@@ -1,0 +1,194 @@
+//! What all tasks of a messenger share.
+
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use connect_core::{
+    content_store::ContentStore,
+    identity::{DeviceRecord, ProfileId, ProfileKey},
+};
+use connect_net::{
+    Endpoint, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS, PeerAddress, RelayUrl,
+};
+use connect_store::{ContactState, Store};
+use tokio::sync::{Notify, Semaphore, watch};
+
+use crate::{Error, Event, events::Reporter, peers::Peers, worker::Worker};
+
+/// Connection attempts at the same time.
+pub(crate) const MAX_DIALS: usize = 8;
+
+pub(crate) struct Network {
+    pub(crate) endpoint: Endpoint,
+    /// Nothing without relays.
+    pub(crate) invites: Option<InviteEndpoint>,
+}
+
+pub(crate) struct Context {
+    pub(crate) profile: ProfileKey,
+    pub(crate) name: String,
+    pub(crate) record: DeviceRecord,
+    /// The configured relays, as far as they are known by name.
+    pub(crate) relays: Vec<RelayUrl>,
+    /// Time that a peer has for one step.
+    pub(crate) patience: Duration,
+    /// Nothing if the messenger was locked from the start.
+    pub(crate) network: Option<Network>,
+    pub(crate) db: Worker<Store>,
+    pub(crate) files: Worker<ContentStore>,
+    pub(crate) downloads: PathBuf,
+    pub(crate) reporter: Arc<Reporter>,
+    pub(crate) peers: Arc<Peers>,
+    pub(crate) dials: Semaphore,
+    /// Someone may have become due in the delivery queue.
+    pub(crate) deliveries: Notify,
+    /// An invite may have to be followed.
+    pub(crate) followed: Notify,
+    /// Contacts to connect to once even if nothing waits for them, so that they
+    /// learn that this device is online.
+    pub(crate) greetings: Mutex<HashSet<ProfileId>>,
+    pub(crate) is_locked: watch::Sender<bool>,
+}
+
+impl Context {
+    pub(crate) fn network(&self) -> Result<&Network, Error> {
+        self.network.as_ref().ok_or(Error::Locked)
+    }
+
+    /// Gives up the profile, which is on the device in `record` now.
+    pub(crate) async fn lock(&self, record: DeviceRecord) {
+        let save = move |store: &mut Store| store.save_superseding_record(&record);
+        if let Ok(Err(error)) = self.db.run(save).await {
+            // This device stops all the same. After a restart its contacts tell
+            // it again.
+            self.report_failure(&error.into());
+        }
+        if !self.is_locked.send_replace(true) {
+            self.reporter.report(Event::Locked);
+        }
+    }
+
+    pub(crate) fn report_failure(&self, error: &Error) {
+        // Stopping is no failure.
+        if !matches!(error, Error::Stopped) {
+            let reason = error.to_string();
+            self.reporter.report(Event::StorageFailed { reason });
+        }
+    }
+
+    pub(crate) fn report_conversation(&self, contact: ProfileId) {
+        self.reporter.report(Event::ConversationChanged { contact });
+    }
+
+    pub(crate) fn report_new_contact(&self) {
+        self.reporter.report(Event::ContactsChanged);
+        self.reporter.report(Event::FollowedInvitesChanged);
+    }
+
+    /// Connects to these contacts soon, whether or not something waits.
+    pub(crate) fn greet(&self, contacts: impl IntoIterator<Item = ProfileId>) {
+        let mut greetings = self
+            .greetings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        greetings.extend(contacts);
+        drop(greetings);
+        self.deliveries.notify_one();
+    }
+
+    pub(crate) fn take_greetings(&self) -> HashSet<ProfileId> {
+        std::mem::take(
+            &mut *self
+                .greetings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// Something was queued for a contact.
+    pub(crate) fn wake(&self, contact: &ProfileId) {
+        match self.peers.current(contact) {
+            Some(session) => {
+                session.outbox_changed.notify_one();
+                session.files_changed.notify_one();
+            }
+            None => self.deliveries.notify_one(),
+        }
+    }
+
+    /// Relays at which this device can be reached, the one in use first.
+    fn own_relays(&self) -> Vec<RelayUrl> {
+        let address = self.network.as_ref().map(|net| net.endpoint.address());
+        let in_use = address.iter().flat_map(PeerAddress::relays);
+        merge_relays(in_use, &self.relays)
+    }
+
+    pub(crate) fn own_address(&self) -> PeerAddress {
+        let address = self.network.as_ref().map(|net| net.endpoint.address());
+        let direct = address.map_or_else(Vec::new, |address| address.direct().to_vec());
+        let mut relays = self.own_relays();
+        relays.truncate(MAX_INTRODUCTION_RELAYS);
+        PeerAddress::new(self.record.node(), relays, direct)
+    }
+
+    /// What an approved contact is told about this device.
+    pub(crate) fn introduction(&self) -> Introduction {
+        Introduction::new(self.record.clone(), self.own_relays())
+    }
+
+    /// Where to connect to a contact, or nothing if they are not approved.
+    pub(crate) async fn address_of(
+        &self,
+        contact: ProfileId,
+    ) -> Result<Option<PeerAddress>, Error> {
+        let read = move |store: &mut Store| {
+            Ok::<_, Error>(match store.contact(&contact)? {
+                Some(found) if found.state == ContactState::Approved => {
+                    Some((found.device.node(), store.contact_address(&contact)?))
+                }
+                _ => None,
+            })
+        };
+        let Some((node, text)) = self.db.run(read).await?? else {
+            return Ok(None);
+        };
+        let known = text
+            .and_then(|text| text.parse::<PeerAddress>().ok())
+            .filter(|address| address.node() == node);
+        // The contact probably uses the same relays, even if they have moved.
+        let relays = known.iter().flat_map(PeerAddress::relays);
+        let relays = merge_relays(relays, &self.relays);
+        let direct = known.map_or_else(Vec::new, |address| address.direct().to_vec());
+        Ok(Some(PeerAddress::new(node, relays, direct)))
+    }
+}
+
+fn merge_relays<'a>(
+    first: impl Iterator<Item = &'a RelayUrl>,
+    others: &'a [RelayUrl],
+) -> Vec<RelayUrl> {
+    let mut relays: Vec<RelayUrl> = Vec::new();
+    for relay in first.chain(others) {
+        if !relays.contains(relay) {
+            relays.push(relay.clone());
+        }
+    }
+    relays
+}
+
+/// Whole seconds since the Unix epoch.
+pub(crate) fn now() -> u64 {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH);
+    elapsed.map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// Shown until a contact has told their name.
+pub(crate) fn placeholder_name(profile: &ProfileId) -> String {
+    let mut name = profile.to_string();
+    name.truncate(8);
+    name
+}

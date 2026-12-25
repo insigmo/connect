@@ -1,0 +1,751 @@
+use std::{
+    collections::HashSet,
+    fmt,
+    fs::File,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use connect_core::{
+    contact_request::is_valid_name,
+    content_store::{ContentHash, ContentStore},
+    identity::{
+        DeviceRecord, InviteAddress, InviteAddressProof, ProfileId, ProfileKey, RecordDecision,
+    },
+    invite::{Invite, InviteKind, InviteSecret},
+};
+use connect_net::{DeviceKey, Endpoint, InviteEndpoint, InviteKey, Relays};
+use connect_store::{
+    Attachment, ContactState, MessageContent, MessageId, MessageRef, Position, Store, StoreError,
+};
+use tokio::{
+    sync::{Notify, Semaphore, watch},
+    task::spawn_blocking,
+};
+
+use crate::{
+    Error, Event, Events,
+    context::{Context, MAX_DIALS, Network, now, placeholder_name},
+    events, files, network,
+    peers::Peers,
+    worker::Worker,
+};
+
+/// Everything a [`Messenger`] needs.
+#[derive(Debug)]
+pub struct Config {
+    /// The owner's identity.
+    pub profile: ProfileKey,
+    /// What the owner calls themselves. Contacts and the issuers of followed
+    /// invites see it.
+    pub name: String,
+    /// The secret key of this device.
+    pub device_key: DeviceKey,
+    /// The owner's signed statement that their profile is on this device.
+    pub record: DeviceRecord,
+    /// The key of the address at which strangers are received.
+    pub invite_key: InviteKey,
+    /// Relays and paths. Without relays there are no invites.
+    pub network: connect_net::Config,
+    /// The owner's database.
+    pub store: Store,
+    /// The files of the owner.
+    pub files: ContentStore,
+    /// Folder for unfinished downloads, on the same file system as `files`. It
+    /// is created if needed. Nothing else may use it.
+    pub downloads: PathBuf,
+}
+
+/// A file to send.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OutgoingFile {
+    /// Where it is now. It is copied unless its content is already stored.
+    pub path: PathBuf,
+    /// The name that the recipient sees.
+    pub name: String,
+}
+
+/// Shows no names, which are private.
+impl fmt::Debug for OutgoingFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OutgoingFile(..)")
+    }
+}
+
+/// A message to send.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    /// The text, or the caption of the files.
+    pub text: String,
+    /// Files in the order in which to show them.
+    pub files: Vec<OutgoingFile>,
+    /// The message that this one answers.
+    pub reply_to: Option<MessageRef>,
+}
+
+impl Draft {
+    /// A message that is only text.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+}
+
+/// Shows no text, which is private.
+impl fmt::Debug for Draft {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Draft")
+            .field("files", &self.files.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A running messenger. Clones share it.
+///
+/// Call [`stop`](Self::stop) at the end. When the last clone is dropped without
+/// that, the messenger stops by itself a little later.
+#[derive(Clone)]
+pub struct Messenger {
+    pub(crate) context: Arc<Context>,
+    /// Dropping the last one stops the messenger.
+    stop: Arc<watch::Sender<bool>>,
+    finished: watch::Receiver<bool>,
+}
+
+impl Messenger {
+    /// Opens the network and starts delivering. Must be called within a tokio
+    /// runtime.
+    ///
+    /// If the profile is known to have moved to another device, the messenger
+    /// starts [locked](Self::is_locked) and without network.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the parts of `config` do not belong together, or if
+    /// the storage or the network fails.
+    pub async fn start(config: Config) -> Result<(Self, Events), Error> {
+        let Config {
+            profile,
+            name,
+            device_key,
+            record,
+            invite_key,
+            network: net,
+            mut store,
+            mut files,
+            downloads,
+        } = config;
+        let own = profile.public();
+        if record.profile() != own || store.owner() != own {
+            return Err(Error::WrongProfile);
+        }
+        if !is_valid_name(&name) {
+            return Err(Error::InvalidName);
+        }
+
+        let folder = downloads.clone();
+        let invite_address = invite_key.address();
+        let own_record = record.clone();
+        let prepare = move || {
+            let is_locked = prepare(&mut store, &mut files, &folder, &own_record, invite_address)?;
+            let contacts = approved_contacts(&store)?;
+            Ok::<_, Error>((store, files, is_locked, contacts))
+        };
+        let prepared = spawn_blocking(prepare).await;
+        let (store, files, is_locked, contacts) = prepared.map_err(|_| Error::Stopped)??;
+
+        let relays = match &net.relays {
+            Relays::Urls(urls) => urls.clone(),
+            _ => Vec::new(),
+        };
+        let has_relays = !relays.is_empty() || net.relays == Relays::PublicForDevelopment;
+        let patience = net.connect_timeout;
+        let network = if is_locked {
+            None
+        } else {
+            let invites = if has_relays {
+                let proof = InviteAddressProof::issue(&profile, invite_address);
+                let relays = net.relays.clone();
+                Some(Box::pin(InviteEndpoint::bind(invite_key, &proof, relays, patience)).await?)
+            } else {
+                None
+            };
+            let endpoint = Box::pin(Endpoint::bind(device_key, &record, net)).await?;
+            Some(Network { endpoint, invites })
+        };
+
+        let (reporter, events) = events::channel();
+        if is_locked {
+            reporter.report(Event::Locked);
+        }
+        let context = Arc::new(Context {
+            profile,
+            name,
+            record,
+            relays,
+            patience,
+            network,
+            db: Worker::start("connect-database", store)?,
+            files: Worker::start("connect-files", files)?,
+            downloads,
+            reporter: Arc::new(reporter),
+            peers: Arc::new(Peers::new(own)),
+            dials: Semaphore::new(MAX_DIALS),
+            deliveries: Notify::new(),
+            followed: Notify::new(),
+            greetings: Mutex::new(contacts),
+            is_locked: watch::Sender::new(is_locked),
+        });
+        let (stop, stop_signal) = watch::channel(false);
+        let (finished_signal, finished) = watch::channel(false);
+        tokio::spawn(network::supervise(
+            context.clone(),
+            stop_signal,
+            finished_signal,
+        ));
+        let messenger = Self {
+            context,
+            stop: Arc::new(stop),
+            finished,
+        };
+        Ok((messenger, events))
+    }
+
+    /// Closes all connections, the database and the content store. When it
+    /// returns, both can be opened again. Every later command fails with
+    /// [`Error::Stopped`].
+    pub async fn stop(&self) {
+        self.stop.send_replace(true);
+        // An error means that the runtime is shutting down.
+        let _ = self.finished.clone().wait_for(|finished| *finished).await;
+    }
+
+    /// The owner's profile.
+    #[must_use]
+    pub fn profile(&self) -> ProfileId {
+        self.context.record.profile()
+    }
+
+    /// Whether the profile has moved to another device. The database can still
+    /// be [read](Self::read); every change fails with [`Error::Locked`].
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        *self.context.is_locked.borrow()
+    }
+
+    /// Whether there is a connection to this contact now.
+    #[must_use]
+    pub fn is_online(&self, contact: &ProfileId) -> bool {
+        self.context.peers.current(contact).is_some()
+    }
+
+    /// Reads from the database, for example with
+    /// [`Store::messages`] or [`Store::contacts`]. `query` runs on the database
+    /// thread, so everything else waits while it does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Stopped`] or the error of `query`.
+    pub async fn read<T: Send + 'static>(
+        &self,
+        query: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, Error> {
+        Ok(self.context.db.run(|store| query(store)).await??)
+    }
+
+    async fn write<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, Error> {
+        if self.is_locked() {
+            return Err(Error::Locked);
+        }
+        Ok(self.context.db.run(change).await??)
+    }
+
+    /// Where a stored file is, for reading only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Files`] if it is not in the content store.
+    pub async fn file_path(&self, hash: ContentHash) -> Result<PathBuf, Error> {
+        Ok(self
+            .context
+            .files
+            .run(move |files| files.path(&hash))
+            .await??)
+    }
+
+    /// Makes an invite and gets ready to receive those who follow it. A
+    /// permanent one is valid until it is revoked.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NoRelay`] without relays, or another [`Error`].
+    pub async fn create_invite(&self, kind: InviteKind) -> Result<Invite, Error> {
+        if self.is_locked() {
+            return Err(Error::Locked);
+        }
+        let invites = self.context.network()?.invites.as_ref();
+        let invites = invites.ok_or(Error::NoRelay)?;
+        let (key, address, relay) = (
+            &self.context.profile,
+            invites.address(),
+            invites.relay_hint(),
+        );
+        let invite = match kind {
+            InviteKind::OneTime => Invite::one_time(key, address, relay, now()),
+            InviteKind::Permanent => Invite::permanent(key, address, relay, None),
+        }?;
+        let registered = invite.clone();
+        self.write(move |store| {
+            let mut requests = store.contact_requests()?;
+            requests.invites_mut().forget_expired(now());
+            // It fails only for a foreign or known invite. This one is neither.
+            let _ = requests.invites_mut().register(&registered);
+            store.save_contact_requests(&requests)
+        })
+        .await?;
+        Ok(invite)
+    }
+
+    /// Stops an invite from being accepted. Requests that came in through it
+    /// stay. Returns `false` if there is no such invite.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the change cannot be stored.
+    pub async fn revoke_invite(&self, secret: InviteSecret) -> Result<bool, Error> {
+        self.write(move |store| {
+            let mut requests = store.contact_requests()?;
+            let is_known = requests.invites_mut().revoke(&secret);
+            store.save_contact_requests(&requests)?;
+            Ok(is_known)
+        })
+        .await
+    }
+
+    /// Asks the issuer of an invite to become a contact, now and later until
+    /// they decide. The outcome is an [`Event::FollowedInvitesChanged`]; see
+    /// [`Store::followed_invites`] and [`Store::contacts`].
+    ///
+    /// Call it only after the user agreed to add this person: the issuer may
+    /// approve at once and then learns this device. Without a `name` the
+    /// contact gets the one that they use themselves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NoRelay`] without relays, [`StoreError::OwnProfile`] for
+    /// the owner's invite, or another [`Error`].
+    pub async fn follow_invite(&self, invite: Invite, name: Option<String>) -> Result<(), Error> {
+        if self.is_locked() {
+            return Err(Error::Locked);
+        }
+        if self.context.network()?.invites.is_none() {
+            return Err(Error::NoRelay);
+        }
+        let name = name.unwrap_or_else(|| placeholder_name(&invite.issuer()));
+        self.write(move |store| store.follow_invite(&invite, &name, now()))
+            .await?;
+        self.context.reporter.report(Event::FollowedInvitesChanged);
+        self.context.followed.notify_one();
+        Ok(())
+    }
+
+    /// Stops asking the issuer of an invite. Returns `false` if none of theirs
+    /// was followed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the change cannot be stored.
+    pub async fn forget_followed_invite(&self, issuer: ProfileId) -> Result<bool, Error> {
+        let is_known = self
+            .write(move |store| store.forget_followed_invite(&issuer))
+            .await?;
+        self.context.reporter.report(Event::FollowedInvitesChanged);
+        Ok(is_known)
+    }
+
+    /// Accepts a person who asked to become a contact. They appear among the
+    /// contacts when they ask the next time, because only then their device
+    /// becomes known.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownRequest`] if they have not asked, or another
+    /// [`Error`].
+    pub async fn approve_request(&self, profile: ProfileId) -> Result<(), Error> {
+        self.decide(profile, true).await
+    }
+
+    /// Turns a person away who asked to become a contact. They learn only that
+    /// they were refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownRequest`] if they have not asked, or another
+    /// [`Error`].
+    pub async fn decline_request(&self, profile: ProfileId) -> Result<(), Error> {
+        self.decide(profile, false).await
+    }
+
+    async fn decide(&self, profile: ProfileId, approve: bool) -> Result<(), Error> {
+        let is_known = self
+            .write(move |store| {
+                let mut requests = store.contact_requests()?;
+                let is_known = if approve {
+                    requests.approve(profile)
+                } else {
+                    requests.decline(profile)
+                };
+                if is_known {
+                    store.save_contact_requests(&requests)?;
+                }
+                Ok(is_known)
+            })
+            .await?;
+        if !is_known {
+            return Err(Error::UnknownRequest);
+        }
+        self.context.reporter.report(Event::RequestsChanged);
+        Ok(())
+    }
+
+    /// Stores a message and sends it as soon as the contact is online.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Files`] or [`Error::Io`] if a file cannot be read or
+    /// copied, or another [`Error`]. Nothing is sent then.
+    pub async fn send(&self, contact: ProfileId, draft: Draft) -> Result<MessageRef, Error> {
+        if self.is_locked() {
+            return Err(Error::Locked);
+        }
+        let message = MessageRef {
+            author: self.profile(),
+            id: MessageId::generate()?,
+        };
+        let Draft {
+            text,
+            files: outgoing,
+            reply_to,
+        } = draft;
+        let attachments = if outgoing.is_empty() {
+            Vec::new()
+        } else {
+            self.context
+                .files
+                .run(move |files| import(files, contact, message, outgoing))
+                .await??
+        };
+        let used: files::Uses = attachments.iter().map(|a| (message, a.hash)).collect();
+        let content = MessageContent {
+            text,
+            attachments,
+            reply_to,
+        };
+        let queued = self
+            .change_conversation(contact, move |store| {
+                store.send_message(&contact, message.id, content, now())
+            })
+            .await;
+        if queued.is_err() {
+            self.release(contact, used).await?;
+        }
+        queued.map(|()| message)
+    }
+
+    /// Changes the text of one of the owner's messages.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::edit_message`] or another [`Error`].
+    pub async fn edit(
+        &self,
+        contact: ProfileId,
+        message: MessageRef,
+        text: String,
+    ) -> Result<(), Error> {
+        self.change_conversation(contact, move |store| {
+            store.edit_message(&contact, message, text, now())
+        })
+        .await
+    }
+
+    /// Deletes one of the owner's messages on both devices, with its files.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::delete_message`] or another [`Error`].
+    pub async fn delete(&self, contact: ProfileId, message: MessageRef) -> Result<(), Error> {
+        let used = self
+            .change_conversation(contact, move |store| {
+                let used = files::used_by(store, &contact, message)?;
+                store.delete_message(&contact, message, now())?;
+                Ok(used)
+            })
+            .await?;
+        self.release(contact, used).await
+    }
+
+    /// Sets the owner's reaction to any message, or takes it back.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::react`] or another [`Error`].
+    pub async fn react(
+        &self,
+        contact: ProfileId,
+        message: MessageRef,
+        reaction: Option<String>,
+    ) -> Result<(), Error> {
+        self.change_conversation(contact, move |store| {
+            store.react(&contact, message, reaction, now())
+        })
+        .await
+    }
+
+    /// Marks the contact's messages up to and including `through` as read and
+    /// tells the contact.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::mark_read`] or another [`Error`].
+    pub async fn mark_read(&self, contact: ProfileId, through: Position) -> Result<(), Error> {
+        self.change_conversation(contact, move |store| {
+            store.mark_read(&contact, through, now()).map(|_| ())
+        })
+        .await
+    }
+
+    /// Fetches a file of the contact's message that was larger than the limit
+    /// or could not be had before.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownFile`] if there is no such file, or another
+    /// [`Error`].
+    pub async fn request_file(
+        &self,
+        contact: ProfileId,
+        message: MessageRef,
+        hash: ContentHash,
+    ) -> Result<(), Error> {
+        let is_known = self
+            .change_conversation(contact, move |store| {
+                store.request_file(&contact, message, &hash)
+            })
+            .await?;
+        if is_known {
+            Ok(())
+        } else {
+            Err(Error::UnknownFile)
+        }
+    }
+
+    /// Sets the size in bytes up to which files are fetched without asking. See
+    /// [`Store::incoming_file_limit`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the change cannot be stored.
+    pub async fn set_incoming_file_limit(&self, limit: u64) -> Result<(), Error> {
+        let contacts = self
+            .write(move |store| {
+                store.set_incoming_file_limit(limit)?;
+                approved_contacts(store)
+            })
+            .await?;
+        for contact in &contacts {
+            self.context.wake(contact);
+        }
+        Ok(())
+    }
+
+    /// Changes the name shown for a contact.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::rename_contact`] or another [`Error`].
+    pub async fn rename_contact(&self, contact: ProfileId, name: String) -> Result<(), Error> {
+        self.write(move |store| store.rename_contact(&contact, &name))
+            .await?;
+        self.context.reporter.report(Event::ContactsChanged);
+        Ok(())
+    }
+
+    /// Cuts a contact off. The conversation stays, and what waits for them is
+    /// kept until they are unblocked.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or another [`Error`].
+    pub async fn block_contact(&self, contact: ProfileId) -> Result<(), Error> {
+        self.write(move |store| store.set_contact_state(&contact, ContactState::Blocked))
+            .await?;
+        self.context.peers.close(&contact);
+        self.context.reporter.report(Event::ContactsChanged);
+        Ok(())
+    }
+
+    /// Lets a blocked contact in again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or another [`Error`].
+    pub async fn unblock_contact(&self, contact: ProfileId) -> Result<(), Error> {
+        self.write(move |store| {
+            store.set_contact_state(&contact, ContactState::Approved)?;
+            store.retry_now(&contact)
+        })
+        .await?;
+        self.context.reporter.report(Event::ContactsChanged);
+        self.context.greet([contact]);
+        Ok(())
+    }
+
+    /// Removes a contact with the whole conversation and its files. They have
+    /// to be invited again to come back, and are not told.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or another [`Error`].
+    pub async fn remove_contact(&self, contact: ProfileId) -> Result<(), Error> {
+        let used: files::Uses = self
+            .write(move |store| {
+                let all = store.file_uses()?.into_iter();
+                let theirs = all.filter(|used| used.contact == contact);
+                let released = theirs.map(|used| (used.message, used.hash)).collect();
+                store.remove_contact(&contact)?;
+                Ok(released)
+            })
+            .await?;
+        self.context.peers.close(&contact);
+        self.context.reporter.report(Event::ContactsChanged);
+        self.release(contact, used).await?;
+        let downloads = self.context.downloads.clone();
+        // What a download is still writing to is removed at the next start.
+        let remove = move || files::remove_partials_of(&downloads, &contact);
+        let _ = spawn_blocking(remove).await;
+        Ok(())
+    }
+
+    /// Tries again at once to reach everyone, for example because the network is
+    /// back or the application came to the foreground.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the messenger is stopped or locked or the database
+    /// fails.
+    pub async fn retry_now(&self) -> Result<(), Error> {
+        let contacts = self
+            .write(|store| {
+                store.retry_all_now()?;
+                approved_contacts(store)
+            })
+            .await?;
+        self.context.greet(contacts);
+        self.context.followed.notify_one();
+        Ok(())
+    }
+
+    /// Changes a conversation and gets the change on its way. The user is
+    /// active, so an earlier failure to reach the contact does not count.
+    async fn change_conversation<T: Send + 'static>(
+        &self,
+        contact: ProfileId,
+        change: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, Error> {
+        let result = self
+            .write(move |store| {
+                let result = change(store)?;
+                // The change is stored already, so this must not turn it into a
+                // failure.
+                let _ = store.retry_now(&contact);
+                Ok(result)
+            })
+            .await?;
+        self.context.report_conversation(contact);
+        self.context.wake(&contact);
+        Ok(result)
+    }
+
+    async fn release(&self, contact: ProfileId, used: files::Uses) -> Result<(), Error> {
+        if used.is_empty() {
+            return Ok(());
+        }
+        let release = move |files: &mut ContentStore| files::release(files, &contact, &used);
+        self.context.files.run(release).await
+    }
+}
+
+impl fmt::Debug for Messenger {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Messenger")
+            .field("profile", &self.profile())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Repairs the storage after a crash and returns whether the profile has moved
+/// to another device.
+fn prepare(
+    store: &mut Store,
+    files: &mut ContentStore,
+    downloads: &std::path::Path,
+    record: &DeviceRecord,
+    invite_address: InviteAddress,
+) -> Result<bool, Error> {
+    files::reconcile(store, files, downloads)?;
+    let superseding = store.superseding_record()?;
+    if superseding.is_some_and(|newer| record.evaluate(&newer) == RecordDecision::Replace) {
+        return Ok(true);
+    }
+    let mut requests = store.contact_requests()?;
+    if requests
+        .invites_mut()
+        .revoke_other_addresses(invite_address)
+        > 0
+    {
+        store.save_contact_requests(&requests)?;
+    }
+    Ok(false)
+}
+
+fn approved_contacts(store: &Store) -> Result<HashSet<ProfileId>, StoreError> {
+    let contacts = store.contacts()?.into_iter();
+    let approved = contacts.filter(|contact| contact.state == ContactState::Approved);
+    Ok(approved.map(|contact| contact.profile).collect())
+}
+
+/// Puts files into the content store for a message that is about to be stored.
+fn import(
+    files: &mut ContentStore,
+    contact: ProfileId,
+    message: MessageRef,
+    outgoing: Vec<OutgoingFile>,
+) -> Result<Vec<Attachment>, Error> {
+    let owner = files::owner_id(&contact, message);
+    let mut attachments: Vec<Attachment> = Vec::new();
+    for OutgoingFile { path, name } in outgoing {
+        let imported = File::open(path)
+            .map_err(Error::from)
+            .and_then(|file| Ok(files.import(file, &owner)?));
+        match imported {
+            Ok(hash) => attachments.push(Attachment {
+                hash,
+                file_name: name,
+                size: files.size(&hash).unwrap_or(0),
+            }),
+            Err(error) => {
+                let unused: Vec<_> = attachments.iter().map(|a| (message, a.hash)).collect();
+                files::release(files, &contact, &unused);
+                return Err(error);
+            }
+        }
+    }
+    Ok(attachments)
+}
