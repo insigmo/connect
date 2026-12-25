@@ -15,6 +15,7 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -232,7 +233,7 @@ async function run() {
     await ira.picture('chat-waiting');
     step('a message waits while the other app is closed');
 
-    await oleg.start();
+    await oleg.start(join(here, '../src-tauri/icons/icon.png'));
     await oleg.chat('Ира');
     await oleg.message('Ты куда пропал?').waitFor();
     await ira.message('Ты куда пропал?').getByText('прочитано').waitFor();
@@ -253,6 +254,16 @@ async function run() {
     await oleg.page.getByText('Файл сохранён.').waitFor();
     if (!readFileSync(join(oleg.saved, 'Смета.txt')).equals(content)) fail('the saved file differs');
     step('a file, and the same file again: one copy on each side');
+
+    await oleg.button('Приложить файлы').click();
+    await oleg.page.locator('.picked li').waitFor();
+    await oleg.button('Отправить').click();
+    const picture = ira.page.getByRole('button', { name: 'Открыть картинку icon.png' }).locator('img');
+    await until('the picture', () => picture.evaluate((image) => image.complete && image.naturalWidth > 0));
+    await picture.click();
+    await ira.picture('chat-picture');
+    await ira.button('Закрыть').click();
+    step('a picture is shown');
 
     await ira.message('Как дела?').hover();
     await ira.message('Как дела?').getByRole('button', { name: 'Действия с сообщением' }).click();
@@ -289,8 +300,10 @@ try {
   await run();
   isDone = true;
 } finally {
-  if (isDone && !process.argv.includes('--keep')) rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
-  else console.log(`the profiles are still in ${folder}`);
+  if (isDone && !process.argv.includes('--keep')) {
+    // The processes of the webview outlive the app for a moment.
+    await rm(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  } else console.log(`the profiles are still in ${folder}`);
 }
 console.log(`all ${steps} steps passed, pictures in ${pictures}`);
 process.exit(0);

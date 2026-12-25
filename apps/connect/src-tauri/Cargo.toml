@@ -10,7 +10,7 @@ publish.workspace = true
 
 [lib]
 # Another name than the program, whose files would otherwise be overwritten.
-name = "connect_app"
+name = "connect_app_lib"
 # Android loads a `cdylib`. For the iPhone `staticlib` has to be added; it is
 # left out because it costs every build several hundred megabytes.
 crate-type = ["cdylib", "rlib"]
