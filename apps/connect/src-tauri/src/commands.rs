@@ -358,7 +358,7 @@ fn inside(folder: FilePath, name: &str) -> FilePath {
         FilePath::Path(path) => path.join(name).into(),
         FilePath::Url(mut url) => {
             if let Ok(mut parts) = url.path_segments_mut() {
-                parts.push(name);
+                parts.pop_if_empty().push(name);
             }
             FilePath::Url(url)
         }

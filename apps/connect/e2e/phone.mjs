@@ -59,11 +59,12 @@ class Phone extends Person {
   settings(more = {}) {
     const all = { CONNECT_RELAYS: this.relay, CONNECT_TEST_SAVE: document(''), KEEP_SCREEN_ON: 1, ...more };
     const text = Object.entries(all).map(([name, value]) => `${name}=${value}\n`).join('');
-    asApp('cat > test-settings', { input: text });
+    asApp('mkdir -p files/test && cat > test-settings', { input: text });
   }
 
   put(name, content) {
-    asApp(`mkdir -p files/test && cat > "files/test/${name}"`, { input: content });
+    // On Windows adb changes line ends in its input and stops at some bytes.
+    asApp(`mkdir -p files/test && base64 -d > "files/test/${name}"`, { input: content.toString('base64') });
   }
 
   read(name) {

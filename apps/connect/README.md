@@ -69,7 +69,7 @@ $env:JAVA_HOME = '<folder of the JDK>'
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:NDK_HOME = "$env:ANDROID_HOME\ndk\28.2.13676358"
 npm run tauri -- android build --debug --target aarch64 --apk
-adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+adb install --user 0 -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 ```
 
 `npm run tauri` warns that Gradle 9.9.2 does not run on Java 27. Gradle itself has supported it since 9.8.
