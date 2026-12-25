@@ -267,11 +267,13 @@ describe('the interface', () => {
     expect(sent('createInvite')).toEqual([]);
   });
 
-  it('warns when no server answers', async () => {
+  it.each(['unreachable', 'intercepted', 'wrongClock'] as const)('explains why no server can be used: %s', async (network) => {
     const { backend, emit, sent } = standIn({});
     await show(backend);
-    await emit({ type: 'network', network: 'unreachable' });
-    expect(place.textContent).toContain(t.network.unreachableText);
+    await emit({ type: 'network', network });
+    for (const [name, { title, text }] of Object.entries(t.network.problems)) {
+      expect(place.textContent!.includes(title) && place.textContent!.includes(text)).toBe(name === network);
+    }
     await press(t.common.retry);
     expect(sent('retryNow')).toHaveLength(1);
   });

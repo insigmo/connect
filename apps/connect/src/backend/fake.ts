@@ -138,7 +138,8 @@ const settings: Settings = {
 };
 
 let status: Status = { phase: 'ready', locked: scene === 'locked' };
-let network: Network = scene === 'unreachable' ? 'unreachable' : 'reachable';
+const problems: Network[] = ['unreachable', 'intercepted', 'wrongClock'];
+let network: Network = problems.find((problem) => problem === scene) ?? 'reachable';
 if (scene === 'new') status = { phase: 'new' };
 if (scene === 'starting') status = { phase: 'starting' };
 if (scene === 'failed') {

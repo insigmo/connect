@@ -166,8 +166,11 @@ export interface Settings {
   publicRelays: boolean;
 }
 
-/** `none`: no servers are configured. */
-export type Network = 'none' | 'connecting' | 'reachable' | 'unreachable';
+/**
+ * `none`: no servers are configured. `intercepted`: something else answered in
+ * the place of a server. `wrongClock`: a server's certificate is not valid now.
+ */
+export type Network = 'none' | 'connecting' | 'reachable' | 'unreachable' | 'intercepted' | 'wrongClock';
 
 export type AppEvent =
   | { type: 'status'; status: Status }

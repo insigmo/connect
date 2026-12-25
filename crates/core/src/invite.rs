@@ -319,6 +319,9 @@ struct BookEntry {
     state: InviteState,
 }
 
+/// An entry of the book in storage. The invite is encoded like its link.
+type EncodedEntry<'a> = (&'a [u8], InviteState);
+
 /// The issuer's list of invites and what happened to them.
 ///
 /// The book lives in memory. Store [`to_bytes`](Self::to_bytes) durably after
@@ -454,7 +457,7 @@ impl InviteBook {
             .iter()
             .map(|entry| (Zeroizing::new(entry.invite.0.encode()), entry.state))
             .collect();
-        let entries: Vec<(&[u8], InviteState)> = invites
+        let entries: Vec<EncodedEntry> = invites
             .iter()
             .map(|(invite, state)| (invite.as_slice(), *state))
             .collect();
@@ -473,8 +476,9 @@ impl InviteBook {
         if version != BOOK_VERSION {
             return Err(DecodeError::UnsupportedVersion(version));
         }
-        let ((issuer, entries), rest): ((ProfileId, Vec<(&[u8], InviteState)>), &[u8]) =
-            postcard::take_from_bytes(body).map_err(|_| DecodeError::Malformed)?;
+        let ((issuer, entries), rest) =
+            postcard::take_from_bytes::<(ProfileId, Vec<EncodedEntry>)>(body)
+                .map_err(|_| DecodeError::Malformed)?;
         if !rest.is_empty() {
             return Err(DecodeError::Malformed);
         }

@@ -36,6 +36,8 @@ const screens = [
   ['people', 'people'],
   ['people-empty', 'empty'],
   ['unreachable', 'unreachable'],
+  ['intercepted', 'intercepted'],
+  ['wrong-clock', 'wrongClock'],
   ['request', 'people', (page) => page.getByRole('button', { name: /Олег/ }).click()],
   ['followed', 'people', (page) => page.getByRole('button', { name: /Сосед снизу/ }).click()],
   ['chat', 'people', open('Марина')],

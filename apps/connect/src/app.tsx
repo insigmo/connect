@@ -132,14 +132,15 @@ function NetworkState() {
   if (!hasNetwork) {
     content = (
       <p>
-        <strong>{t.network.offline}</strong> {t.network.offlineText}
+        <strong>{t.network.offline}.</strong> {t.network.offlineText}
       </p>
     );
-  } else if (network === 'unreachable') {
+  } else if (network === 'unreachable' || network === 'intercepted' || network === 'wrongClock') {
+    const problem = t.network.problems[network];
     content = (
       <>
         <p>
-          <strong>{t.network.unreachable}</strong> {t.network.unreachableText}
+          <strong>{problem.title}.</strong> {problem.text}
         </p>
         <button type="button" class="link" onClick={() => void store.attempt(store.backend.retryNow())}>
           {t.common.retry}
