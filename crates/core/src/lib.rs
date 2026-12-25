@@ -7,6 +7,7 @@
 
 pub mod contact_request;
 pub mod content_store;
+pub mod file_lock;
 pub mod group_log;
 pub mod identity;
 pub mod invite;

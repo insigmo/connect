@@ -987,6 +987,7 @@ dependencies = [
  "getrandom 0.4.4",
  "postcard",
  "proptest",
+ "rustix",
  "serde",
  "subtle",
  "tempfile",

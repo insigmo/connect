@@ -32,7 +32,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::envelope;
+use crate::{envelope, file_lock::try_lock};
 
 const INDEX_MAGIC: &[u8; 8] = b"CNCTIDX\x01";
 const CHECKSUM_LEN: usize = 32;
@@ -306,7 +306,7 @@ impl ContentStore {
             fs::create_dir_all(directory).map_err(io_error("create the store directories"))?;
         }
         let lock = File::create(root.join("lock")).map_err(io_error("create the lock file"))?;
-        lock.try_lock().map_err(|error| match error {
+        try_lock(&lock).map_err(|error| match error {
             TryLockError::WouldBlock => StoreError::Locked,
             TryLockError::Error(source) => io_error("lock the store")(source),
         })?;
