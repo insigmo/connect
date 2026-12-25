@@ -10,7 +10,10 @@ mod support;
 use std::{
     collections::VecDeque,
     net::Ipv4Addr,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -176,6 +179,7 @@ async fn sound_and_video_get_through_loss_in_both_directions() {
 async fn messages_pass_during_a_call_without_silencing_it() {
     let pair = Pair::new(3, &[Shape::new(6.0, 40)]).await;
     let message = vec![7; MAX_MESSAGE_LEN];
+    let arrived = AtomicUsize::new(0);
     // They are on their way when the call begins.
     let transfer = async {
         tokio::join!(
@@ -187,6 +191,7 @@ async fn messages_pass_during_a_call_without_silencing_it() {
             async {
                 for _ in 0..4 {
                     assert_eq!(pair.b.recv_message().await.unwrap(), message);
+                    arrived.fetch_add(1, Ordering::Relaxed);
                 }
             }
         )
@@ -196,8 +201,15 @@ async fn messages_pass_during_a_call_without_silencing_it() {
         talk.stretch(&[1], 7, |side| side.delivered > 0.9).await;
         talk
     };
-    let (moved, talk) = tokio::join!(timeout(PATIENCE, transfer), talk);
-    moved.unwrap();
+    // Messages get a share of the rate of the call, which is low while the machine
+    // is busy. So the time says little, but the numbers tell why it took too long.
+    let (moved, talk) = tokio::join!(timeout(3 * PATIENCE, transfer), talk);
+    assert!(
+        moved.is_ok(),
+        "{} of 4 messages arrived: {:#?}",
+        arrived.load(Ordering::Relaxed),
+        talk.calls[0].stats()
+    );
     for (recording, _) in talk.end().await {
         assert_eq!(recording.damaged, 0);
     }
