@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect: макет экранов</title>
+<script>
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem('connect-mockup-theme'); } catch (e) {}
+    var dark = saved ? saved === 'dark' : !matchMedia('(prefers-color-scheme: light)').matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<style>
+  :root {
+    --accent: #F2A33A;
+    --on-accent: #15171A;
+    --answer: #1C7345;
+    --hangup: #C2301F;
+    --display: "Bahnschrift", "DIN Alternate", "Roboto", system-ui, sans-serif;
+    --text: "Segoe UI Variable Text", "Segoe UI", -apple-system, "Roboto", system-ui, sans-serif;
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0D0E10; --bg: #15171A; --surface: #202327; --raised: #2C3035;
+    --ink: #F5F1E9; --muted: #B7B2A8; --line: #3A3F45; --edge: #8D897F;
+    --accent-ink: #F2A33A; --frame: #34383E;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --page: #E6E1D6; --bg: #F7F5F1; --surface: #FFFFFF; --raised: #ECE7DD;
+    --ink: #15171A; --muted: #59554C; --line: #D8D2C5; --edge: #7A756A;
+    --accent-ink: #7D4400; --frame: #15171A;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  body, h1, h2, h3, p, ul, ol, figure, dl, dd { margin: 0; padding: 0; }
+  ul, ol { list-style: none; }
+  body { background: var(--page); color: var(--ink); font: 16px/1.45 var(--text); }
+  h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.1; text-wrap: balance; }
+  a { color: inherit; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; }
+  svg { display: block; }
+  .i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+  /* ---------- Страница ---------- */
+  .top { max-width: 1240px; margin: 0 auto; padding: 40px 12px 28px; display: grid; gap: 20px; }
+  .top h1 { font-size: clamp(2rem, 6vw, 3.25rem); letter-spacing: -.02em; }
+  .top p { max-width: 62ch; color: var(--muted); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .bar nav { display: flex; flex-wrap: wrap; gap: 8px; }
+  .bar nav a { min-height: 44px; padding: 0 14px; display: inline-flex; align-items: center; border-radius: 12px; background: var(--bg); text-decoration: none; }
+  .bar nav a:hover { background: var(--raised); }
+  .theme { min-height: 44px; padding: 0 6px 0 14px; display: inline-flex; gap: 12px; align-items: center; border-radius: 12px; background: var(--bg); }
+  .theme i { width: 52px; height: 32px; border-radius: 10px; border: 2px solid var(--edge); padding: 3px; }
+  .theme i::before { content: ""; display: block; width: 22px; height: 22px; border-radius: 6px; background: var(--edge); transition: transform .2s; }
+  .theme[aria-checked="true"] i { background: var(--accent); border-color: var(--accent); }
+  .theme[aria-checked="true"] i::before { transform: translateX(20px); background: var(--on-accent); }
+
+  .stage { max-width: 1240px; margin: 0 auto; padding: 12px 12px 72px; display: grid; gap: 56px 48px; justify-content: center; grid-template-columns: repeat(auto-fit, minmax(min(100%, 372px), 372px)); }
+  .screen { min-width: 0; scroll-margin-top: 12px; }
+  .screen > figcaption { padding: 16px 8px 0; display: grid; gap: 10px; color: var(--muted); font-size: .9375rem; }
+  .screen > figcaption h2 { color: var(--ink); font-size: 1.25rem; }
+
+  .phone { height: 780px; border: 8px solid var(--frame); border-radius: 40px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; position: relative; }
+  .clock { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 10px 22px 4px; font: 600 .8125rem/1.4 var(--display); }
+  .batt { width: 24px; height: 12px; border: 1.5px solid currentColor; border-radius: 3px; padding: 1.5px; }
+  .batt::before { content: ""; display: block; height: 100%; width: 70%; background: currentColor; }
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+
+  .sq { width: 48px; height: 48px; flex: none; display: grid; place-items: center; border-radius: 14px; background: var(--raised); text-decoration: none; }
+  .sq:hover { background: var(--line); }
+  .plain { background: none; }
+  .go { background: var(--accent); color: var(--on-accent); }
+  .go:hover { background: #FFB95A; }
+  .seg { display: flex; gap: 4px; padding: 4px; border-radius: 16px; background: var(--raised); }
+  .seg button { flex: 1; min-height: 44px; padding: 0 8px; border-radius: 12px; display: flex; justify-content: center; align-items: center; gap: 6px; color: var(--ink); font-size: .9375rem; }
+  .seg [aria-pressed="true"], .seg [aria-selected="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .big { min-height: 56px; width: 100%; padding: 0 20px; border-radius: 18px; display: flex; align-items: center; justify-content: center; gap: 10px; font: 600 1.0625rem/1.2 var(--display); text-decoration: none; }
+  .quiet { background: var(--raised); }
+  .quiet:hover { background: var(--line); }
+
+  /* ---------- 1. Люди ---------- */
+  .head { padding: 10px 14px 12px 20px; display: flex; align-items: center; gap: 4px; }
+  .head h2 { font-size: 2rem; flex: 1; letter-spacing: -.02em; }
+  .list { padding: 0 12px 16px; display: grid; gap: 10px; }
+  .card { position: relative; display: grid; grid-template-columns: 88px 1fr auto; align-items: center; gap: 12px; background: var(--surface); border-radius: 24px; padding: 8px 12px 8px 8px; }
+  .card .face { width: 88px; height: 100px; border-radius: 18px; }
+  .face { overflow: hidden; background: var(--raised); }
+  .face svg { width: 100%; height: 100%; }
+  .card h3 { margin: 0; font: 600 1.1875rem/1.2 var(--display); }
+  .card h3 a { text-decoration: none; }
+  .card h3 a::after { content: ""; position: absolute; inset: 0; border-radius: 24px; }
+  .card h3 a:focus-visible { outline: 0; }
+  .card h3 a:focus-visible::after { outline: 3px solid var(--ink); outline-offset: -3px; }
+  .card .body { min-width: 0; }
+  .card .last { font-size: .9375rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; margin-top: 3px; }
+  .meta { font-size: .8125rem; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+  .on::before { content: ""; width: 9px; height: 9px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 0 1px var(--accent-ink); }
+  .call { position: relative; z-index: 1; width: 60px; height: 60px; border-radius: 20px; display: grid; place-items: center; }
+  .call.off { border: 2px solid var(--edge); }
+  .call.off:hover { background: var(--raised); }
+  .lead { grid-template-columns: 128px 1fr; align-items: end; padding: 10px; gap: 14px; }
+  .lead .face { width: 128px; height: 148px; }
+  .lead .body { align-self: center; }
+  .lead h3 { font-size: 1.625rem; letter-spacing: -.01em; }
+  .lead .acts { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 60px; gap: 8px; position: relative; z-index: 1; }
+  .lead .big { min-height: 60px; border-radius: 20px; }
+  .req { min-height: 52px; padding: 0 16px; border-radius: 16px; border: 1.5px dashed var(--edge); display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; width: 100%; font-size: .9375rem; }
+  .req:hover { background: var(--surface); }
+  .tabs { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); padding: 6px 12px 12px; border-top: 1px solid var(--line); }
+  .tabs button { min-height: 52px; border-radius: 14px; display: grid; justify-items: center; align-content: center; gap: 1px; font-size: .8125rem; color: var(--muted); }
+  .tabs [aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 0 3px 0 -0px var(--accent); border-radius: 0; }
+
+  /* ---------- 2. Чат ---------- */
+  .chead { flex: none; padding: 4px 12px 10px 6px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+  .chead .face { width: 44px; height: 48px; border-radius: 12px; }
+  .chead h2 { font-size: 1.125rem; }
+  .chead .who { flex: 1; min-width: 0; }
+  .chead .who p { font-size: .8125rem; color: var(--muted); }
+  .log { padding: 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .day { align-self: center; font-size: .8125rem; color: var(--muted); padding: 2px 0; }
+  .m { max-width: 84%; padding: 10px 14px; border-radius: 18px; background: var(--surface); align-self: flex-start; border-bottom-left-radius: 4px; overflow-wrap: anywhere; }
+  .m.me { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-radius: 18px; border-bottom-right-radius: 4px; }
+  .m time, .st { font-size: .75rem; }
+  .m > time { display: block; color: var(--muted); margin-top: 2px; }
+  .st { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; }
+  .st svg { width: 30px; height: 10px; }
+  .m.wait { background: transparent; color: var(--ink); border: 2px dashed var(--accent-ink); }
+  .note { align-self: flex-end; max-width: 84%; font-size: .8125rem; color: var(--muted); text-align: right; }
+  .sticker { align-self: flex-start; width: 148px; }
+  .sticker time { font-size: .75rem; color: var(--muted); padding-left: 6px; }
+  .voice { display: flex; align-items: center; gap: 10px; }
+  .voice button { width: 44px; height: 44px; border-radius: 14px; background: var(--on-accent); color: var(--accent); display: grid; place-items: center; flex: none; }
+  .wave { display: flex; align-items: center; gap: 2px; height: 32px; }
+  .wave b { width: 3px; border-radius: 2px; background: currentColor; opacity: .45; }
+  .wave b.p { opacity: 1; }
+  .event { align-self: center; display: flex; align-items: center; gap: 8px; font-size: .875rem; padding: 6px 14px; border-radius: 12px; background: var(--raised); }
+  .event .i { width: 18px; height: 18px; }
+  .send { flex: none; display: flex; gap: 6px; padding: 8px 10px 14px; border-top: 1px solid var(--line); }
+  .send input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border-radius: 14px; border: 1.5px solid var(--edge); background: var(--surface); }
+  ::placeholder { color: var(--muted); opacity: 1; }
+
+  /* ---------- 3. Звонок ---------- */
+  #call .phone { background: #3A2620; }
+  .video { position: absolute; inset: 0 0 176px; }
+  .video > svg { width: 100%; height: 100%; }
+  .ctop { position: relative; margin: 10px 10px 0; padding: 12px 14px; border-radius: 28px 28px 18px 18px; background: var(--bg); display: grid; gap: 8px; }
+  .ctop .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .ctop h2 { font-size: 1.25rem; }
+  .ctop time { font: 600 1rem/1 var(--display); font-variant-numeric: tabular-nums; }
+  .path { display: flex; align-items: center; gap: 12px; }
+  .path svg { width: 84px; height: 28px; flex: none; color: var(--ink); }
+  .path strong { display: block; font-size: .9375rem; line-height: 1.25; }
+  .path span { font-size: .8125rem; color: var(--muted); line-height: 1.3; display: block; }
+  .self { position: absolute; right: 12px; bottom: 188px; width: 96px; height: 128px; border-radius: 20px; overflow: hidden; border: 3px solid var(--bg); background: var(--raised); }
+  .self svg { width: 100%; height: 100%; }
+  .self p { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font-size: .8125rem; background: var(--raised); }
+  .ctrl { position: absolute; inset: auto 0 0; height: 176px; background: var(--bg); padding: 14px 14px 16px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 8px; }
+  .ctrl button { min-height: 68px; border-radius: 18px; background: var(--raised); display: grid; justify-items: center; align-content: center; gap: 4px; font-size: .75rem; }
+  .ctrl button:hover { background: var(--line); }
+  .ctrl button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .ctrl .end { grid-column: 1 / -1; min-height: 60px; display: flex; align-items: center; justify-content: center; gap: 10px; font: 600 1.0625rem/1 var(--display); }
+  .ctrl .end, .ctrl .end:hover, .no { background: var(--hangup); color: #fff; }
+  .yes { background: var(--answer); color: #fff; }
+  .incoming { position: absolute; inset: 0; background: var(--bg); display: flex; flex-direction: column; padding: 44px 16px 20px; gap: 18px; text-align: center; }
+  .incoming .face { flex: 1; min-height: 0; border-radius: 32px; }
+  .incoming h2 { font-size: 2.25rem; letter-spacing: -.02em; }
+  .incoming p { color: var(--muted); }
+  .incoming .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .incoming .big { min-height: 72px; border-radius: 24px; padding: 0 8px; }
+
+  /* ---------- 4. Первый запуск ---------- */
+  .hello { flex: 1; display: flex; flex-direction: column; padding: 8px 20px 18px; gap: 16px; min-height: 0; overflow-y: auto; }
+  .hello .wire { margin: 0 -20px; height: 148px; flex: none; }
+  .hello .wire svg { width: 100%; height: 100%; }
+  .hello h2 { font-size: 2.375rem; letter-spacing: -.025em; }
+  .hello p { color: var(--muted); }
+  .hello input { width: 100%; height: 60px; border: 2px solid var(--edge); border-radius: 18px; padding: 0 18px; background: var(--surface); font: 600 1.25rem/1 var(--display); }
+  .hello .big[disabled] { background: var(--raised); color: var(--muted); cursor: not-allowed; }
+  .hello .preview { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 20px; background: var(--surface); }
+  .mono { width: 56px; height: 64px; border-radius: 14px; display: grid; place-items: center; background: var(--raised); font: 600 1.75rem/1 var(--display); flex: none; }
+  .preview strong { display: block; font: 600 1.125rem/1.2 var(--display); overflow-wrap: anywhere; }
+  .preview span { font-size: .8125rem; color: var(--muted); }
+  .hello .alt { margin-top: auto; display: grid; gap: 4px; }
+  .link { min-height: 44px; text-decoration: underline; text-underline-offset: 4px; font-size: .9375rem; }
+  .link:hover { text-decoration-thickness: 2px; }
+
+  /* ---------- 5. Контакт ---------- */
+  .share { padding: 4px 16px 18px; display: grid; gap: 14px; align-content: start; }
+  .panel { display: grid; gap: 12px; align-content: center; min-height: 356px; background: var(--surface); border-radius: 28px; padding: 18px; }
+  .panel p { font-size: .9375rem; text-align: center; }
+  .qr { width: min(100%, 252px); margin: 0 auto; background: #fff; border-radius: 18px; padding: 16px; }
+  .url { font: 600 1.0625rem/1.4 var(--display); overflow-wrap: anywhere; text-align: center; padding: 18px 12px; border-radius: 16px; border: 1.5px dashed var(--edge); }
+  .nfc { height: 148px; margin: 0 auto; }
+  .panel dl { display: grid; gap: 8px; font-size: .875rem; }
+  .panel dl div { display: grid; grid-template-columns: 1fr 1.25fr; gap: 10px; }
+  .panel dt { font-weight: 600; }
+  .panel dd { color: var(--muted); }
+  .share .hint { font-size: .875rem; color: var(--muted); }
+
+  /* ---------- Пояснения ---------- */
+  .legend { background: var(--bg); border-radius: 40px; padding: 28px 24px; display: grid; gap: 22px; align-content: start; align-self: start; min-width: 0; }
+  .legend h2 { font-size: 1.5rem; }
+  .legend h3 { font-size: 1.0625rem; margin-bottom: 10px; }
+  .legend li { display: flex; gap: 14px; align-items: center; padding: 7px 0; font-size: .9375rem; }
+  .legend li > svg { width: 48px; height: 16px; flex: none; }
+  .legend p { font-size: .9375rem; color: var(--muted); }
+  .sw { width: 48px; height: 32px; border-radius: 10px; border: 1px solid var(--edge); flex: none; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+    button, a { transition: background-color .15s; }
+    .dash { animation: run 1.6s linear infinite; }
+    @keyframes run { to { stroke-dashoffset: -12; } }
+    .ring { transform-origin: 90px 74px; animation: ring 2.4s ease-out infinite; }
+    @keyframes ring { from { opacity: 1; transform: scale(.7); } to { opacity: .15; transform: scale(1.1); } }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5 3h4l2 5-2.6 1.8a12 12 0 0 0 5.8 5.8L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z"/></symbol>
+    <symbol id="i-end" viewBox="0 0 24 24"><path d="M3 14.5c0-6 18-6 18 0v2l-5 .8-.8-3.6a14 14 0 0 0-6.4 0L8 17.300l-5-.8z"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="2.500" y="6" width="13" height="12" rx="2.500"/><path d="m15.500 11 6-3.500v9l-6-3.500"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500V21"/></symbol>
+    <symbol id="i-flip" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4.500L20 9M20 4v5h-5M20 13a8 8 0 0 1-14 4.500L4 15M4 20v-5h5"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.500 5-7 7 7 7"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9.500 5 7 7-7 7"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 20V5M5.500 11 12 4.500 18.500 11"/></symbol>
+    <symbol id="i-sticker" viewBox="0 0 24 24"><path d="M20 13V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h6zM13 20v-4a3 3 0 0 1 3-3h4M9 9v1M15 9v1"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.500v13l10.500-6.500z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.500 6v12M15.500 6v12" stroke-width="4"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20c0-8 14-8 14 0M16 4.500a4 4 0 0 1 0 7M18.500 14.500c2.500 1 3.500 3 3.500 5.500"/></symbol>
+    <symbol id="i-me" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.500"/><path d="M4 21c0-9 16-9 16 0"/></symbol>
+    <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2M20 14v6h-6v-1"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .4l3.500-3.500a4 4 0 0 0-6-6L12 6.500M14 10a4 4 0 0 0-6-.4l-3.500 3.500a4 4 0 0 0 6 6L12 17.500"/></symbol>
+    <symbol id="i-nfc" viewBox="0 0 24 24"><path d="M6 9.500a6 6 0 0 1 0 5M10 7a11 11 0 0 1 0 10M14 4.500a17 17 0 0 1 0 15"/></symbol>
+
+    <!-- Состояния доставки: два устройства и линия между ними -->
+    <symbol id="s-wait" viewBox="0 0 30 10"><circle cx="5" cy="5" r="4" fill="currentColor"/><path class="dash" d="M11 5h9" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3"/><circle cx="25" cy="5" r="3.200" fill="none" stroke="currentColor" stroke-width="1.600"/></symbol>
+    <symbol id="s-got" viewBox="0 0 30 10"><circle cx="5" cy="5" r="4" fill="currentColor"/><path d="M5 5h20" stroke="currentColor" stroke-width="2"/><circle cx="25" cy="5" r="4" fill="currentColor"/></symbol>
+    <symbol id="s-read" viewBox="0 0 30 10"><path d="M5 5h20" stroke="currentColor" stroke-width="10" stroke-linecap="round"/></symbol>
+
+    <!-- Нарисованные портреты -->
+    <symbol id="p-marina" viewBox="0 0 100 112" preserveAspectRatio="xMidYMid slice">
+      <path fill="#D9694A" d="M0 0h100v112H0z"/><circle cx="78" cy="24" r="30" fill="#F0B45C"/>
+      <path fill="#33201C" d="M22 88V50c0-40 58-40 58 0v38z"/>
+      <path fill="#EBB491" d="M42 66h18v20H42z"/><path fill="#F5CDAE" d="M33 44c0-22 36-22 36 0v10c0 24-36 24-36 0z"/>
+      <path fill="#33201C" d="M31 48c4-2 20-6 24-18 4 10 10 16 16 18 0-32-40-32-40 0z"/>
+      <path fill="#F7F1E3" d="M12 112c0-36 78-36 78 0z"/><path fill="#EBB491" d="M40 84c4 10 18 10 22 0l-2-4H42z"/>
+      <path d="M41 51v3M60 51v3M45 63c4 3 8 3 12 0" stroke="#33201C" stroke-width="2.500" stroke-linecap="round" fill="none"/>
+    </symbol>
+    <symbol id="p-timur" viewBox="0 0 100 112" preserveAspectRatio="xMidYMid slice">
+      <path fill="#E3CFA6" d="M0 0h100v112H0z"/><path fill="#C9AE7B" d="M0 62h100v50H0z"/>
+      <path fill="#8A5638" d="M41 66h18v20H41z"/><path fill="#A86D49" d="M31 40h38v18c0 24-38 24-38 0z"/>
+      <path fill="#1D1B1C" d="M31 56c4 6 6 4 10 3 6-2 12-2 18 0 4 1 6 3 10-3v6c0 24-38 24-38 0z"/>
+      <path fill="#B23A2A" d="M28 42c-2-34 46-34 44 0z"/><path fill="#8E2B1F" d="M26 38h48v8H26z"/>
+      <path fill="#2F3438" d="M10 112c0-38 80-38 80 0z"/>
+      <path d="M41 51v3M59 51v3" stroke="#1D1B1C" stroke-width="2.500" stroke-linecap="round"/><path d="M45 65h10" stroke="#E8C7A8" stroke-width="2.500" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="p-ded" viewBox="0 0 100 112" preserveAspectRatio="xMidYMid slice">
+      <path fill="#4B4640" d="M0 0h100v112H0z"/><path fill="#5E574E" d="M0 0h34v112H0z"/>
+      <path fill="#DDA583" d="M41 64h18v22H41z"/><path fill="#EDBE9C" d="M31 42c0-26 38-26 38 0v14c0 24-38 24-38 0z"/>
+      <path fill="#EFEAE0" d="M29 52c-6-14 0-24 6-26-3 8-2 16-2 26zM71 52c6-14 0-24-6-26 3 8 2 16 2 26zM36 63c6-6 10-4 14-2 4-2 8-4 14 2-4 6-24 6-28 0z"/>
+      <path fill="#A5662D" d="M8 112c0-38 84-38 84 0z"/><path fill="#EFEAE0" d="m40 82 10 12 10-12-4-3H44z"/>
+      <g fill="none" stroke="#25221F" stroke-width="2.500"><circle cx="41" cy="50" r="7"/><circle cx="59" cy="50" r="7"/><path d="M48 50h4"/></g>
+      <circle cx="41" cy="50" r="1.800" fill="#25221F"/><circle cx="59" cy="50" r="1.800" fill="#25221F"/>
+    </symbol>
+    <symbol id="p-self" viewBox="0 0 100 112" preserveAspectRatio="xMidYMid slice">
+      <path fill="#C9C1B2" d="M0 0h100v112H0z"/><path fill="#ADA391" d="M66 0h34v112H66z"/>
+      <path fill="#D9A17C" d="M42 64h17v22H42z"/><path fill="#EDBC98" d="M32 40h36v16c0 24-36 24-36 0z"/>
+      <path fill="#A4532A" d="M28 48c-8-36 50-42 46-4l-4 6c0-8-4-12-8-14-10 4-20 4-28 2-2 4-2 8-2 12z"/>
+      <path fill="#E0A23F" d="M10 112c0-38 80-38 80 0z"/><path fill="#C2842A" d="M38 82c4 12 20 12 24 0l5 3c-6 16-28 16-34 0z"/>
+      <path d="M42 50v3M58 50v3M45 62c4 3 7 3 11 0" stroke="#3A2017" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+    </symbol>
+    <symbol id="p-group" viewBox="0 0 100 112" preserveAspectRatio="xMidYMid slice">
+      <path fill="#F0DDBB" d="M0 0h100v112H0z"/><circle cx="50" cy="52" r="36" fill="#E3B25F"/>
+      <path fill="#7C3527" d="M4 112 34 48l30 64z"/><path fill="#F7F1E3" d="m34 48-9 19 9-5 8 6z"/>
+      <path fill="#2F3438" d="m38 112 30-50 30 50z"/><path fill="#F7F1E3" d="m68 62-9 15 9-4 9 5z"/>
+    </symbol>
+
+    <symbol id="sticker-kettle" viewBox="14 -8 130 138">
+      <g stroke="#fff" stroke-width="12" stroke-linejoin="round" stroke-linecap="round" fill="#fff"><path d="M34 118c-14-52 10-72 38-72s52 20 38 72zM106 78l26-16-8 40-16 4M44 52C44 14 100 14 100 52M58 14c-6-6 4-8 0-14M76 12c-6-6 4-8 0-12"/></g>
+      <path d="M46 54C46 18 98 18 98 54" fill="none" stroke="#2B2523" stroke-width="7"/>
+      <path fill="#A83A28" d="m104 76 28-14-8 40-18 4z"/><path fill="#CB4B34" d="M34 118c-14-52 10-72 38-72s52 20 38 72z"/>
+      <path fill="#E57A5C" d="M44 104c-6-26 0-40 12-46-6 14-8 28-6 46z"/><path fill="#2B2523" d="M52 46h40v6H52zM32 114h80v8H32z"/><circle cx="72" cy="42" r="6" fill="#F2A33A"/>
+      <path d="M58 76c2-5 8-5 10 0M80 76c2-5 8-5 10 0" fill="none" stroke="#2B2523" stroke-width="4" stroke-linecap="round"/><path fill="#2B2523" d="M64 88h20c0 16-20 16-20 0z"/><path fill="#F2A33A" d="M69 97c3-3 7-3 10 0-3 3-7 3-10 0z"/>
+      <circle cx="53" cy="88" r="5" fill="#F0A38C"/><circle cx="95" cy="88" r="5" fill="#F0A38C"/>
+      <path d="M58 16c-6-6 4-8 0-14M76 14c-6-6 4-8 0-12" fill="none" stroke="#B59D7C" stroke-width="4" stroke-linecap="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<header class="top">
+  <h1>Connect: макет экранов</h1>
+  <p>Мессенджер, в котором главное звонок. Нажмите на карточку, кнопку звонка или вкладку: основные переходы работают. Имена, цифры и ссылки здесь вымышлены.</p>
+  <div class="bar">
+    <button class="theme" id="theme" type="button" role="switch" aria-checked="true">Тёмная тема <i aria-hidden="true"></i></button>
+    <nav aria-label="Экраны">
+      <a href="#people">Люди</a><a href="#chat">Чат</a><a href="#call">Звонок</a><a href="#start">Первый запуск</a><a href="#share">Контакт</a>
+    </nav>
+  </div>
+</header>
+
+<main class="stage">
+
+  <!-- 1 -->
+  <figure class="screen" id="people">
+    <div class="phone">
+      <div class="clock" aria-hidden="true"><span>18:42</span><span class="batt"></span></div>
+      <div class="head">
+        <h2>Люди</h2>
+        <button class="sq plain" type="button" aria-label="Поиск"><svg class="i"><use href="#i-search"/></svg></button>
+        <a class="sq" href="#share" aria-label="Добавить человека"><svg class="i"><use href="#i-plus"/></svg></a>
+      </div>
+      <div class="scroll">
+        <div class="list">
+          <article class="card lead">
+            <div class="face"><svg aria-hidden="true"><use href="#p-timur"/></svg></div>
+            <div class="body">
+              <h3><a href="#chat">Тимур</a></h3>
+              <p class="last">Дошёл до дома, набери как сможешь</p>
+              <p class="meta on">в сети</p>
+            </div>
+            <div class="acts">
+              <a class="big go" href="#call"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>Позвонить</a>
+              <a class="call quiet" href="#call" aria-label="Видеозвонок Тимуру"><svg class="i"><use href="#i-video"/></svg></a>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="face"><svg aria-hidden="true"><use href="#p-marina"/></svg></div>
+            <div class="body">
+              <h3><a href="#chat">Марина</a></h3>
+              <p class="last">Вы: Билеты у меня, встретимся у входа</p>
+              <p class="meta"><svg width="30" height="10" aria-hidden="true"><use href="#s-wait"/></svg>ждёт её</p>
+            </div>
+            <a class="call off" href="#call" aria-label="Позвонить Марине, сейчас не в сети"><svg class="i"><use href="#i-phone"/></svg></a>
+          </article>
+
+          <article class="card">
+            <div class="face"><svg aria-hidden="true"><use href="#p-ded"/></svg></div>
+            <div class="body">
+              <h3><a href="#chat">Дедушка</a></h3>
+              <p class="last">Голосовое, 0:41</p>
+              <p class="meta on">в сети</p>
+            </div>
+            <a class="call go" href="#call" aria-label="Позвонить дедушке"><svg class="i"><use href="#i-phone"/></svg></a>
+          </article>
+
+          <article class="card">
+            <div class="face"><svg aria-hidden="true"><use href="#p-group"/></svg></div>
+            <div class="body">
+              <h3><a href="#chat">Поход в мае</a></h3>
+              <p class="last">Лена: беру палатку на троих</p>
+              <p class="meta">4 человека</p>
+            </div>
+            <a class="call go" href="#call" aria-label="Позвонить группе «Поход в мае»"><svg class="i"><use href="#i-phone"/></svg></a>
+          </article>
+
+          <button class="req" type="button"><span><strong>Олег</strong> хочет добавить вас</span><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></button>
+        </div>
+      </div>
+      <div class="tabs">
+        <button type="button" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-people"/></svg>Люди</button>
+        <button type="button"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>Звонки</button>
+        <button type="button"><svg class="i" aria-hidden="true"><use href="#i-me"/></svg>Я</button>
+      </div>
+    </div>
+    <figcaption><h2>1. Люди</h2><p>Сверху тот, с кем говорите чаще. Заливка на кнопке звонка значит «в сети», контур значит «сейчас недоступен».</p></figcaption>
+  </figure>
+
+  <!-- 2 -->
+  <figure class="screen" id="chat">
+    <div class="phone">
+      <div class="clock" aria-hidden="true"><span>18:42</span><span class="batt"></span></div>
+      <div class="chead">
+        <a class="sq plain" href="#people" aria-label="Назад к людям"><svg class="i"><use href="#i-back"/></svg></a>
+        <div class="face"><svg aria-hidden="true"><use href="#p-marina"/></svg></div>
+        <div class="who"><h2>Марина</h2><p>была в 17:10</p></div>
+        <a class="sq plain" href="#call" aria-label="Видеозвонок"><svg class="i"><use href="#i-video"/></svg></a>
+        <a class="sq go" href="#call" aria-label="Позвонить"><svg class="i"><use href="#i-phone"/></svg></a>
+      </div>
+      <div class="scroll" id="logbox" tabindex="0" role="log" aria-label="Переписка с Мариной">
+        <div class="log" id="log">
+          <p class="day">Сегодня</p>
+          <div class="m">Концерт в семь, не забудь!<time>16:48</time></div>
+          <div class="m me">Помню. Чай до или после?<div class="st"><time>16:50</time><svg aria-hidden="true"><use href="#s-read"/></svg>прочитано</div></div>
+          <div class="sticker"><svg width="148" height="140" role="img" aria-label="Стикер: довольный чайник"><use href="#sticker-kettle"/></svg><time>16:51</time></div>
+          <p class="event"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>Звонок, 12 минут</p>
+          <div class="m me">
+            <div class="voice">
+              <button type="button" id="play" aria-label="Слушать голосовое, 18 секунд"><svg class="i"><use href="#i-play"/></svg></button>
+              <div class="wave" id="wave" aria-hidden="true"></div><span id="vt">0:18</span>
+            </div>
+            <div class="st"><time>17:24</time><svg aria-hidden="true"><use href="#s-got"/></svg>доставлено</div>
+          </div>
+          <div class="m me wait">Билеты у меня, встретимся у входа<div class="st"><time>18:40</time><svg aria-hidden="true"><use href="#s-wait"/></svg>ждёт Марину</div></div>
+          <p class="note" id="note">Марина не в сети. Сообщение хранится у вас и уйдёт само, когда оба телефона будут на связи.</p>
+        </div>
+      </div>
+      <form class="send" id="send">
+        <button class="sq plain" type="button" aria-label="Стикеры"><svg class="i"><use href="#i-sticker"/></svg></button>
+        <input id="msg" type="text" placeholder="Сообщение" aria-label="Сообщение" autocomplete="off">
+        <button class="sq quiet" id="sendbtn" type="submit" aria-label="Записать голосовое"><svg class="i"><use href="#i-mic"/></svg></button>
+      </form>
+    </div>
+    <figcaption><h2>2. Чат</h2><p>Пока сообщение не принято, у него пунктирный контур вместо заливки. Напишите что-нибудь, и оно тоже встанет в ожидание.</p></figcaption>
+  </figure>
+
+  <!-- 3 -->
+  <figure class="screen" id="call">
+    <div class="phone">
+      <div class="video">
+        <svg viewBox="0 0 360 600" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Рисунок вместо видео: Тимур в комнате у окна">
+          <path fill="#7A3B2A" d="M0 0h360v600H0z"/><path fill="#5F2C20" d="M0 0h70v600H0z"/>
+          <path fill="#2B1C1A" d="M196 120h138v230H196z"/><path fill="#E98F45" d="M206 130h118v210H206z"/><circle cx="276" cy="250" r="36" fill="#FBD08A"/>
+          <path fill="#A44A30" d="M206 290l34-34 28 26 30-38 26 30v66H206z"/><path fill="#2B1C1A" d="M261 130h8v210h-8zM188 346h154v12H188z"/>
+          <path d="M44 100v90" stroke="#2B1C1A" stroke-width="4"/><path fill="#F2A33A" d="m18 236 14-46h24l14 46z"/><path fill="#8F4A2F" d="M0 600 14 236h60l60 364z"/>
+          <path fill="#3B241F" d="M0 440h110v14H0z"/><path fill="#C9553A" d="M12 392h14v48H12z"/><path fill="#E8C98F" d="M28 380h12v60H28z"/><path fill="#2F3438" d="M42 398h18v42H42z"/>
+          <path fill="#8A5638" d="M150 392h64v80h-64z"/><path fill="#A86D49" d="M112 290h140v76c0 88-140 88-140 0z"/><path fill="#94593B" d="M102 336c-14-6-16 34 8 36zM262 336c14-6 16 34-8 36z"/>
+          <path fill="#1D1B1C" d="M112 352c12 26 22 20 36 14 22-8 46-8 68 0 14 6 24 12 36-14v18c0 88-140 88-140 0z"/>
+          <path fill="#B23A2A" d="M102 296c-10-124 170-124 160 0z"/><path fill="#8E2B1F" d="M94 276h176v32H94z"/><path d="M130 280v24M160 280v24M190 280v24M220 280v24M250 280v24" stroke="#A33626" stroke-width="4"/>
+          <path fill="#2F3438" d="M30 600c0-190 304-190 304 0z"/><path fill="#454C52" d="M142 460c10 40 70 40 80 0l12 6c-14 56-90 56-104 0z"/>
+          <path d="M148 330v10M216 330v10" stroke="#1D1B1C" stroke-width="9" stroke-linecap="round"/><path d="M136 316c8-6 16-6 24-2M204 314c8-4 16-4 24 2" stroke="#1D1B1C" stroke-width="6" stroke-linecap="round" fill="none"/><path fill="#fff" d="M156 382h52c-4 26-48 26-52 0z"/>
+        </svg>
+      </div>
+      <div class="ctop">
+        <div class="row"><h2>Тимур</h2><time aria-label="Длительность 4 минуты 12 секунд">04:12</time></div>
+        <div class="path" id="path" aria-live="polite">
+          <svg viewBox="0 0 84 28" aria-hidden="true" id="p-direct"><path d="M9 14h66" stroke="var(--accent)" stroke-width="5"/><circle cx="9" cy="14" r="8" fill="currentColor"/><circle cx="75" cy="14" r="8" fill="currentColor"/></svg>
+          <svg viewBox="0 0 84 28" aria-hidden="true" id="p-relay" hidden><path d="M9 20 42 8l33 12" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="6 5"/><circle cx="9" cy="20" r="7" fill="currentColor"/><circle cx="75" cy="20" r="7" fill="currentColor"/><path d="M34 1h16v14H34z" fill="var(--bg)" stroke="currentColor" stroke-width="2.500"/></svg>
+          <div><strong id="pt">Напрямую</strong><span id="pd">1080p, задержка 48 мс</span></div>
+        </div>
+      </div>
+      <div class="self"><svg role="img" aria-label="Ваше видео, рисунок"><use href="#p-self"/></svg><p id="camoff" hidden>Камера выключена</p></div>
+      <div class="ctrl">
+        <button type="button" aria-pressed="false" data-toggle><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg>Без звука</button>
+        <button type="button" aria-pressed="false" data-toggle="cam"><svg class="i" aria-hidden="true"><use href="#i-video"/></svg>Без видео</button>
+        <button type="button"><svg class="i" aria-hidden="true"><use href="#i-flip"/></svg>Повернуть</button>
+        <button type="button" aria-pressed="true" data-toggle><svg class="i" aria-hidden="true"><use href="#i-sound"/></svg>Динамик</button>
+        <button type="button" class="end"><svg class="i" aria-hidden="true"><use href="#i-end"/></svg>Завершить</button>
+      </div>
+      <div class="incoming" id="incoming" hidden>
+        <div><h2>Тимур</h2><p>Входящий видеозвонок</p></div>
+        <div class="face"><svg aria-hidden="true"><use href="#p-timur"/></svg></div>
+        <div class="two">
+          <button type="button" class="big no"><svg class="i" aria-hidden="true"><use href="#i-end"/></svg>Отклонить</button>
+          <button type="button" class="big yes" id="answer"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>Ответить</button>
+        </div>
+      </div>
+    </div>
+    <figcaption>
+      <h2>3. Видеозвонок</h2>
+      <div class="seg" id="callstate" role="group" aria-label="Состояние звонка">
+        <button type="button" aria-pressed="true" data-s="direct">Напрямую</button><button type="button" aria-pressed="false" data-s="relay">Через relay</button><button type="button" aria-pressed="false" data-s="in">Входящий</button>
+      </div>
+      <p>Путь звонка всегда виден под именем: сплошная линия между двумя устройствами или пунктир через узел.</p>
+    </figcaption>
+  </figure>
+
+  <!-- 4 -->
+  <figure class="screen" id="start">
+    <div class="phone">
+      <div class="clock" aria-hidden="true"><span>18:42</span><span class="batt"></span></div>
+      <form class="hello" id="hello">
+        <div class="wire">
+          <svg viewBox="0 0 356 148" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <path d="M76 84C130 10 170 150 214 84s50-30 66-10" fill="none" stroke="var(--accent)" stroke-width="7" stroke-linecap="round"/>
+            <rect x="34" y="34" width="54" height="98" rx="14" fill="var(--ink)"/><path fill="var(--bg)" d="M50 72h5v8h-5zM67 72h5v8h-5z"/><path d="M52 94c6 6 12 6 18 0" stroke="var(--bg)" stroke-width="4" fill="none" stroke-linecap="round"/>
+            <rect x="268" y="20" width="54" height="98" rx="14" fill="var(--ink)"/><path fill="var(--bg)" d="M284 58h5v8h-5zM301 58h5v8h-5z"/><path fill="var(--bg)" d="M286 78h18c0 14-18 14-18 0z"/>
+          </svg>
+        </div>
+        <h2><label for="name">Как вас зовут?</label></h2>
+        <p>Этого достаточно. Телефон и почта не нужны.</p>
+        <input id="name" type="text" maxlength="40" autocomplete="off" placeholder="Имя">
+        <div class="preview"><div class="mono" id="mono" aria-hidden="true">?</div><div><strong id="pname">Ваше имя</strong><span>так вас увидят те, кого вы добавите</span></div></div>
+        <button class="big go" id="begin" type="submit" disabled>Начать</button>
+        <div class="alt">
+          <button class="link" type="button">Перенести профиль со старого телефона</button>
+          <button class="link" type="button">Восстановить по фразе</button>
+        </div>
+      </form>
+    </div>
+    <figcaption><h2>4. Первый запуск</h2><p>Одно поле. Начните вводить имя, и карточка обновится. Ключи создаются на телефоне без отдельного шага.</p></figcaption>
+  </figure>
+
+  <!-- 5 -->
+  <figure class="screen" id="share">
+    <div class="phone">
+      <div class="clock" aria-hidden="true"><span>18:42</span><span class="batt"></span></div>
+      <div class="head" style="padding-left:6px">
+        <a class="sq plain" href="#people" aria-label="Назад к людям"><svg class="i"><use href="#i-back"/></svg></a>
+        <h2 style="font-size:1.5rem">Мой контакт</h2>
+      </div>
+      <div class="scroll">
+        <div class="share">
+          <div class="seg" role="tablist" aria-label="Способ передачи" id="ways">
+            <button type="button" role="tab" id="t-qr" aria-controls="w-qr" aria-selected="true"><svg class="i" aria-hidden="true"><use href="#i-qr"/></svg>QR</button>
+            <button type="button" role="tab" id="t-link" aria-controls="w-link" aria-selected="false" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Ссылка</button>
+            <button type="button" role="tab" id="t-nfc" aria-controls="w-nfc" aria-selected="false" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-nfc"/></svg>NFC</button>
+          </div>
+          <div class="panel" role="tabpanel" id="w-qr" aria-labelledby="t-qr" tabindex="0">
+            <div class="qr"><svg id="qr" viewBox="0 0 29 29" role="img" aria-label="Образец QR-кода" shape-rendering="crispEdges"></svg></div>
+            <p>Пусть наведёт камеру на код</p>
+          </div>
+          <div class="panel" role="tabpanel" id="w-link" aria-labelledby="t-link" tabindex="0" hidden>
+            <p class="url">connect.example/i/7f3k-m2qd-x9</p>
+            <button class="big go" type="button">Отправить ссылку</button>
+            <button class="big quiet" type="button" id="copy">Скопировать</button>
+          </div>
+          <div class="panel" role="tabpanel" id="w-nfc" aria-labelledby="t-nfc" tabindex="0" hidden>
+            <svg class="nfc" viewBox="0 0 180 148" aria-hidden="true">
+              <g fill="none" stroke="var(--accent)" stroke-width="5"><circle class="ring" cx="90" cy="74" r="46"/><circle class="ring" cx="90" cy="74" r="66" opacity=".5"/></g>
+              <rect x="22" y="28" width="58" height="104" rx="13" fill="var(--ink)" transform="rotate(-10 51 80)"/><rect x="100" y="16" width="58" height="104" rx="13" fill="var(--bg)" stroke="var(--ink)" stroke-width="5" transform="rotate(-10 129 68)"/>
+            </svg>
+            <p><strong>Приложите телефоны друг к другу</strong></p>
+            <dl>
+              <div><dt>Android и Android</dt><dd>касание</dd></div>
+              <div><dt>Android и iPhone</dt><dd>iPhone откроет ссылку</dd></div>
+              <div><dt>Два iPhone</dt><dd>только QR или ссылка</dd></div>
+            </dl>
+          </div>
+          <div class="seg" role="group" aria-label="Срок приглашения" id="term">
+            <button type="button" aria-pressed="true">На один раз</button><button type="button" aria-pressed="false">Постоянное</button>
+          </div>
+          <p class="hint" id="termtext" aria-live="polite">Действует 24 часа и гаснет, когда им воспользуются.</p>
+          <p class="hint">Новый человек сначала попадёт в запросы. Пока вы его не одобрите, он не сможет позвонить и не увидит ваш IP-адрес.</p>
+        </div>
+      </div>
+    </div>
+    <figcaption><h2>5. Мой контакт</h2><p>QR, ссылка и NFC несут одно и то же приглашение. Код на экране нарисован для примера и не сканируется.</p></figcaption>
+  </figure>
+
+  <aside class="legend" aria-label="Пояснения к макету">
+    <h2>Обозначения</h2>
+    <div><h3>Путь сообщения</h3>
+      <ul>
+        <li><svg aria-hidden="true"><use href="#s-wait"/></svg>Ждёт, пока получатель появится в сети</li>
+        <li><svg aria-hidden="true"><use href="#s-got"/></svg>Доставлено на его устройство</li>
+        <li><svg aria-hidden="true"><use href="#s-read"/></svg>Прочитано</li>
+      </ul>
+    </div>
+    <div><h3>Цвета</h3>
+      <ul>
+        <li><span class="sw" style="background:#F2A33A"></span>#F2A33A: звонок и свои сообщения</li>
+        <li><span class="sw" style="background:#15171A"></span>#15171A: тёмный фон</li>
+        <li><span class="sw" style="background:#F7F5F1"></span>#F7F5F1: светлый фон</li>
+        <li><span class="sw" style="background:#1C7345"></span>#1C7345: только «Ответить»</li>
+        <li><span class="sw" style="background:#C2301F"></span>#C2301F: только «Завершить» и «Отклонить»</li>
+      </ul>
+    </div>
+    <p>Янтарный на светлом фоне плохо читается как текст, поэтому он служит заливкой, а надписи поверх него тёмные.</p>
+  </aside>
+</main>
+
+<script>
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  // Тема
+  const theme = $('#theme');
+  const syncTheme = () => theme.setAttribute('aria-checked', document.documentElement.dataset.theme === 'dark');
+  theme.onclick = () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('connect-mockup-theme', next); } catch (e) {}
+    syncTheme();
+  };
+  syncTheme();
+
+  // Голосовое
+  const bars = [8,14,22,12,26,30,18,10,16,28,24,12,8,18,30,22,14,26,16,10,20,12,8];
+  const wave = $('#wave'), play = $('#play');
+  bars.forEach(h => { const b = document.createElement('b'); b.style.height = h + 'px'; wave.append(b); });
+  let pos = 0, timer = null;
+  const drawVoice = () => {
+    [...wave.children].forEach((b, i) => b.classList.toggle('p', i < pos));
+    $('#vt').textContent = '0:' + String(Math.round(18 * (1 - pos / bars.length))).padStart(2, '0');
+    $('use', play).setAttribute('href', timer ? '#i-pause' : '#i-play');
+    play.setAttribute('aria-label', timer ? 'Пауза' : 'Слушать голосовое, 18 секунд');
+  };
+  const stop = () => { clearInterval(timer); timer = null; };
+  play.onclick = () => {
+    if (timer) stop();
+    else timer = setInterval(() => { if (++pos >= bars.length) { stop(); pos = 0; } drawVoice(); }, 18000 / bars.length);
+    drawVoice();
+  };
+  drawVoice();
+
+  // Чат
+  const box = $('#logbox'), msg = $('#msg'), sendbtn = $('#sendbtn');
+  box.scrollTop = box.scrollHeight;
+  const syncSend = () => {
+    const has = !!msg.value.trim();
+    $('use', sendbtn).setAttribute('href', has ? '#i-send' : '#i-mic');
+    sendbtn.setAttribute('aria-label', has ? 'Отправить' : 'Записать голосовое');
+    sendbtn.classList.toggle('go', has); sendbtn.classList.toggle('quiet', !has);
+  };
+  msg.oninput = syncSend;
+  $('#send').onsubmit = e => {
+    e.preventDefault();
+    const text = msg.value.trim();
+    if (!text) return;
+    const m = $('.m.wait').cloneNode(true);
+    m.firstChild.textContent = text;
+    $('time', m).textContent = '18:42';
+    $('#note').before(m);
+    msg.value = ''; syncSend(); box.scrollTop = box.scrollHeight;
+  };
+
+  // Звонок
+  const setCall = s => {
+    $$('#callstate button').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === s));
+    $('#incoming').hidden = s !== 'in';
+    $$('.ctrl button').forEach(b => b.inert = s === 'in');
+    if (s === 'in') return;
+    const relay = s === 'relay';
+    $('#p-direct').toggleAttribute('hidden', relay);
+    $('#p-relay').toggleAttribute('hidden', !relay);
+    $('#pt').textContent = relay ? 'Через relay' : 'Напрямую';
+    $('#pd').textContent = relay ? '720p, задержка 126 мс. Зашифровано, ищем прямой путь' : '1080p, задержка 48 мс';
+  };
+  $$('#callstate button').forEach(b => b.onclick = () => setCall(b.dataset.s));
+  $('#answer').onclick = () => { setCall('direct'); $('.end').focus({ preventScroll: true }); };
+  $$('[data-toggle]').forEach(b => b.onclick = () => {
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', on);
+    if (b.dataset.toggle === 'cam') $('#camoff').hidden = !on;
+  });
+
+  // Первый запуск
+  $('#name').oninput = e => {
+    const n = e.target.value.trim();
+    $('#pname').textContent = n || 'Ваше имя';
+    $('#mono').textContent = n ? [...n][0].toUpperCase() : '?';
+    $('#begin').disabled = !n;
+  };
+  $('#hello').onsubmit = e => { e.preventDefault(); location.hash = 'people'; };
+
+  // Контакт
+  const tabs = $$('#ways [role=tab]');
+  const pick = t => tabs.forEach(x => {
+    const on = x === t;
+    x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1;
+    $('#' + x.getAttribute('aria-controls')).hidden = !on;
+  });
+  tabs.forEach((t, i) => {
+    t.onclick = () => pick(t);
+    t.onkeydown = e => {
+      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      const n = tabs[(i + d + tabs.length) % tabs.length]; pick(n); n.focus();
+    };
+  });
+  $('#copy').onclick = e => {
+    e.target.textContent = 'Скопировано';
+    setTimeout(() => e.target.textContent = 'Скопировать', 1600);
+  };
+  const terms = $$('#term button');
+  terms.forEach((b, i) => b.onclick = () => {
+    terms.forEach(x => x.setAttribute('aria-pressed', x === b));
+    $('#termtext').textContent = i ? 'Работает, пока вы его не отзовёте.' : 'Действует 24 часа и гаснет, когда им воспользуются.';
+  });
+
+  // Рисунок, похожий на QR (данных не содержит)
+  let seed = 42, d = '';
+  const N = 29, rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const finder = (x, y) => {
+    for (const [ox, oy] of [[0, 0], [N - 7, 0], [0, N - 7]]) {
+      const a = x - ox, b = y - oy;
+      if (a >= -1 && a <= 7 && b >= -1 && b <= 7) {
+        const r = Math.max(Math.abs(a - 3), Math.abs(b - 3));
+        return r === 3 || r <= 1 ? 1 : 0;
+      }
+    }
+    return -1;
+  };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const f = finder(x, y);
+    if (f === 1 || (f < 0 && rnd() > .52)) d += `M${x} ${y}h1v1h-1z`;
+  }
+  $('#qr').innerHTML = `<path fill="#15171A" d="${d}"/>`;
+</script>
+</body>
+</html>
