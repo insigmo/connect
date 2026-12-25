@@ -1,0 +1,202 @@
+// Small parts that several screens use.
+
+import type { ComponentChildren, JSX } from 'preact';
+import { useEffect, useId, useRef } from 'preact/hooks';
+import { t } from './i18n';
+import { initial, plain } from './format';
+import type { Delivery } from './backend/types';
+import { useStore } from './store';
+
+/** Outlines in a square of 24, drawn for this app. */
+const icons = {
+  phone: 'M5 3h4l2 5-2.6 1.8a12 12 0 0 0 5.8 5.8L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z',
+  video: 'M5 6h8a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 13 18H5a2.500 2.500 0 0 1-2.500-2.500v-7A2.500 2.500 0 0 1 5 6zM15.500 11l6-3.500v9l-6-3.500',
+  plus: 'M12 5v14M5 12h14',
+  search: 'M17 10.500a6.500 6.500 0 1 1-13 0 6.500 6.500 0 0 1 13 0zM15.500 15.500l5 5',
+  back: 'm14.500 5-7 7 7 7',
+  next: 'm9.500 5 7 7-7 7',
+  down: 'm5 9.500 7 7 7-7',
+  send: 'M12 20V5M5.500 11 12 4.500 18.500 11',
+  attach: 'm19.500 11.500-7.600 7.600a4.800 4.800 0 0 1-6.800-6.800l8-8a3.300 3.300 0 0 1 4.700 4.700l-7.900 7.900a1.700 1.700 0 0 1-2.400-2.400l7-7',
+  people: 'M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM2 20c0-8 14-8 14 0M16 4.500a4 4 0 0 1 0 7M18.500 14.500c2.500 1 3.500 3 3.500 5.500',
+  me: 'M16.500 8a4.500 4.500 0 1 1-9 0 4.500 4.500 0 0 1 9 0zM4 21c0-9 16-9 16 0',
+  qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2M20 14v6h-6v-1',
+  link: 'M10 14a4 4 0 0 0 6 .4l3.500-3.500a4 4 0 0 0-6-6L12 6.500M14 10a4 4 0 0 0-6-.4l-3.500 3.500a4 4 0 0 0 6 6L12 17.500',
+  nfc: 'M6 9.500a6 6 0 0 1 0 5M10 7a11 11 0 0 1 0 10M14 4.500a17 17 0 0 1 0 15',
+  more: 'M6 12h.01M12 12h.01M18 12h.01',
+  close: 'm6 6 12 12M18 6 6 18',
+  file: 'M6 3h8l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5',
+  download: 'M12 4v11M6.500 10l5.500 5.500 5.500-5.500M5 20h14',
+  reply: 'M9 6 4 11l5 5M4 11h9a7 7 0 0 1 7 7v1',
+  edit: 'm4 20 1-5L16.500 3.500l4 4L9 19zM14 6l4 4',
+  copy: 'M9 9h11v11H9zM15 9V4H4v11h5',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
+  camera: 'M4 7h3.500L9 4.500h6L16.500 7H20a1.500 1.500 0 0 1 1.500 1.500v10A1.500 1.500 0 0 1 20 20H4a1.500 1.500 0 0 1-1.500-1.500v-10A1.500 1.500 0 0 1 4 7zM15.500 13a3.500 3.500 0 1 1-7 0 3.500 3.500 0 0 1 7 0z',
+  warning: 'M12 4 2.500 20h19zM12 10v4.500M12 17.300v.2',
+} as const;
+
+export type IconName = keyof typeof icons;
+
+export const Icon = ({ name }: { name: IconName }) => (
+  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+    <path d={icons[name]} />
+  </svg>
+);
+
+type ButtonProps = Omit<JSX.IntrinsicElements['button'], 'icon' | 'label'>;
+
+/** A square button that shows only an icon. */
+export const IconButton = ({ icon, label, class: extra = 'plain', ...rest }: ButtonProps & { icon: IconName; label: string }) => (
+  <button type="button" class={`sq ${extra as string}`} aria-label={label} title={label} {...rest}>
+    <Icon name={icon} />
+  </button>
+);
+
+const FACES = 6;
+
+/** The picture of a person: their initial on a colour that depends on who they are. */
+export const Face = ({ id, name }: { id: string; name: string }) => (
+  <div class={`face face-${(Number.parseInt(id.slice(0, 6), 16) || 0) % FACES}`} aria-hidden="true">
+    {initial(name)}
+  </div>
+);
+
+/** Text of another person that cannot affect what stands next to it. */
+export const Name = ({ children }: { children: string }) => <bdi>{plain(children)}</bdi>;
+
+/** Two devices and the way between them. The text next to it says the same. */
+export const DeliveryMark = ({ delivery }: { delivery: Delivery }) => (
+  <svg class="path" viewBox="0 0 30 10" aria-hidden="true">
+    {delivery === 'read' ? (
+      <path d="M5 5h20" stroke="currentColor" stroke-width="10" stroke-linecap="round" />
+    ) : (
+      <>
+        <circle cx="5" cy="5" r="4" fill="currentColor" />
+        {delivery === 'delivered' ? (
+          <>
+            <path d="M5 5h20" stroke="currentColor" stroke-width="2" />
+            <circle cx="25" cy="5" r="4" fill="currentColor" />
+          </>
+        ) : (
+          <>
+            <path class="dash" d="M11 5h9" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" />
+            <circle cx="25" cy="5" r="3.200" fill="none" stroke="currentColor" stroke-width="1.600" />
+          </>
+        )}
+      </>
+    )}
+  </svg>
+);
+
+interface DialogProps {
+  title: ComponentChildren;
+  onClose: () => void;
+  children: ComponentChildren;
+  /** Takes the whole window, for pictures. */
+  wide?: boolean;
+}
+
+/** The browser keeps the focus inside and gives it back at the end. */
+export function Dialog({ title, onClose, children, wide = false }: DialogProps) {
+  const element = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  useEffect(() => {
+    const dialog = element.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={element}
+      class={wide ? 'dialog wide' : 'dialog'}
+      aria-labelledby={heading}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        // The dialog itself is hit only outside of its content.
+        if (event.target === element.current) onClose();
+      }}
+    >
+      <div class="sheet">
+        <header>
+          <h2 id={heading} tabIndex={-1} autofocus>
+            {title}
+          </h2>
+          <IconButton icon="close" label={t.common.close} onClick={onClose} />
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+interface ConfirmProps {
+  title: string;
+  text: string;
+  action: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}
+
+export const Confirm = ({ title, text, action, onConfirm, onClose }: ConfirmProps) => (
+  <Dialog title={title} onClose={onClose}>
+    <p>{text}</p>
+    <div class="two">
+      <button type="button" class="big quiet" onClick={onClose}>
+        {t.common.cancel}
+      </button>
+      <button
+        type="button"
+        class="big strong"
+        onClick={() => {
+          onClose();
+          onConfirm();
+        }}
+      >
+        {action}
+      </button>
+    </div>
+  </Dialog>
+);
+
+interface ChoiceProps<T extends string> {
+  label: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}
+
+/** One of a few options, all visible. */
+export const Choice = <T extends string>({ label, options, value, onChange }: ChoiceProps<T>) => (
+  <div class="seg" role="group" aria-label={label}>
+    {options.map((option) => (
+      <button
+        key={option.value}
+        type="button"
+        aria-pressed={option.value === value}
+        onClick={() => onChange(option.value)}
+      >
+        {option.label}
+      </button>
+    ))}
+  </div>
+);
+
+/** Heading of a page with the way back. */
+export function PageHead({ title, children }: { title: ComponentChildren; children?: ComponentChildren }) {
+  const store = useStore();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Someone who does not see the page has to learn that another one is open.
+  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  return (
+    <div class="head page">
+      <IconButton icon="back" label={t.common.back} onClick={() => store.back()} />
+      <h1 ref={heading} tabIndex={-1}>
+        {title}
+      </h1>
+      {children}
+    </div>
+  );
+}

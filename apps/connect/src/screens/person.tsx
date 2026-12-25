@@ -1,0 +1,109 @@
+import { useEffect, useState } from 'preact/hooks';
+import { fingerprint, plain } from '../format';
+import { t } from '../i18n';
+import { useStore, useValue } from '../store';
+import { Confirm, Face, PageHead } from '../ui';
+import { NAME_LENGTH } from './start';
+
+/** A name with a button to save it. */
+export function NameField({ label, name, onSave }: { label: string; name: string; onSave: (name: string) => Promise<void> }) {
+  const [value, setValue] = useState(name);
+  useEffect(() => setValue(name), [name]);
+  const trimmed = value.trim();
+  return (
+    <form
+      class="name-field"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (trimmed && trimmed !== name) void onSave(trimmed);
+      }}
+    >
+      <label>
+        <span>{label}</span>
+        <input
+          type="text"
+          class="field"
+          maxLength={NAME_LENGTH}
+          autocomplete="off"
+          value={value}
+          onInput={(event) => setValue(event.currentTarget.value)}
+        />
+      </label>
+      <button type="submit" class="big quiet" disabled={!trimmed || trimmed === name}>
+        {t.common.save}
+      </button>
+    </form>
+  );
+}
+
+export function PersonPage({ contact }: { contact: string }) {
+  const store = useStore();
+  const { backend } = store;
+  const person = useValue((state) => state.overview?.people.find((entry) => entry.id === contact));
+  const [asked, setAsked] = useState<'block' | 'remove' | null>(null);
+  useEffect(() => {
+    if (!person) store.closePages();
+  }, [!person]);
+  if (!person) return null;
+  const name = plain(person.name);
+
+  const rename = async (newName: string) => {
+    if (await store.attempt(backend.renameContact(contact, newName))) store.toast(t.person.renamed);
+  };
+  const close = () => setAsked(null);
+
+  return (
+    <>
+      <PageHead title={t.person.title} />
+      <div class="scroll">
+        <div class="pad">
+          <div class="who large">
+            <Face id={contact} name={name} />
+            <div>
+              <h2>
+                <bdi>{name}</bdi>
+              </h2>
+              <p class={person.online ? 'meta on' : 'meta'}>{person.online ? t.people.online : t.people.offline}</p>
+            </div>
+          </div>
+          <NameField label={t.person.name} name={person.name} onSave={rename} />
+          <section class="box">
+            <h2>{t.person.fingerprint}</h2>
+            <p class="print">{fingerprint(contact)}</p>
+            <p class="hint">{t.person.fingerprintText}</p>
+          </section>
+          {person.blocked ? (
+            <button type="button" class="big quiet" onClick={() => void store.attempt(backend.unblockContact(contact))}>
+              {t.person.unblock}
+            </button>
+          ) : (
+            <button type="button" class="big quiet" onClick={() => setAsked('block')}>
+              {t.person.block}
+            </button>
+          )}
+          <button type="button" class="big quiet" onClick={() => setAsked('remove')}>
+            {t.person.remove}
+          </button>
+        </div>
+      </div>
+      {asked === 'block' && (
+        <Confirm
+          title={t.person.blockTitle(name)}
+          text={t.person.blockText}
+          action={t.person.block}
+          onConfirm={() => void store.attempt(backend.blockContact(contact))}
+          onClose={close}
+        />
+      )}
+      {asked === 'remove' && (
+        <Confirm
+          title={t.person.removeTitle(name)}
+          text={t.person.removeText}
+          action={t.person.remove}
+          onConfirm={() => void store.attempt(backend.removeContact(contact))}
+          onClose={close}
+        />
+      )}
+    </>
+  );
+}

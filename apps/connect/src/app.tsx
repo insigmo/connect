@@ -1,0 +1,180 @@
+import { t } from './i18n';
+import { useStore, useValue, type Page, type Tab } from './store';
+import { Icon, IconButton, type IconName } from './ui';
+import { Chat } from './screens/chat';
+import { AddPage } from './screens/add';
+import { MePage } from './screens/me';
+import { PeoplePage } from './screens/people';
+import { PersonPage } from './screens/person';
+import { SearchPage } from './screens/search';
+import { SharePage } from './screens/share';
+import { Failed, FirstLaunch, Starting } from './screens/start';
+
+export function App() {
+  const status = useValue((state) => state.status);
+  return (
+    <>
+      {status.phase === 'starting' && <Starting />}
+      {status.phase === 'new' && <FirstLaunch />}
+      {status.phase === 'failed' && <Failed code={status.code} />}
+      {status.phase === 'ready' && <Main />}
+      <ToastView />
+    </>
+  );
+}
+
+/** A narrow window shows the list or a page, a wide one both side by side. */
+function Main() {
+  const tab = useValue((state) => state.tab);
+  const page = useValue((state) => state.pages.at(-1));
+  return (
+    <div class={page ? 'app has-page' : 'app'}>
+      <div class="side">
+        <Notices />
+        <NetworkState />
+        <div class="scroll">
+          {tab === 'people' && <PeoplePage />}
+          {tab === 'calls' && <CallsPage />}
+          {tab === 'me' && <MePage />}
+        </div>
+        <Tabs current={tab} />
+      </div>
+      <main class="main">{page ? <PageView page={page} /> : <Nothing />}</main>
+    </div>
+  );
+}
+
+function PageView({ page }: { page: Page }) {
+  switch (page.kind) {
+    case 'chat':
+      return <Chat key={page.contact} contact={page.contact} at={page.at} />;
+    case 'person':
+      return <PersonPage key={page.contact} contact={page.contact} />;
+    case 'search':
+      return <SearchPage key={page.contact ?? ''} contact={page.contact} />;
+    case 'share':
+      return <SharePage />;
+    case 'add':
+      return <AddPage key={page.link} link={page.link} />;
+  }
+}
+
+const Nothing = () => (
+  <div class="nothing">
+    <svg viewBox="0 0 356 148" aria-hidden="true">
+      <path class="wire-line" d="M76 84C130 10 170 150 214 84s50-30 66-10" />
+      <rect class="wire-phone" x="34" y="34" width="54" height="98" rx="14" />
+      <rect class="wire-phone" x="268" y="20" width="54" height="98" rx="14" />
+    </svg>
+    <p>{t.chat.choose}</p>
+  </div>
+);
+
+const CallsPage = () => (
+  <>
+    <div class="head">
+      <h1>{t.calls.title}</h1>
+    </div>
+    <div class="empty">
+      <Icon name="phone" />
+      <h2>{t.calls.later}</h2>
+      <p>{t.calls.text}</p>
+    </div>
+  </>
+);
+
+const tabs: { tab: Tab; icon: IconName }[] = [
+  { tab: 'people', icon: 'people' },
+  { tab: 'calls', icon: 'phone' },
+  { tab: 'me', icon: 'me' },
+];
+
+function Tabs({ current }: { current: Tab }) {
+  const store = useStore();
+  return (
+    <nav class="tabs" aria-label={t.tabs.label}>
+      {tabs.map(({ tab, icon }) => (
+        <button
+          key={tab}
+          type="button"
+          aria-current={tab === current ? 'page' : undefined}
+          onClick={() => store.show(tab)}
+        >
+          <Icon name={icon} />
+          {t.tabs[tab]}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function Notices() {
+  const store = useStore();
+  const notices = useValue((state) => state.notices);
+  return (
+    <div role="alert">
+      {notices.map(({ key, text }) => (
+        <div key={key} class="notice">
+          <Icon name="warning" />
+          <p>{text}</p>
+          <IconButton icon="close" label={t.notice.dismiss} onClick={() => store.dismiss(key)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function NetworkState() {
+  const store = useStore();
+  const network = useValue((state) => state.network);
+  const hasNetwork = useValue((state) => state.hasNetwork);
+  let content = null;
+  if (!hasNetwork) {
+    content = (
+      <p>
+        <strong>{t.network.offline}</strong> {t.network.offlineText}
+      </p>
+    );
+  } else if (network === 'unreachable') {
+    content = (
+      <>
+        <p>
+          <strong>{t.network.unreachable}</strong> {t.network.unreachableText}
+        </p>
+        <button type="button" class="link" onClick={() => void store.attempt(store.backend.retryNow())}>
+          {t.common.retry}
+        </button>
+      </>
+    );
+  } else if (network === 'connecting') {
+    content = <p>{t.network.connecting}</p>;
+  } else if (network === 'none') {
+    content = <p>{t.network.none}</p>;
+  }
+  return <div role="status">{content && <div class="net">{content}</div>}</div>;
+}
+
+function ToastView() {
+  const store = useStore();
+  const toast = useValue((state) => state.toast);
+  return (
+    <div class="toast-place" role="status">
+      {toast && (
+        <div class="toast">
+          <span>{toast.text}</span>
+          {toast.action && (
+            <button
+              type="button"
+              onClick={() => {
+                store.hideToast();
+                toast.action?.run();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

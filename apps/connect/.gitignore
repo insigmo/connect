@@ -1,0 +1,5 @@
+node_modules
+dist
+dist-demo
+/e2e/.run
+/src-tauri/gen/schemas

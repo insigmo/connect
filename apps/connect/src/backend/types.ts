@@ -1,0 +1,247 @@
+// The contract between the interface and the Rust side. The Rust half is in
+// src-tauri/src/dto.rs, where tests pin the JSON to these shapes.
+
+export type FailureCode =
+  | 'keyStorageUnavailable'
+  | 'keysMissing'
+  | 'keysDamaged'
+  | 'profileInUse'
+  | 'dataDamaged'
+  | 'dataTooNew'
+  | 'dataUnreadable'
+  | 'badConfiguration'
+  | 'network'
+  | 'internal';
+
+export type Status =
+  | { phase: 'starting' }
+  | { phase: 'new' }
+  | { phase: 'ready'; locked: boolean }
+  | { phase: 'failed'; code: FailureCode };
+
+/** Codes with which a command can fail. */
+export type ErrorCode =
+  | FailureCode
+  | 'locked'
+  | 'stopped'
+  | 'invalidName'
+  | 'noRelay'
+  | 'badInvite'
+  | 'inviteTooNew'
+  | 'ownInvite'
+  | 'unknownRequest'
+  | 'unknownContact'
+  | 'notApproved'
+  | 'unknownMessage'
+  | 'messageDeleted'
+  | 'textTooLong'
+  | 'tooManyFiles'
+  | 'badFileName'
+  | 'fileUnavailable'
+  | 'storage'
+  | 'badLink';
+
+export type Delivery = 'waiting' | 'delivered' | 'read';
+
+export interface LastMessage {
+  mine: boolean;
+  text: string;
+  fileName: string | null;
+  deleted: boolean;
+  delivery: Delivery;
+  at: number;
+}
+
+export interface Person {
+  id: string;
+  name: string;
+  blocked: boolean;
+  online: boolean;
+  unread: number;
+  addedAt: number;
+  last: LastMessage | null;
+}
+
+export interface ContactRequest {
+  id: string;
+  name: string;
+  receivedAt: number;
+  /** Approved already, but the person has not asked again since. */
+  approved: boolean;
+}
+
+export type FollowState = 'asking' | 'refused' | 'unknownRelay';
+
+export interface Followed {
+  id: string;
+  /** Nothing if the user gave none; the person's own name is not known yet. */
+  name: string | null;
+  state: FollowState;
+  followedAt: number;
+}
+
+export interface Overview {
+  people: Person[];
+  requests: ContactRequest[];
+  followed: Followed[];
+}
+
+export type FileState = 'present' | 'wanted' | 'tooLarge' | 'unavailable';
+
+export interface MessageFile {
+  hash: string;
+  name: string;
+  size: number;
+  state: FileState;
+}
+
+/** Names a message within one conversation. */
+export interface MessageRef {
+  mine: boolean;
+  id: string;
+}
+
+export interface Quote extends MessageRef {
+  state: 'known' | 'deleted' | 'unknown';
+  text: string;
+  fileName: string | null;
+  position: number | null;
+}
+
+export interface Message extends MessageRef {
+  position: number;
+  text: string;
+  sentAt: number;
+  storedAt: number;
+  edited: boolean;
+  deleted: boolean;
+  delivery: Delivery;
+  replyTo: Quote | null;
+  reactions: { mine: boolean; reaction: string }[];
+  files: MessageFile[];
+}
+
+export type PageStart = { from: 'newest' } | { from: 'before' | 'after'; position: number };
+
+export interface Found {
+  contact: string;
+  message: Message;
+}
+
+export interface PickedFile {
+  /** Stands for a path that only the Rust side knows. */
+  token: string;
+  name: string;
+  size: number;
+}
+
+export interface Draft {
+  text: string;
+  files: string[];
+  replyTo: MessageRef | null;
+}
+
+export type InviteKind = 'oneTime' | 'permanent';
+
+export interface Invite {
+  link: string;
+  kind: InviteKind;
+  expiresAt: number | null;
+}
+
+/** An invite of somebody else, read but not followed yet. */
+export interface ReadInvite {
+  issuer: string;
+  kind: InviteKind;
+  expired: boolean;
+  /** Set if this person is among the contacts already. */
+  knownAs: string | null;
+}
+
+export interface Settings {
+  id: string;
+  name: string;
+  downloadLimit: number;
+  version: string;
+  publicRelays: boolean;
+}
+
+/** `none`: no servers are configured. */
+export type Network = 'none' | 'connecting' | 'reachable' | 'unreachable';
+
+export type AppEvent =
+  | { type: 'status'; status: Status }
+  | { type: 'people' }
+  | { type: 'requests' }
+  | { type: 'followed' }
+  | { type: 'conversation'; contact: string }
+  | { type: 'presence'; contact: string; online: boolean }
+  | { type: 'progress'; contact: string; hash: string; received: number; size: number }
+  | { type: 'deviceConflict'; contact: string }
+  | { type: 'unreadable'; contact: string }
+  | { type: 'storageFailed' }
+  | { type: 'network'; network: Network }
+  | { type: 'inviteOpened' }
+  | { type: 'filesDropped'; files: PickedFile[] };
+
+export type Theme = 'system' | 'light' | 'dark';
+
+export interface Backend {
+  listen(handler: (event: AppEvent) => void): Promise<void>;
+  status(): Promise<Status>;
+  createProfile(name: string): Promise<void>;
+  network(): Promise<Network>;
+  retryNow(): Promise<void>;
+
+  overview(): Promise<Overview>;
+  approveRequest(id: string): Promise<void>;
+  declineRequest(id: string): Promise<void>;
+  forgetFollowed(id: string): Promise<void>;
+  renameContact(id: string, name: string): Promise<void>;
+  blockContact(id: string): Promise<void>;
+  unblockContact(id: string): Promise<void>;
+  removeContact(id: string): Promise<void>;
+
+  /** Oldest first. */
+  messages(contact: string, start: PageStart, limit: number): Promise<Message[]>;
+  /** Newest first. */
+  search(query: string, contact: string | null, before: number | null): Promise<Found[]>;
+  send(contact: string, draft: Draft): Promise<void>;
+  edit(contact: string, id: string, text: string): Promise<void>;
+  remove(contact: string, id: string): Promise<void>;
+  react(contact: string, message: MessageRef, reaction: string | null): Promise<void>;
+  markRead(contact: string, through: number): Promise<void>;
+
+  pickFiles(): Promise<PickedFile[]>;
+  forgetFiles(tokens: string[]): Promise<void>;
+  requestFile(contact: string, message: string, hash: string): Promise<void>;
+  /** Asks where to put a copy. Returns a token for `showSaved`, or nothing if cancelled. */
+  saveFile(hash: string, name: string): Promise<string | null>;
+  showSaved(token: string): Promise<void>;
+  /** Address of a stored picture for `<img>`. */
+  pictureUrl(hash: string): string;
+
+  invites(): Promise<Invite[]>;
+  createInvite(kind: InviteKind): Promise<Invite>;
+  revokeInvite(link: string): Promise<void>;
+  readInvite(text: string): Promise<ReadInvite>;
+  followInvite(text: string, name: string | null): Promise<void>;
+  /** The invite with which the app was opened, once. */
+  takeOpenedInvite(): Promise<string | null>;
+
+  settings(): Promise<Settings>;
+  setName(name: string): Promise<void>;
+  setDownloadLimit(bytes: number): Promise<void>;
+  setTheme(theme: Theme): Promise<void>;
+  /** Opens a web address in the browser. */
+  openLink(url: string): Promise<void>;
+}
+
+export class BackendError extends Error {
+  readonly code: ErrorCode;
+
+  constructor(code: ErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}

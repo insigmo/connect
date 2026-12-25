@@ -1,0 +1,373 @@
+// A stand-in for the Rust side with invented people, for working on the
+// interface in a browser and for its screenshots. `?scene=` in the address picks
+// a situation. Only `vite --mode demo` includes this file.
+
+import {
+  type AppEvent,
+  type Backend,
+  BackendError,
+  type FailureCode,
+  type Invite,
+  type Message,
+  type Network,
+  type Overview,
+  type Person,
+  type Settings,
+  type Status,
+} from './types';
+
+const query = new URLSearchParams(location.search);
+const scene = query.get('scene') ?? 'people';
+const now = Math.floor(Date.now() / 1000);
+const today = (hours: number, minutes: number) => {
+  const date = new Date();
+  date.setHours(hours, minutes, 0, 0);
+  // Early in the morning these times would lie in the future.
+  const seconds = date.getTime() / 1000;
+  return seconds > now ? now - 60 * (60 - minutes) : seconds;
+};
+
+const id = (digit: string) => `${digit}4c1f07be2`.repeat(7).slice(0, 64);
+const TIMUR = id('a');
+const MARINA = id('b');
+const GRANDPA = id('c');
+const LENA = id('d');
+const BLOCKED = id('e');
+const OLEG = id('f');
+
+let listener: (event: AppEvent) => void = () => {};
+const emit = (event: AppEvent) => setTimeout(() => listener(event), 0);
+
+let nextPosition = 1;
+const message = (mine: boolean, text: string, at: number, more: Partial<Message> = {}): Message => {
+  const position = nextPosition++;
+  return {
+    id: position.toString(16).padStart(32, '0'),
+    mine,
+    position,
+    text,
+    sentAt: at,
+    storedAt: at,
+    edited: false,
+    deleted: false,
+    delivery: mine ? 'read' : 'delivered',
+    replyTo: null,
+    reactions: [],
+    files: [],
+    ...more,
+  };
+};
+
+const quoteOf = (original: Message) => ({
+  mine: original.mine,
+  id: original.id,
+  state: original.deleted ? ('deleted' as const) : ('known' as const),
+  text: original.text,
+  fileName: original.files[0]?.name ?? null,
+  position: original.position,
+});
+
+const file = (name: string, size: number, state: Message['files'][number]['state'], hash = name) => ({
+  hash,
+  name,
+  size,
+  state,
+});
+
+const long = Array.from({ length: 620 }, (_, index) =>
+  message(index % 3 === 0, `Сообщение номер ${index + 1}`, now - 86_400 * 3 + index * 60),
+);
+const question = message(false, 'Концерт в семь, не забудь!', today(16, 48));
+const conversations: Record<string, Message[]> = {
+  [MARINA]: [
+    message(false, 'Вот афиша: https://example.org/afisha?day=25', today(16, 40), { reactions: [{ mine: true, reaction: '👍' }] }),
+    question,
+    message(true, 'Помню. Чай до или после?', today(16, 50), { replyTo: quoteOf(question) }),
+    message(false, '', today(16, 51), { files: [file('чайник.png', 48_213, 'present', 'picture')] }),
+    message(false, 'После! И захвати, пожалуйста, вот это', today(16, 53), {
+      files: [file('Ноты для скрипки.pdf', 2_411_520, 'present'), file('Запись репетиции.wav', 268_435_456, 'tooLarge')],
+    }),
+    message(true, 'Хорошо, распечатаю', today(17, 24), { delivery: 'delivered', edited: true, reactions: [{ mine: false, reaction: '❤️' }] }),
+    message(true, '', today(17, 30), { deleted: true, delivery: 'delivered' }),
+    message(true, 'Билеты у меня, встретимся у входа', today(18, 40), { delivery: 'waiting' }),
+  ],
+  [TIMUR]: [...long, message(false, 'Дошёл до дома, набери как сможешь', today(18, 41))],
+  [GRANDPA]: [message(false, '', today(15, 2), { files: [file('Дача.jpg', 3_145_728, 'wanted')] })],
+  [LENA]: [],
+  [BLOCKED]: [message(false, 'Вы выиграли приз', now - 86_400 * 9)],
+};
+
+const person = (personId: string, name: string, more: Partial<Person> = {}): Person => ({
+  id: personId,
+  name,
+  blocked: false,
+  online: false,
+  unread: 0,
+  addedAt: now - 86_400 * 30,
+  last: null,
+  ...more,
+});
+
+let people: Person[] = [
+  person(TIMUR, 'Тимур', { online: true, unread: 1 }),
+  person(MARINA, 'Марина'),
+  person(GRANDPA, 'Дедушка', { online: true, unread: 3 }),
+  person(LENA, 'Елена Константиновна Преображенская-Заболоцкая', { addedAt: now - 60 }),
+  person(BLOCKED, 'Незнакомец', { blocked: true }),
+];
+let requests: Overview['requests'] = [
+  { id: OLEG, name: 'Олег', receivedAt: today(18, 2), approved: false },
+  { id: id('9'), name: 'Вера', receivedAt: today(12, 2), approved: true },
+];
+let followed: Overview['followed'] = [
+  { id: id('1'), name: 'Сосед снизу', state: 'asking', followedAt: today(11, 5) },
+  { id: id('2'), name: null, state: 'refused', followedAt: today(10, 5) },
+];
+const sampleLink = (seed: string) => `connect://invite/${`Ag${seed}Hj2k9-QmXv7_tLw4`.repeat(12).slice(0, 226)}`;
+let invites: Invite[] = [
+  { link: sampleLink('a'), kind: 'oneTime', expiresAt: now + 80_000 },
+  { link: sampleLink('b'), kind: 'permanent', expiresAt: null },
+  { link: sampleLink('c'), kind: 'oneTime', expiresAt: now + 30_000 },
+];
+const settings: Settings = {
+  id: id('7'),
+  name: 'Ира',
+  downloadLimit: 100 * 1024 * 1024,
+  version: '0.1.0',
+  publicRelays: true,
+};
+
+let status: Status = { phase: 'ready', locked: scene === 'locked' };
+let network: Network = scene === 'unreachable' ? 'unreachable' : 'reachable';
+if (scene === 'new') status = { phase: 'new' };
+if (scene === 'starting') status = { phase: 'starting' };
+if (scene === 'failed') {
+  status = { phase: 'failed', code: (query.get('code') as FailureCode) ?? 'keyStorageUnavailable' };
+}
+if (scene === 'empty' || scene === 'new') {
+  people = [];
+  requests = [];
+  followed = [];
+}
+
+const find = (contact: string) => {
+  const found = people.find((entry) => entry.id === contact);
+  if (!found) throw new BackendError('unknownContact');
+  return found;
+};
+const conversation = (contact: string) => (conversations[contact] ??= []);
+const changed = (contact: string) => emit({ type: 'conversation', contact });
+
+const picture = () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 420;
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = '#E3CFA6';
+  context.fillRect(0, 0, 640, 420);
+  context.fillStyle = '#CB4B34';
+  context.beginPath();
+  context.ellipse(320, 260, 150, 110, 0, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = '#2B2523';
+  context.lineWidth = 16;
+  context.beginPath();
+  context.arc(320, 160, 90, Math.PI, 0);
+  context.stroke();
+  return canvas.toDataURL('image/png');
+};
+
+export const backend: Backend = {
+  async listen(handler) {
+    listener = handler;
+  },
+  status: async () => status,
+  async createProfile(name) {
+    if (!name.trim()) throw new BackendError('invalidName');
+    settings.name = name;
+    status = { phase: 'ready', locked: false };
+    emit({ type: 'status', status });
+  },
+  network: async () => network,
+  async retryNow() {
+    network = 'connecting';
+    emit({ type: 'network', network });
+    setTimeout(() => {
+      network = 'reachable';
+      emit({ type: 'network', network });
+    }, 1500);
+  },
+
+  async overview() {
+    const withLast = people.map((entry) => {
+      const last = conversation(entry.id).at(-1);
+      if (!last) return entry;
+      const { mine, text, deleted, delivery } = last;
+      const fileName = last.files[0]?.name ?? null;
+      return { ...entry, last: { mine, text, deleted, delivery, fileName, at: last.storedAt } };
+    });
+    return structuredClone({ people: withLast, requests, followed });
+  },
+  async approveRequest(personId) {
+    requests = requests.map((entry) => (entry.id === personId ? { ...entry, approved: true } : entry));
+    emit({ type: 'requests' });
+    setTimeout(() => {
+      const request = requests.find((entry) => entry.id === personId);
+      if (!request) return;
+      requests = requests.filter((entry) => entry !== request);
+      people.push(person(personId, request.name, { online: true, addedAt: now }));
+      emit({ type: 'people' });
+      emit({ type: 'requests' });
+    }, 2500);
+  },
+  async declineRequest(personId) {
+    requests = requests.filter((entry) => entry.id !== personId);
+    emit({ type: 'requests' });
+  },
+  async forgetFollowed(personId) {
+    followed = followed.filter((entry) => entry.id !== personId);
+    emit({ type: 'followed' });
+  },
+  async renameContact(personId, name) {
+    if (!name.trim()) throw new BackendError('invalidName');
+    find(personId).name = name;
+    emit({ type: 'people' });
+  },
+  async blockContact(personId) {
+    Object.assign(find(personId), { blocked: true, online: false });
+    emit({ type: 'people' });
+  },
+  async unblockContact(personId) {
+    find(personId).blocked = false;
+    emit({ type: 'people' });
+  },
+  async removeContact(personId) {
+    people = people.filter((entry) => entry.id !== personId);
+    delete conversations[personId];
+    emit({ type: 'people' });
+  },
+
+  async messages(contact, start, limit) {
+    find(contact);
+    const all = conversation(contact);
+    const page =
+      start.from === 'newest'
+        ? all.slice(-limit)
+        : start.from === 'before'
+          ? all.filter((entry) => entry.position < start.position).slice(-limit)
+          : all.filter((entry) => entry.position > start.position).slice(0, limit);
+    return structuredClone(page);
+  },
+  async search(text, contact, before) {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const from = contact ? [contact] : people.map((entry) => entry.id);
+    return from
+      .flatMap((entry) => conversation(entry).map((found) => ({ contact: entry, message: found })))
+      .filter(({ message: found }) => {
+        const content = [found.text, ...found.files.map((entry) => entry.name)].join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u);
+        return words.length > 0 && words.every((word) => content.some((other) => other.startsWith(word)));
+      })
+      .filter(({ message: found }) => before === null || found.position < before)
+      .sort((a, b) => b.message.position - a.message.position)
+      .slice(0, 50);
+  },
+  async send(contact, draft) {
+    const entry = find(contact);
+    const all = conversation(contact);
+    const original = all.find((other) => other.id === draft.replyTo?.id);
+    const sent = message(true, draft.text, Math.floor(Date.now() / 1000), {
+      delivery: 'waiting',
+      replyTo: original ? quoteOf(original) : null,
+      files: draft.files.map((token) => file(token, 1_234_567, 'present')),
+    });
+    all.push(sent);
+    changed(contact);
+    if (!entry.online) return;
+    setTimeout(() => {
+      sent.delivery = 'delivered';
+      changed(contact);
+    }, 700);
+    setTimeout(() => {
+      sent.delivery = 'read';
+      changed(contact);
+    }, 1800);
+  },
+  async edit(contact, messageId, text) {
+    const found = conversation(contact).find((entry) => entry.id === messageId);
+    if (found) Object.assign(found, { text, edited: true });
+    changed(contact);
+  },
+  async remove(contact, messageId) {
+    const found = conversation(contact).find((entry) => entry.id === messageId);
+    if (found) Object.assign(found, { text: '', files: [], reactions: [], deleted: true });
+    changed(contact);
+  },
+  async react(contact, reference, reaction) {
+    const found = conversation(contact).find((entry) => entry.id === reference.id);
+    if (found) {
+      found.reactions = found.reactions.filter((entry) => !entry.mine);
+      if (reaction) found.reactions.push({ mine: true, reaction });
+    }
+    changed(contact);
+  },
+  async markRead(contact) {
+    find(contact).unread = 0;
+    emit({ type: 'people' });
+  },
+
+  pickFiles: async () => [{ token: 'Смета.xlsx', name: 'Смета.xlsx', size: 1_234_567 }],
+  forgetFiles: async () => {},
+  async requestFile(contact, messageId, hash) {
+    const found = conversation(contact).find((entry) => entry.id === messageId);
+    const wanted = found?.files.find((entry) => entry.hash === hash);
+    if (!wanted) throw new BackendError('unknownMessage');
+    wanted.state = 'wanted';
+    changed(contact);
+    let received = 0;
+    const timer = setInterval(() => {
+      received += wanted.size / 8;
+      emit({ type: 'progress', contact, hash, received: Math.min(received, wanted.size), size: wanted.size });
+      if (received < wanted.size) return;
+      clearInterval(timer);
+      wanted.state = 'present';
+      changed(contact);
+    }, 300);
+  },
+  saveFile: async () => 'saved',
+  showSaved: async () => {},
+  pictureUrl: () => picture(),
+
+  invites: async () => structuredClone(invites),
+  async createInvite(kind) {
+    const created: Invite = {
+      link: sampleLink(Math.random().toString(36).slice(2, 5)),
+      kind,
+      expiresAt: kind === 'oneTime' ? now + 86_400 : null,
+    };
+    invites.unshift(created);
+    return created;
+  },
+  async revokeInvite(link) {
+    invites = invites.filter((entry) => entry.link !== link);
+  },
+  async readInvite(text) {
+    if (!text.toLowerCase().startsWith('connect://invite/')) throw new BackendError('badInvite');
+    return { issuer: id('5'), kind: 'oneTime', expired: false, knownAs: null };
+  },
+  async followInvite(_text, name) {
+    followed.push({ id: id('5'), name, state: 'asking', followedAt: now });
+    emit({ type: 'followed' });
+  },
+  takeOpenedInvite: async () => null,
+
+  settings: async () => ({ ...settings }),
+  async setName(name) {
+    if (!name.trim()) throw new BackendError('invalidName');
+    settings.name = name;
+  },
+  async setDownloadLimit(bytes) {
+    settings.downloadLimit = bytes;
+  },
+  setTheme: async () => {},
+  openLink: async () => {},
+};

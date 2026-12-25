@@ -1,0 +1,290 @@
+// Draws the real screens on top of a small stand-in for the Rust side.
+
+import { render } from 'preact';
+import { act } from 'preact/test-utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from './app';
+import { type AppEvent, type Backend, BackendError, type Message, type Overview, type Person } from './backend/types';
+import { t } from './i18n';
+import { setStore, Store } from './store';
+
+const HOSTILE = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>';
+
+const person: Person = {
+  id: 'ab'.repeat(32),
+  name: 'Марина',
+  blocked: false,
+  online: false,
+  unread: 0,
+  addedAt: 1,
+  last: null,
+};
+const message: Message = {
+  id: '01',
+  mine: false,
+  position: 1,
+  text: 'Привет',
+  sentAt: 1000,
+  storedAt: 1000,
+  edited: false,
+  deleted: false,
+  delivery: 'delivered',
+  replyTo: null,
+  reactions: [],
+  files: [],
+};
+
+function standIn(overview: Partial<Overview>, messages: Message[] = [], change: Partial<Backend> = {}) {
+  const calls: unknown[][] = [];
+  let handler: (event: AppEvent) => void = () => {};
+  const known: Partial<Backend> = {
+    listen: async (given) => void (handler = given),
+    status: async () => ({ phase: 'ready', locked: false }),
+    settings: async () => ({ id: 'cd'.repeat(32), name: 'Ира', downloadLimit: 0, version: '1', publicRelays: true }),
+    network: async () => 'reachable',
+    overview: async () => ({ people: [], requests: [], followed: [], ...overview }),
+    messages: async () => messages,
+    takeOpenedInvite: async () => null,
+    pictureUrl: (hash) => `picture:${hash}`,
+    ...change,
+  };
+  const backend = new Proxy(known, {
+    get: (target, name: keyof Backend) => (...args: unknown[]) => {
+      calls.push([name, ...args]);
+      const found = target[name] as ((...args: unknown[]) => unknown) | undefined;
+      return found ? found(...args) : Promise.resolve();
+    },
+  }) as Backend;
+  const sent = (name: keyof Backend) => calls.filter((call) => call[0] === name).map((call) => call.slice(1));
+  return { backend, sent, emit: (event: AppEvent) => act(async () => handler(event)) };
+}
+
+let place: HTMLElement;
+
+async function show(backend: Backend) {
+  // The test page has no dialogs.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+  };
+  place = document.createElement('div');
+  document.body.append(place);
+  const store = new Store(backend);
+  setStore(store);
+  await act(async () => {
+    render(<App />, place);
+    await store.start();
+  });
+  return store;
+}
+
+afterEach(() => {
+  render(null, place);
+  place.remove();
+  localStorage.clear();
+});
+
+const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+
+function button(name: string | RegExp) {
+  const all = [...document.querySelectorAll('button')];
+  const nameOf = (entry: HTMLElement) => entry.getAttribute('aria-label') ?? entry.textContent?.trim() ?? '';
+  const found = all.filter((entry) => (typeof name === 'string' ? nameOf(entry) === name : name.test(nameOf(entry))));
+  if (found.length !== 1) throw new Error(`${found.length} buttons named ${name}: ${all.map(nameOf).join(' | ')}`);
+  return found[0]!;
+}
+
+async function press(name: string | RegExp) {
+  await act(async () => button(name).click());
+  await settle();
+}
+
+async function write(field: string, value: string) {
+  const input = document.querySelector<HTMLInputElement>(field)!;
+  await act(async () => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+describe('the interface', () => {
+  it('shows untrusted text as text', async () => {
+    const hostile: Message = {
+      ...message,
+      text: `${HOSTILE} javascript:alert(1)`,
+      replyTo: { mine: false, id: '9', state: 'known', text: HOSTILE, fileName: null, position: 1 },
+      reactions: [{ mine: false, reaction: HOSTILE }],
+      files: [{ hash: 'h', name: HOSTILE, size: 1, state: 'tooLarge' }],
+    };
+    const last = { mine: false, text: HOSTILE, fileName: null, deleted: false, delivery: 'read' as const, at: 1 };
+    const { backend } = standIn(
+      {
+        people: [{ ...person, name: HOSTILE, last }],
+        requests: [{ id: 'ef'.repeat(32), name: HOSTILE, receivedAt: 1, approved: false }],
+      },
+      [hostile],
+    );
+    await show(backend);
+    await act(async () => document.querySelector<HTMLElement>('.cover')!.click());
+    await settle();
+    expect(document.querySelectorAll('script, img')).toHaveLength(0);
+    expect(document.querySelector('.m .text')!.textContent).toBe(hostile.text);
+    expect((window as { pwned?: number }).pwned).toBeUndefined();
+  });
+
+  it('asks before a link is opened', async () => {
+    const { backend, sent } = standIn({ people: [person] }, [{ ...message, text: 'https://a.example/x' }]);
+    await show(backend);
+    await press('Марина');
+    expect(document.querySelectorAll('a')).toHaveLength(0);
+    await press('https://a.example/x');
+    expect(sent('openLink')).toEqual([]);
+    await press(t.link.open);
+    expect(sent('openLink')).toEqual([['https://a.example/x']]);
+  });
+
+  it('creates a profile only with a name and says what does not work yet', async () => {
+    const { backend, sent } = standIn({}, [], { status: async () => ({ phase: 'new' }) });
+    await show(backend);
+    expect(button(t.start.begin).disabled).toBe(true);
+    for (const later of [t.start.move, t.start.restore]) {
+      const found = button(new RegExp(later));
+      expect(found.disabled).toBe(true);
+      expect(found.textContent).toContain(t.start.notYet);
+    }
+    await write('#name', '  Ира ');
+    await press(t.start.begin);
+    expect(sent('createProfile')).toEqual([['Ира']]);
+  });
+
+  it('says why it stopped', async () => {
+    const { backend } = standIn({}, [], {
+      status: async () => ({ phase: 'failed', code: 'keyStorageUnavailable' }),
+    });
+    await show(backend);
+    expect(place.textContent).toContain(t.failures.keyStorageUnavailable.title);
+    expect(document.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('explains a waiting message until it is delivered', async () => {
+    const messages = [{ ...message, mine: true, delivery: 'waiting' as const }] as Message[];
+    const { backend, emit } = standIn({ people: [person] }, messages, { messages: async () => [...messages] });
+    await show(backend);
+    await press('Марина');
+    expect(document.querySelector('.m.wait')).not.toBeNull();
+    expect(place.textContent).toContain(t.chat.waitNote('Марина'));
+
+    messages[0] = { ...messages[0]!, delivery: 'delivered' };
+    await emit({ type: 'conversation', contact: person.id });
+    await settle();
+    expect(document.querySelector('.m.wait')).toBeNull();
+    expect(place.textContent).toContain(t.chat.delivered);
+    expect(place.textContent).not.toContain(t.chat.waitNote('Марина'));
+  });
+
+  it('sends what was written and keeps it if that fails', async () => {
+    const send = vi.fn<Backend['send']>().mockRejectedValueOnce(new BackendError('storage')).mockResolvedValue();
+    const { backend } = standIn({ people: [person] }, [message], { send });
+    const store = await show(backend);
+    await press('Марина');
+    expect(button(t.chat.send).disabled).toBe(true);
+    await write('.compose textarea', ' Иду ');
+    await press(t.chat.send);
+    expect(place.textContent).toContain(t.errors.storage!);
+    expect(store.composition(person.id).text).toBe(' Иду ');
+    await press(t.chat.send);
+    expect(send).toHaveBeenLastCalledWith(person.id, { text: 'Иду', files: [], replyTo: null });
+    expect(store.composition(person.id).text).toBe('');
+  });
+
+  it('answers, changes and removes messages', async () => {
+    const own = { ...message, id: '02', position: 2, mine: true, text: 'Моё' };
+    const { backend, sent } = standIn({ people: [person] }, [message, own]);
+    await show(backend);
+    await press('Марина');
+    const menu = async (index: number) => {
+      await act(async () => document.querySelectorAll<HTMLElement>('.more')[index]!.click());
+      await settle();
+    };
+    await menu(0);
+    // Only the author may change a message.
+    expect(() => button(t.chat.edit)).toThrow();
+    await press(t.chat.reply);
+    await write('.compose textarea', 'Да');
+    await press(t.chat.send);
+    expect(sent('send')).toEqual([[person.id, { text: 'Да', files: [], replyTo: { mine: false, id: '01' } }]]);
+
+    await menu(1);
+    await press(t.chat.edit);
+    await write('.compose textarea', 'Иначе');
+    await press(t.chat.send);
+    expect(sent('edit')).toEqual([[person.id, '02', 'Иначе']]);
+
+    await menu(1);
+    await press(t.chat.remove);
+    expect(sent('remove')).toEqual([]);
+    await press(t.chat.remove);
+    expect(sent('remove')).toEqual([[person.id, '02']]);
+  });
+
+  it('says that calls come later', async () => {
+    const { backend } = standIn({ people: [person] });
+    await show(backend);
+    await press(t.people.callTo('Марина'));
+    expect(place.textContent).toContain(t.calls.later);
+  });
+
+  it('decides about a request only on a press', async () => {
+    const id = 'ef'.repeat(32);
+    const { backend, sent } = standIn({ requests: [{ id, name: 'Олег', receivedAt: 1, approved: false }] });
+    await show(backend);
+    await press(/^Олег/);
+    expect(place.textContent).toContain(t.request.warning);
+    await press(t.request.approve);
+    expect(sent('approveRequest')).toEqual([[id]]);
+    expect(sent('declineRequest')).toEqual([]);
+  });
+
+  it('opens an invite from outside, but asks before it goes on', async () => {
+    const link = 'connect://invite/AgX';
+    const { backend, sent } = standIn({}, [], {
+      takeOpenedInvite: vi.fn<Backend['takeOpenedInvite']>().mockResolvedValueOnce(link).mockResolvedValue(null),
+      readInvite: async () => ({ issuer: '12'.repeat(32), kind: 'oneTime', expired: false, knownAs: null }),
+    });
+    await show(backend);
+    await settle();
+    expect(sent('readInvite')).toEqual([[link]]);
+    expect(sent('followInvite')).toEqual([]);
+    await press(t.add.ask);
+    expect(sent('followInvite')).toEqual([[link, null]]);
+  });
+
+  it('shows an invite that is still good instead of making another', async () => {
+    const invite = { link: 'connect://invite/AgX', kind: 'oneTime' as const, expiresAt: 9_999_999_999 };
+    const { backend, sent } = standIn({}, [], { invites: async () => [invite] });
+    await show(backend);
+    await press(t.people.showContact);
+    expect(document.querySelector('.qr path')).not.toBeNull();
+    expect(sent('createInvite')).toEqual([]);
+  });
+
+  it('warns when no server answers', async () => {
+    const { backend, emit, sent } = standIn({});
+    await show(backend);
+    await emit({ type: 'network', network: 'unreachable' });
+    expect(place.textContent).toContain(t.network.unreachableText);
+    await press(t.common.retry);
+    expect(sent('retryNow')).toHaveLength(1);
+  });
+
+  it('remembers the theme', async () => {
+    const { backend, sent } = standIn({});
+    const store = await show(backend);
+    await press(t.tabs.me);
+    await press(t.me.themes.dark);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(sent('setTheme').at(-1)).toEqual(['dark']);
+    expect(new Store(backend).state.theme).toBe('dark');
+    await act(async () => store.setTheme('system'));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+});

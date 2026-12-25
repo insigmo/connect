@@ -1,0 +1,361 @@
+// What all screens share: the state that the Rust side reported last, and where
+// the user is. The Rust side decides everything; this only keeps copies.
+
+import { useEffect, useState } from 'preact/hooks';
+import type {
+  AppEvent,
+  Backend,
+  MessageRef,
+  Network,
+  Overview,
+  Person,
+  PickedFile,
+  Quote,
+  Settings,
+  Status,
+  Theme,
+} from './backend/types';
+import { errorText, t } from './i18n';
+import { plain } from './format';
+
+export type Tab = 'people' | 'calls' | 'me';
+
+export type Page =
+  | { kind: 'chat'; contact: string; at?: number }
+  | { kind: 'person'; contact: string }
+  | { kind: 'search'; contact: string | null }
+  | { kind: 'share' }
+  | { kind: 'add'; link: string };
+
+/** What the user has begun to write to somebody. */
+export interface Composition {
+  text: string;
+  files: PickedFile[];
+  replyTo: Quote | null;
+  /** Set while a sent message is being changed. */
+  editing: MessageRef | null;
+}
+
+export interface Toast {
+  text: string;
+  action?: { label: string; run: () => void };
+}
+
+export interface State {
+  status: Status;
+  overview: Overview | null;
+  settings: Settings | null;
+  network: Network;
+  /** What the browser says. It is reliable only when it says `false`. */
+  hasNetwork: boolean;
+  tab: Tab;
+  /** Pages opened one from another. The last one is visible. */
+  pages: Page[];
+  compositions: Record<string, Composition>;
+  /** Bytes received so far, by contact and file. */
+  progress: Record<string, number>;
+  /** Warnings that stay until the user dismisses them. */
+  notices: { key: string; text: string }[];
+  toast: Toast | null;
+  theme: Theme;
+}
+
+const THEME_KEY = 'theme';
+
+function savedTheme(): Theme {
+  const saved = localStorage.getItem(THEME_KEY);
+  return saved === 'light' || saved === 'dark' ? saved : 'system';
+}
+
+export const emptyComposition: Composition = { text: '', files: [], replyTo: null, editing: null };
+
+export const progressKey = (contact: string, hash: string) => `${contact}:${hash}`;
+
+export class Store {
+  state: State = {
+    status: { phase: 'starting' },
+    overview: null,
+    settings: null,
+    network: 'connecting',
+    hasNetwork: navigator.onLine,
+    tab: 'people',
+    pages: [],
+    compositions: {},
+    progress: {},
+    notices: [],
+    toast: null,
+    theme: savedTheme(),
+  };
+
+  readonly #subscribers = new Set<() => void>();
+  /** Those who show a conversation and want to know when it changes. */
+  readonly #conversations = new Set<(contact: string) => void>();
+  #toastTimer: ReturnType<typeof setTimeout> | undefined;
+  #overviewWanted = false;
+  #overviewRunning = false;
+
+  readonly backend: Backend;
+
+  constructor(backend: Backend) {
+    this.backend = backend;
+  }
+
+  subscribe(subscriber: () => void) {
+    this.#subscribers.add(subscriber);
+    return () => void this.#subscribers.delete(subscriber);
+  }
+
+  onConversation(handler: (contact: string) => void) {
+    this.#conversations.add(handler);
+    return () => void this.#conversations.delete(handler);
+  }
+
+  set(change: Partial<State>) {
+    this.state = { ...this.state, ...change };
+    for (const subscriber of [...this.#subscribers]) subscriber();
+  }
+
+  async start() {
+    this.applyTheme();
+    addEventListener('online', () => {
+      this.set({ hasNetwork: true });
+      void this.backend.retryNow().catch(() => {});
+    });
+    addEventListener('offline', () => this.set({ hasNetwork: false }));
+    addEventListener('popstate', (event) => this.#returnTo(event.state));
+    history.replaceState(0, '');
+    await this.backend.listen((event) => this.handle(event));
+    await this.setStatus(await this.backend.status());
+  }
+
+  async setStatus(status: Status) {
+    if (status.phase === 'ready') {
+      const [settings, network] = await Promise.all([this.backend.settings(), this.backend.network()]);
+      await this.refresh();
+      this.set({ settings, network });
+      if (status.locked) this.notify('locked', t.notice.locked);
+    }
+    this.set({ status });
+    if (status.phase === 'ready') await this.openInvite();
+  }
+
+  handle(event: AppEvent) {
+    switch (event.type) {
+      case 'status':
+        void this.setStatus(event.status);
+        break;
+      case 'people':
+      case 'requests':
+      case 'followed':
+        void this.refresh();
+        break;
+      case 'conversation':
+        for (const handler of [...this.#conversations]) handler(event.contact);
+        void this.refresh();
+        break;
+      case 'presence':
+        this.#changePerson(event.contact, { online: event.online });
+        break;
+      case 'progress': {
+        const key = progressKey(event.contact, event.hash);
+        this.set({ progress: { ...this.state.progress, [key]: event.received } });
+        break;
+      }
+      case 'deviceConflict':
+        this.notify(`conflict:${event.contact}`, t.notice.deviceConflict(this.nameOf(event.contact)));
+        break;
+      case 'unreadable':
+        this.notify(`unreadable:${event.contact}`, t.notice.unreadable(this.nameOf(event.contact)));
+        break;
+      case 'storageFailed':
+        this.notify('storage', t.notice.storageFailed);
+        break;
+      case 'network':
+        this.set({ network: event.network });
+        break;
+      case 'inviteOpened':
+        void this.openInvite();
+        break;
+      case 'filesDropped': {
+        const page = this.state.pages.at(-1);
+        if (page?.kind === 'chat') this.addFiles(page.contact, event.files);
+        else void this.backend.forgetFiles(event.files.map((file) => file.token));
+        break;
+      }
+    }
+  }
+
+  /** Reads the list of people. Many changes at once lead to one or two reads. */
+  async refresh() {
+    this.#overviewWanted = true;
+    if (this.#overviewRunning) return;
+    this.#overviewRunning = true;
+    try {
+      while (this.#overviewWanted) {
+        this.#overviewWanted = false;
+        const overview = await this.backend.overview();
+        this.set({ overview });
+      }
+    } catch (error) {
+      this.toast(errorText(error));
+    } finally {
+      this.#overviewRunning = false;
+    }
+  }
+
+  #changePerson(id: string, change: Partial<Person>) {
+    const { overview } = this.state;
+    if (!overview) return;
+    const people = overview.people.map((person) => (person.id === id ? { ...person, ...change } : person));
+    this.set({ overview: { ...overview, people } });
+  }
+
+  person(id: string): Person | undefined {
+    return this.state.overview?.people.find((person) => person.id === id);
+  }
+
+  nameOf(id: string): string {
+    return plain(this.person(id)?.name ?? t.people.someone);
+  }
+
+  // Where the user is. Pages are kept in the browser's history as well, so that
+  // the back button of a phone and of a mouse works.
+
+  show(tab: Tab) {
+    this.set({ tab });
+    this.closePages();
+  }
+
+  /** Opens a page on top of the current one. */
+  push(page: Page) {
+    this.set({ pages: [...this.state.pages, page] });
+    history.pushState(this.state.pages.length, '');
+  }
+
+  /** Opens a page from the list, in place of whatever was open. */
+  open(page: Page) {
+    const isOpen = this.state.pages.length > 0;
+    this.set({ pages: [page] });
+    if (isOpen) history.replaceState(1, '');
+    else history.pushState(1, '');
+  }
+
+  back() {
+    if (this.state.pages.length > 0) history.back();
+  }
+
+  closePages() {
+    if (this.state.pages.length > 0) {
+      this.set({ pages: [] });
+      history.replaceState(0, '');
+    }
+  }
+
+  #returnTo(depth: unknown) {
+    const { pages } = this.state;
+    if (typeof depth === 'number' && depth < pages.length) this.set({ pages: pages.slice(0, depth) });
+  }
+
+  async openInvite() {
+    if (this.state.status.phase !== 'ready') return;
+    const link = await this.backend.takeOpenedInvite().catch(() => null);
+    if (link) this.open({ kind: 'add', link });
+  }
+
+  composition(contact: string): Composition {
+    return this.state.compositions[contact] ?? emptyComposition;
+  }
+
+  compose(contact: string, change: Partial<Composition>) {
+    const composition = { ...this.composition(contact), ...change };
+    this.set({ compositions: { ...this.state.compositions, [contact]: composition } });
+  }
+
+  addFiles(contact: string, files: PickedFile[]) {
+    this.compose(contact, { files: [...this.composition(contact).files, ...files], editing: null });
+  }
+
+  toast(text: string, action?: Toast['action']) {
+    clearTimeout(this.#toastTimer);
+    this.set({ toast: action ? { text, action } : { text } });
+    this.#toastTimer = setTimeout(() => this.set({ toast: null }), action ? 10_000 : 5_000);
+  }
+
+  hideToast() {
+    clearTimeout(this.#toastTimer);
+    this.set({ toast: null });
+  }
+
+  notify(key: string, text: string) {
+    const others = this.state.notices.filter((notice) => notice.key !== key);
+    this.set({ notices: [...others, { key, text }] });
+  }
+
+  dismiss(key: string) {
+    this.set({ notices: this.state.notices.filter((notice) => notice.key !== key) });
+  }
+
+  /** Runs a command and tells the user if it fails. Returns whether it worked. */
+  async attempt(command: Promise<unknown>): Promise<boolean> {
+    try {
+      await command;
+      return true;
+    } catch (error) {
+      this.toast(errorText(error));
+      return false;
+    }
+  }
+
+  async copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.toast(t.common.copied);
+    } catch {
+      this.toast(t.common.copyFailed);
+    }
+  }
+
+  setTheme(theme: Theme) {
+    if (theme === 'system') localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, theme);
+    this.set({ theme });
+    this.applyTheme();
+  }
+
+  applyTheme() {
+    const { theme } = this.state;
+    if (theme === 'system') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+    void this.backend.setTheme(theme).catch(() => {});
+  }
+}
+
+let current: Store | undefined;
+
+export function setStore(store: Store) {
+  current = store;
+}
+
+export function useStore(): Store {
+  if (!current) throw new Error('the store is not set');
+  return current;
+}
+
+/** A part of the state. The component is drawn again when it changes. */
+export function useValue<T>(select: (state: State) => T): T {
+  const store = useStore();
+  const [, redraw] = useState(0);
+  const value = select(store.state);
+  useEffect(() => {
+    let last = select(store.state);
+    // It may have changed between drawing and now.
+    if (last !== value) redraw((count) => count + 1);
+    return store.subscribe(() => {
+      const next = select(store.state);
+      if (next === last) return;
+      last = next;
+      redraw((count) => count + 1);
+    });
+  }, [store]);
+  return value;
+}

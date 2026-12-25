@@ -1,0 +1,31 @@
+{
+  "name": "connect-app",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MPL-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:demo": "vite --mode demo",
+    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "tauri": "tauri",
+    "screens": "node e2e/screens.mjs",
+    "e2e": "node e2e/two-profiles.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "jsqr": "1.4.0",
+    "preact": "11.3.0",
+    "qrcode-generator": "2.0.4"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "happy-dom": "21.0.4",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}
