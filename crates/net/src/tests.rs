@@ -476,14 +476,15 @@ async fn a_relayed_connection_becomes_direct_without_reconnecting() {
     let (b, _) = start(config(Relays::Urls(vec![url]))).await;
     assert!(a.wait_for_relay(SOON).await && b.wait_for_relay(SOON).await);
 
-    // The dialer knows only the relay, so the connection has to start there.
+    // The dialer knows only the relay, so the connection has to start there. The
+    // move to a direct path can be over before `connect` returns, so the relay
+    // may already be gone from the first path reported.
     let address = b.address().without_direct();
+    assert!(address.direct().is_empty() && !address.relays().is_empty());
     let (dialed, accepted) = tokio::join!(a.connect(&address), accept(&b));
     let (at_a, at_b) = (dialed.unwrap(), accepted.unwrap());
 
     let mut changes = at_a.path_changes();
-    let first = changes.next().await.unwrap();
-    assert_eq!(first.kind, PathKind::Relay);
     let direct = timeout(SOON, async {
         loop {
             let path = changes.next().await.unwrap();
