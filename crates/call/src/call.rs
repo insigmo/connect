@@ -12,7 +12,6 @@ use connect_media::{
 use connect_net::{CloseReason, Connection, DatagramError, MediaControl, PathInfo, Rates};
 use tokio::{
     sync::{Notify, watch},
-    task::JoinHandle,
     time::sleep_until,
 };
 
@@ -108,7 +107,6 @@ impl Shared {
 /// [`hang_up`](Self::hang_up).
 pub struct Call {
     shared: Arc<Shared>,
-    driver: Option<JoinHandle<()>>,
 }
 
 impl Call {
@@ -154,10 +152,8 @@ impl Call {
         // Before anybody can queue a file at the rate of a connection without
         // a call.
         driver.step();
-        Ok(Self {
-            shared,
-            driver: Some(tokio::spawn(driver.run(path))),
-        })
+        tokio::spawn(driver.run(path));
+        Ok(Self { shared })
     }
 
     /// Sends one encoded audio frame of 20 ms, captured at `captured`. Needed for
@@ -276,12 +272,9 @@ impl Call {
     /// Ends the call. Afterwards the connection has its ordinary congestion
     /// control again and can carry another call. Media that has not left yet is
     /// discarded. The peer is not told: that is up to the signalling.
-    pub async fn hang_up(mut self) -> Stats {
+    pub async fn hang_up(&self) -> Stats {
         self.shared.stop.notify_one();
-        if let Some(driver) = self.driver.take() {
-            // It fails only if the driver panicked or the runtime stops.
-            let _ = driver.await;
-        }
+        self.ended().await;
         self.stats()
     }
 }

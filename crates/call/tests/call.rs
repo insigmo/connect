@@ -1,20 +1,116 @@
 //! Calls over real connections on this computer. No internet is needed.
 //!
-//! These tests run in real time, so their limits leave room for a slow machine:
-//! they tell a call that works from one that does not. How well it works is
-//! measured by `tests/measure.rs` and, exactly and repeatably, by the simulation
-//! in `connect-media`.
+//! A busy machine disturbs a call in real time, so these tests wait until a call
+//! has gone well for some seconds in a row. How well it goes is measured by
+//! `tests/measure.rs` and, exactly and repeatably, by the simulation in
+//! `connect-media`.
 
 mod support;
 
-use std::{net::Ipv4Addr, time::Duration};
+use std::{
+    collections::VecDeque,
+    net::Ipv4Addr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use connect_call::{Call, EndReason, StartError, media, media::PathKind};
-use connect_net::{CloseReason, MAX_MESSAGE_LEN, Rates};
-use support::{Loss, Pair, SECOND, Shape, endpoint, join, relay, talk};
-use tokio::time::timeout;
+use connect_call::{
+    Call, EndReason, StartError,
+    media::{self, PathKind, Stats},
+    synthetic::{self, Recording},
+};
+use connect_net::{CloseReason, Connection, MAX_MESSAGE_LEN, Rates};
+use support::{Loss, Pair, Shape, endpoint, join, relay};
+use tokio::{
+    task::JoinHandle,
+    time::{MissedTickBehavior, timeout},
+};
 
-const SOON: Duration = Duration::from_secs(10);
+/// How long an event may take on a machine that has other things to do.
+const PATIENCE: Duration = Duration::from_mins(1);
+
+/// A call whose devices run until the test has seen enough.
+struct Conversation {
+    calls: [Arc<Call>; 2],
+    devices: [JoinHandle<Recording>; 2],
+}
+
+impl Conversation {
+    /// Video comes from `a`, and from `b` if `both`.
+    fn start(a: &Connection, b: &Connection, both: bool) -> Self {
+        let config = media::Config::new(1);
+        let calls = [a, b].map(|conn| Arc::new(Call::start(conn.clone(), config).unwrap()));
+        calls[1].set_video_enabled(both);
+        let start = Instant::now();
+        let devices = calls.clone().map(|call| {
+            // The devices stop when the call ends.
+            tokio::task::spawn_blocking(move || synthetic::run(&call, start, 4 * PATIENCE))
+        });
+        Self { calls, devices }
+    }
+
+    /// Waits for a stretch of the call of at least `seconds` in which every
+    /// given side satisfies `good`. A busy machine only delays that.
+    async fn stretch(&self, sides: &[usize], seconds: u64, good: impl Fn(&Stretch) -> bool) {
+        let length = Duration::from_secs(seconds);
+        let started = Instant::now();
+        let mut history = VecDeque::new();
+        let mut last = Vec::new();
+        while started.elapsed() < PATIENCE {
+            let now = Instant::now();
+            let stats: Vec<Stats> = sides.iter().map(|&side| self.calls[side].stats()).collect();
+            history.push_back((now, stats.clone()));
+            while history.get(1).is_some_and(|(at, _)| now - *at >= length) {
+                history.pop_front();
+            }
+            let (since, before) = &history[0];
+            if now - *since >= length {
+                last = std::iter::zip(before, &stats)
+                    .map(|(before, after)| Stretch::new(before, after, now - *since))
+                    .collect();
+                if last.iter().all(&good) {
+                    println!("{last:.2?}");
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("not good for {seconds} s: {last:#?}");
+    }
+
+    async fn end(self) -> Vec<(Recording, Stats)> {
+        let mut sides = Vec::new();
+        for (call, device) in self.calls.into_iter().zip(self.devices) {
+            let stats = call.hang_up().await;
+            sides.push((device.await.unwrap(), stats));
+        }
+        sides
+    }
+}
+
+/// What one side heard and saw in a part of the call.
+#[derive(Debug)]
+struct Stretch {
+    /// Share of the audio frames of that time that were played.
+    delivered: f64,
+    frames: u64,
+    /// Received at the end of it, everything together.
+    mbits: f64,
+    path: Option<PathKind>,
+}
+
+impl Stretch {
+    #[expect(clippy::cast_precision_loss, reason = "a few hundred frames")]
+    fn new(before: &Stats, after: &Stats, length: Duration) -> Self {
+        let played = after.audio_played - before.audio_played;
+        Self {
+            delivered: played as f64 / (length.as_secs_f64() * 50.0),
+            frames: after.video_shown - before.video_shown,
+            mbits: after.received_bitrate / 1e6,
+            path: after.path,
+        }
+    }
+}
 
 /// A steady stream of datagrams with 5% loss: what a radio link does to a call.
 /// Returns the share that QUIC never sent.
@@ -23,9 +119,13 @@ async fn withheld(granted: bool) -> f64 {
     let pair = Pair::new(1, &[shape]).await;
     let mut control = granted.then(|| pair.a.start_media().unwrap());
     let before = pair.a.datagrams_sent();
-    let start = std::time::Instant::now();
     let mut queued = 0_u32;
-    while start.elapsed() < Duration::from_secs(6) {
+    let mut turn = tokio::time::interval(Duration::from_millis(10));
+    // After a pause of the machine the missed turns are left out, because a
+    // flood would overflow the queue in either case.
+    turn.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    while queued < 2500 {
+        turn.tick().await;
         if let Some(control) = &mut control {
             control.set_rates(Rates {
                 alone: 6_000_000,
@@ -33,12 +133,11 @@ async fn withheld(granted: bool) -> f64 {
                 messages: 0,
             });
         }
-        // 4 Mbit/s.
-        while f64::from(queued) < start.elapsed().as_secs_f64() * 455.0 {
+        // 4.4 Mbit/s.
+        for _ in 0..5 {
             pair.a.send_datagram(vec![0; 1100]).unwrap();
             queued += 1;
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     #[expect(clippy::cast_precision_loss, reason = "a few thousand")]
     let sent = (pair.a.datagrams_sent() - before) as f64;
@@ -60,14 +159,13 @@ async fn only_a_granted_rate_keeps_datagrams_flowing_through_loss() {
 async fn sound_and_video_get_through_loss_in_both_directions() {
     let shape = Shape::new(20.0, 40).loss(Loss::Random(0.05));
     let pair = Pair::new(2, &[shape]).await;
-    let talk = talk(&pair.a, &pair.b, true, Duration::from_secs(9)).await;
-    for (recording, stats) in [(&talk.at_a, &talk.stats_a), (&talk.at_b, &talk.stats_b)] {
-        let audio = recording.audio(2 * SECOND, 8 * SECOND, 0);
-        let video = recording.video(2 * SECOND, 8 * SECOND, 0);
-        println!("{audio:.2?}\n  {video:.2?}");
+    let talk = Conversation::start(&pair.a, &pair.b, true);
+    talk.stretch(&[0, 1], 6, |side| {
+        side.delivered > 0.9 && side.frames > 60 && side.mbits > 0.5
+    })
+    .await;
+    for (recording, stats) in talk.end().await {
         assert_eq!(recording.damaged, 0);
-        assert!(audio.delivered > 0.9, "{audio:?}");
-        assert!(video.frames > 60 && video.mbits > 0.5, "{video:?}");
         assert!(stats.datagrams_missing > 0, "the loss was real");
         assert_eq!(stats.datagrams_refused, 0);
     }
@@ -78,49 +176,51 @@ async fn sound_and_video_get_through_loss_in_both_directions() {
 async fn messages_pass_during_a_call_without_silencing_it() {
     let pair = Pair::new(3, &[Shape::new(6.0, 40)]).await;
     let message = vec![7; MAX_MESSAGE_LEN];
-    // Begins before the call, which finds the connection busy.
+    // They are on their way when the call begins.
     let transfer = async {
-        let send = async {
-            for _ in 0..4 {
-                pair.a.send_message(&message).await.unwrap();
+        tokio::join!(
+            async {
+                for _ in 0..4 {
+                    pair.a.send_message(&message).await.unwrap();
+                }
+            },
+            async {
+                for _ in 0..4 {
+                    assert_eq!(pair.b.recv_message().await.unwrap(), message);
+                }
             }
-        };
-        let receive = async {
-            for _ in 0..4 {
-                assert_eq!(pair.b.recv_message().await.unwrap(), message);
-            }
-        };
-        let started = std::time::Instant::now();
-        tokio::join!(send, receive);
-        started.elapsed()
+        )
     };
-    let call = talk(&pair.a, &pair.b, false, Duration::from_secs(9));
-    let (took, talk) = tokio::join!(timeout(4 * SOON, transfer), call);
-    let audio = talk.at_b.audio(SECOND, 8 * SECOND, 0);
-    println!("1 MiB took {:?}\n{audio:.2?}", took.unwrap());
-    assert!(audio.delivered > 0.9, "{audio:?}");
-    assert_eq!(talk.at_b.damaged, 0);
+    let talk = async {
+        let talk = Conversation::start(&pair.a, &pair.b, false);
+        talk.stretch(&[1], 7, |side| side.delivered > 0.9).await;
+        talk
+    };
+    let (moved, talk) = tokio::join!(timeout(PATIENCE, transfer), talk);
+    moved.unwrap();
+    for (recording, _) in talk.end().await {
+        assert_eq!(recording.damaged, 0);
+    }
     pair.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_call_follows_a_narrower_path() {
     let pair = Pair::new(4, &[Shape::new(20.0, 20)]).await;
-    let narrow = async {
-        // QUIC has found by now that larger packets fit.
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        let before = pair.a.max_datagram_len().unwrap();
-        pair.paths[0].limit_packets(1250);
-        before
+    let talk = Conversation::start(&pair.a, &pair.b, false);
+    let size_is = async |wanted: fn(usize) -> bool| {
+        while !pair.a.max_datagram_len().is_some_and(wanted) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     };
-    let call = talk(&pair.a, &pair.b, false, Duration::from_secs(10));
-    let (talk, before) = tokio::join!(call, narrow);
-    let after = pair.a.max_datagram_len().unwrap();
-    let video = talk.at_b.video(7 * SECOND, 10 * SECOND, 0);
-    println!("datagrams of {before}, then {after} bytes\n{video:.2?}");
-    assert!(after < before && after <= 1250);
-    assert_eq!(talk.at_b.damaged, 0);
-    assert!(video.frames > 30, "{video:?}");
+    // QUIC finds out that larger packets fit, and later that they do not.
+    timeout(PATIENCE, size_is(|len| len > 1250)).await.unwrap();
+    pair.paths[0].limit_packets(1250);
+    timeout(PATIENCE, size_is(|len| len <= 1250)).await.unwrap();
+    talk.stretch(&[1], 3, |side| side.frames > 30).await;
+    for (recording, _) in talk.end().await {
+        assert_eq!(recording.damaged, 0);
+    }
     pair.close().await;
 }
 
@@ -130,17 +230,19 @@ async fn a_call_moves_from_the_relay_to_a_direct_path() {
     let loopback = (Ipv4Addr::LOCALHOST, 0).into();
     let dialer = endpoint(loopback, relays.clone()).await;
     let listener = endpoint(loopback, relays).await;
-    assert!(dialer.wait_for_relay(SOON).await && listener.wait_for_relay(SOON).await);
+    assert!(dialer.wait_for_relay(PATIENCE).await && listener.wait_for_relay(PATIENCE).await);
     let address = listener.address().without_direct();
     let [a, b] = join(&dialer, &listener, &address).await;
     // The move may already be over when the call begins, so only the result can
     // be checked here.
-    let talk = talk(&a, &b, false, Duration::from_secs(5)).await;
-    let audio = talk.at_b.audio(SECOND, 4 * SECOND, 0);
-    println!("{} moves\n{audio:.2?}", talk.stats_a.path_changes);
-    assert_eq!(talk.stats_a.path, Some(PathKind::Direct));
-    assert_eq!(talk.stats_b.path, Some(PathKind::Direct));
-    assert!(audio.delivered > 0.9, "{audio:?}");
+    let talk = Conversation::start(&a, &b, false);
+    talk.stretch(&[0, 1], 3, |side| {
+        side.path == Some(PathKind::Direct) && side.delivered > 0.9
+    })
+    .await;
+    for (recording, _) in talk.end().await {
+        assert_eq!(recording.damaged, 0);
+    }
     a.close();
     dialer.close().await;
     listener.close().await;
@@ -164,7 +266,7 @@ async fn a_call_ends_cleanly_and_the_connection_remains() {
 
     // Everybody who waits learns that the connection is gone.
     let waiting = async { while second.next_event().await.is_some() {} };
-    let ((), video, reason, ()) = timeout(SOON, async {
+    let ((), video, reason, ()) = timeout(PATIENCE, async {
         tokio::join!(waiting, second.next_video(), second.ended(), async {
             pair.b.close();
         })
