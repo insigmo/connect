@@ -152,7 +152,7 @@ async fn start(config: Config) -> Result<Endpoint, Error> {
     let record = DeviceRecord::issue(&ProfileKey::generate()?, key.node_id(), 1, 0);
     let endpoint = Endpoint::bind(key, &record, config).await?;
     if uses_relays && !endpoint.wait_for_relay(RELAY_PATIENCE).await {
-        let reason = match endpoint.relay_state() {
+        let reason = match endpoint.diagnose_relay().await {
             RelayState::NotGenuine => {
                 "a relay was reached but is not genuine, probably a filter in this network"
             }

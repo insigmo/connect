@@ -21,12 +21,17 @@ iroh = { workspace = true, features = ["fast-apple-datapath", "portmapper", "tls
 noq-proto = { version = "=1.7.0", default-features = false }
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 # For the check of relay certificates. Same version as in iroh.
-rustls = { version = "0.23", default-features = false, features = ["std"] }
+# `tls12` is for filters that speak nothing newer; iroh switches it on as well.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.24"
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+# To find out who answers in the place of a relay. Same version as in iroh.
+tokio-rustls = { version = "0.26", default-features = false }
 zeroize = "1.9.2"
 
 [dev-dependencies]
 iroh = { workspace = true, features = ["test-utils"] }
+# Makes certificates for false relays. Same version as in iroh.
+rcgen = "0.14"
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }

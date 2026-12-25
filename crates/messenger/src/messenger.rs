@@ -254,13 +254,15 @@ impl Messenger {
         }
     }
 
-    /// What is known about the relays, to tell the user why
-    /// [`wait_for_relay`](Self::wait_for_relay) failed. Nothing if the messenger
-    /// was locked from the start and uses no network.
-    #[must_use]
-    pub fn relay_state(&self) -> Option<RelayState> {
-        let network = self.context.network.as_ref();
-        network.map(|network| network.endpoint.relay_state())
+    /// Finds out why [`wait_for_relay`](Self::wait_for_relay) failed, to tell the
+    /// user. Call it once after a failure, not in a loop; see
+    /// [`Endpoint::diagnose_relay`]. Nothing if the messenger is locked and uses
+    /// no network.
+    pub async fn diagnose_relay(&self) -> Option<RelayState> {
+        match &self.context.network {
+            Some(network) if !self.is_locked() => Some(network.endpoint.diagnose_relay().await),
+            _ => None,
+        }
     }
 
     /// Changes what the owner calls themselves. Those who get to know the owner

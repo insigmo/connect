@@ -9,7 +9,7 @@ use std::{
 
 use connect_core::{content_store::ContentHash, identity::ProfileId, invite::Invite};
 use connect_messenger::{Draft, Error, Event, Events, Messenger};
-use connect_net::Relays;
+use connect_net::{RelayState, Relays};
 use connect_store::{ContactState, MessageRef, Position, Store};
 use tokio::{
     task::{AbortHandle, spawn_blocking},
@@ -256,8 +256,12 @@ impl App {
                     let _ = messenger.retry_now().await;
                 }
                 sleep(RELAY_PAUSE).await;
-            } else if !messenger.is_locked() {
-                self.set_network(NetworkState::of_failure(messenger.relay_state()));
+            } else if !self.network().is_problem() {
+                // Once until the user or a working relay changes the state.
+                let state = messenger.diagnose_relay().await;
+                if state != Some(RelayState::Connected) && !messenger.is_locked() {
+                    self.set_network(NetworkState::of_failure(state));
+                }
             }
         }
     }

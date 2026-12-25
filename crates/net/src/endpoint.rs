@@ -21,7 +21,7 @@ use crate::{
     connection::{self, CLOSE_REFUSED, read_frame, write_frame},
     key,
     media::{CallAwareFactory, Shared},
-    relay::{Refusals, RelayState, watched_check},
+    relay::{Refusals, RelayState, knock, watched_check},
 };
 
 /// Incoming connections that may be in the handshake at the same time.
@@ -195,7 +195,7 @@ pub struct Endpoint {
     pub(crate) inner: iroh::Endpoint,
     node: NodeId,
     record: Arc<[u8]>,
-    has_relays: bool,
+    relays: Arc<[RelayUrl]>,
     refusals: Arc<Refusals>,
     connect_timeout: Duration,
     handshakes: Arc<Semaphore>,
@@ -230,7 +230,7 @@ impl Endpoint {
             return Err(BindError::WrongRecord);
         }
         let relay_mode = config.relays.into_mode();
-        let has_relays = !relay_mode.relay_map().is_empty();
+        let relays: Vec<RelayUrl> = relay_mode.relay_map().urls();
 
         let refusals = Arc::new(Refusals::default());
         let mut builder = iroh::Endpoint::builder(presets::Minimal)
@@ -240,7 +240,7 @@ impl Endpoint {
             .ca_tls_config(watched_check(&refusals))
             .transport_config(transport_config(&Arc::default()));
         if config.paths == Paths::RelayOnly {
-            if !has_relays {
+            if relays.is_empty() {
                 return Err(BindError::NoRelays);
             }
             builder = relay_only(builder);
@@ -264,7 +264,7 @@ impl Endpoint {
             inner,
             node,
             record: record.encode().into(),
-            has_relays,
+            relays: relays.into(),
             refusals,
             connect_timeout: config.connect_timeout,
             handshakes: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
@@ -287,20 +287,36 @@ impl Endpoint {
     /// Waits until the device can be reached through a relay. Returns `false` if
     /// that did not happen within `limit`, and at once if no relays are set.
     pub async fn wait_for_relay(&self, limit: Duration) -> bool {
-        self.has_relays && timeout(limit, self.inner.online()).await.is_ok()
+        !self.relays.is_empty() && timeout(limit, self.inner.online()).await.is_ok()
     }
 
     /// What is known about the relays now. Useful after
     /// [`wait_for_relay`](Self::wait_for_relay) failed, to tell the user why.
     #[must_use]
     pub fn relay_state(&self) -> RelayState {
-        if !self.has_relays {
+        if self.relays.is_empty() {
             RelayState::NotConfigured
         } else if self.inner.addr().relay_urls().next().is_some() {
             RelayState::Connected
         } else {
             self.refusals.state()
         }
+    }
+
+    /// Like [`relay_state`](Self::relay_state), but looks closer if no relay has
+    /// answered: it connects to one of them to see its certificate and hangs up
+    /// without sending anything. This takes up to 5 seconds.
+    ///
+    /// Call it once after [`wait_for_relay`](Self::wait_for_relay) failed, not in
+    /// a loop. It never makes a relay usable.
+    pub async fn diagnose_relay(&self) -> RelayState {
+        let state = self.relay_state();
+        let (RelayState::NoAnswer, Some(relay)) = (state, self.relays.first()) else {
+            return state;
+        };
+        // The check of certificates in it reports to `refusals`.
+        knock(relay, self.inner.tls_config().clone()).await;
+        self.relay_state()
     }
 
     /// Connects to a device and exchanges device records with it.
