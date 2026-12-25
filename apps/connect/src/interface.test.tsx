@@ -46,6 +46,7 @@ function standIn(overview: Partial<Overview>, messages: Message[] = [], change: 
     messages: async () => messages,
     takeOpenedInvite: async () => null,
     pictureUrl: (hash) => `picture:${hash}`,
+    isPhone: () => false,
     ...change,
   };
   const backend = new Proxy(known, {
@@ -265,6 +266,77 @@ describe('the interface', () => {
     await press(t.people.showContact);
     expect(document.querySelector('.qr path')).not.toBeNull();
     expect(sent('createInvite')).toEqual([]);
+  });
+
+  it('hands an invite to another app on a phone', async () => {
+    const invite = { link: 'connect://invite/AgX', kind: 'oneTime' as const, expiresAt: 9_999_999_999 };
+    const { backend, sent } = standIn({}, [], { invites: async () => [invite], isPhone: () => true });
+    await show(backend);
+    await press(t.people.showContact);
+    await act(async () => document.querySelector<HTMLElement>('#way-link')!.click());
+    await press(t.share.send);
+    expect(sent('shareText')).toEqual([[invite.link]]);
+    await press(t.common.back);
+    await press(t.tabs.me);
+    expect(place.textContent).toContain(t.me.runningOnPhone);
+  });
+
+  it('closes one thing after another with the back button of a phone', async () => {
+    const { backend } = standIn({ people: [person] }, [message]);
+    const back = vi.spyOn(history, 'back').mockImplementation(() => {});
+    const store = await show(backend);
+    expect(store.closeLast()).toBe(false);
+
+    await press('Марина');
+    await press(t.chat.actions);
+    expect(document.querySelector('dialog')).not.toBeNull();
+    await act(async () => expect(store.closeLast()).toBe(true));
+    expect(document.querySelector('dialog')).toBeNull();
+    expect(back).not.toHaveBeenCalled();
+
+    expect(store.closeLast()).toBe(true);
+    expect(back).toHaveBeenCalledOnce();
+    await act(async () => void dispatchEvent(new PopStateEvent('popstate', { state: 0 })));
+    expect(store.state.pages).toEqual([]);
+
+    await press(t.tabs.me);
+    await act(async () => expect(store.closeLast()).toBe(true));
+    expect(store.state.tab).toBe('people');
+    expect(store.closeLast()).toBe(false);
+    back.mockRestore();
+  });
+
+  it.each([
+    ['NotAllowedError', t.add.scanRefused],
+    ['NotFoundError', t.add.scanFailed],
+  ])('says why it cannot scan: %s', async (name, text) => {
+    const getUserMedia = async () => Promise.reject(new DOMException('', name));
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
+    const { backend } = standIn({});
+    await show(backend);
+    await press(t.people.haveInvite);
+    await press(t.add.scan);
+    await settle();
+    expect(document.querySelector('#invite-error')!.textContent).toBe(text);
+    // The camera can be tried again.
+    expect(button(t.add.scan).disabled).toBe(false);
+    Reflect.deleteProperty(navigator, 'mediaDevices');
+  });
+
+  it.each([null, 'token'])('offers to show a saved file only where that works: %s', async (token) => {
+    const file = { hash: 'h', name: 'Смета.txt', size: 1, state: 'present' as const };
+    const { backend, sent } = standIn({ people: [person] }, [{ ...message, files: [file] }], {
+      saveFile: async () => ({ token }),
+    });
+    await show(backend);
+    await press('Марина');
+    await press(t.file.save('Смета.txt'));
+    expect(place.textContent).toContain(t.file.saved);
+    if (token === null) expect(() => button(t.file.show)).toThrow();
+    else {
+      await press(t.file.show);
+      expect(sent('showSaved')).toEqual([[token]]);
+    }
   });
 
   it.each(['unreachable', 'intercepted', 'wrongClock'] as const)('explains why no server can be used: %s', async (network) => {

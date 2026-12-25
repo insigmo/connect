@@ -141,6 +141,12 @@ export interface Draft {
   replyTo: MessageRef | null;
 }
 
+/** A copy of a file that the user has saved. */
+export interface Saved {
+  /** For `showSaved`. Nothing on phones, which cannot show a file in its folder. */
+  token: string | null;
+}
+
 export type InviteKind = 'oneTime' | 'permanent';
 
 export interface Invite {
@@ -218,8 +224,8 @@ export interface Backend {
   pickFiles(): Promise<PickedFile[]>;
   forgetFiles(tokens: string[]): Promise<void>;
   requestFile(contact: string, message: string, hash: string): Promise<void>;
-  /** Asks where to put a copy. Returns a token for `showSaved`, or nothing if cancelled. */
-  saveFile(hash: string, name: string): Promise<string | null>;
+  /** Asks where to put a copy. Returns nothing if the user cancelled. */
+  saveFile(hash: string, name: string): Promise<Saved | null>;
   showSaved(token: string): Promise<void>;
   /** Address of a stored picture for `<img>`. */
   pictureUrl(hash: string): string;
@@ -238,6 +244,9 @@ export interface Backend {
   setTheme(theme: Theme): Promise<void>;
   /** Opens a web address in the browser. */
   openLink(url: string): Promise<void>;
+  /** A phone can pass a text to another app, and it stops apps in the background. */
+  isPhone(): boolean;
+  shareText(text: string): Promise<void>;
 }
 
 export class BackendError extends Error {

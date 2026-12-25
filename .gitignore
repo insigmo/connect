@@ -25,3 +25,6 @@ rustc-ice-*.txt
 
 # Test profiles, see apps/connect/README.md
 /.profiles
+
+# Not a folder of programs, but the parts of development builds for Android.
+!/apps/connect/src-tauri/gen/android/app/src/debug/

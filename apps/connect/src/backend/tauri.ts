@@ -58,4 +58,6 @@ export const backend: Backend = {
   setDownloadLimit: (bytes) => call('set_download_limit', { bytes }),
   setTheme: (theme) => call('set_theme', { theme }),
   openLink: (url) => call('open_link', { url }),
+  isPhone: () => /\bAndroid\b/.test(navigator.userAgent),
+  shareText: (text) => call('share_text', { text }),
 };

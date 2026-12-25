@@ -334,7 +334,7 @@ export const backend: Backend = {
       changed(contact);
     }, 300);
   },
-  saveFile: async () => 'saved',
+  saveFile: async () => ({ token: 'saved' }),
   showSaved: async () => {},
   pictureUrl: () => picture(),
 
@@ -370,5 +370,7 @@ export const backend: Backend = {
     settings.downloadLimit = bytes;
   },
   setTheme: async () => {},
+  isPhone: () => matchMedia('(max-width: 819px)').matches,
+  shareText: async () => {},
   openLink: async () => {},
 };

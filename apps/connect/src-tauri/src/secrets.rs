@@ -3,6 +3,7 @@
 //! They are in the key storage of the system and nowhere else. If it does not
 //! answer, the app stops: a file would be readable by every program of the user.
 
+#[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 
 use connect_core::identity::ProfileKey;
@@ -20,8 +21,8 @@ const LEN: usize = 1 + 4 * KEY_LEN;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Unavailable;
 
-/// Keeps small secrets. There is one implementation for all computers; those of
-/// Android (Keystore) and the iPhone (Keychain) come with the apps for them.
+/// Keeps small secrets. There is one implementation for all computers and one for
+/// Android, in `phone.rs`. That of the iPhone (Keychain) comes with the app for it.
 pub(crate) trait SecretStorage: Send + Sync {
     /// The secret of this name, or nothing if none was saved.
     fn load(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unavailable>;
@@ -99,17 +100,17 @@ pub(crate) fn system_storage(service: &str) -> Arc<dyn SecretStorage> {
 }
 
 /// The key storage of this system, which this version cannot use yet.
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "ios")]
 pub(crate) fn system_storage(_service: &str) -> Arc<dyn SecretStorage> {
     Arc::new(NotYet)
 }
 
-/// On phones, until their storage is implemented. The app says that it cannot
+/// On the iPhone, until its storage is implemented. The app says that it cannot
 /// keep the keys.
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "ios")]
 struct NotYet;
 
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "ios")]
 impl SecretStorage for NotYet {
     fn load(&self, _name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unavailable> {
         Err(Unavailable)

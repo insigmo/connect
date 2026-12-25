@@ -3,9 +3,15 @@
 // Tauri hands over every argument by value.
 #![allow(clippy::needless_pass_by_value)]
 
-use std::{path::PathBuf, sync::Arc};
+#[cfg(desktop)]
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use tauri::{AppHandle, State, Theme, Url, WebviewWindow};
+#[cfg(target_os = "android")]
+use tauri::Manager;
+#[cfg(not(target_os = "android"))]
+use tauri::Theme;
+use tauri::{AppHandle, State, Url, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tokio::sync::oneshot;
 
@@ -13,11 +19,13 @@ use crate::{
     app::App,
     dto::{
         DraftDto, FoundDto, InviteDto, InviteKindDto, MessageDto, NetworkState, Overview,
-        PageStartDto, PickedFile, ReadInviteDto, ReferenceDto, SettingsDto, Status,
+        PageStartDto, PickedFile, ReadInviteDto, ReferenceDto, SavedDto, SettingsDto, Status,
     },
     error::{Code, Failure},
     files::safe_name,
 };
+#[cfg(target_os = "android")]
+use crate::{files::random_name, phone::Phone};
 
 type Shared<'a> = State<'a, Arc<App>>;
 
@@ -60,6 +68,9 @@ macro_rules! handler {
             crate::commands::set_download_limit,
             crate::commands::set_theme,
             crate::commands::open_link,
+            crate::commands::share_text,
+            #[cfg(debug_assertions)]
+            crate::commands::test_path,
         ]
     };
 }
@@ -88,6 +99,13 @@ pub(crate) async fn retry_now(app: Shared<'_>) -> Result<(), Code> {
 #[tauri::command]
 pub(crate) async fn overview(app: Shared<'_>) -> Result<Overview, Code> {
     app.overview().await
+}
+
+/// Not used by the interface and not part of a release.
+#[cfg(debug_assertions)]
+#[tauri::command]
+pub(crate) fn test_path(app: Shared<'_>, id: String) -> Result<Option<String>, Code> {
+    app.path(&id)
 }
 
 #[tauri::command]
@@ -185,14 +203,53 @@ pub(crate) async fn pick_files(
     app: Shared<'_>,
     window: WebviewWindow,
 ) -> Result<Vec<PickedFile>, Code> {
-    let paths = match test_answer("CONNECT_TEST_PICK") {
-        Some(path) => vec![path],
+    let files = match test_answer(&window, "CONNECT_TEST_PICK") {
+        Some(file) => vec![file],
         None => ask_for_files(&window).await?,
     };
-    app.pick(paths).await
+    take(&app, &window, files).await
 }
 
-async fn ask_for_files(window: &WebviewWindow) -> Result<Vec<PathBuf>, Code> {
+#[cfg(not(target_os = "android"))]
+async fn take(
+    app: &Arc<App>,
+    _window: &WebviewWindow,
+    files: Vec<FilePath>,
+) -> Result<Vec<PickedFile>, Code> {
+    let paths: Result<_, _> = files.into_iter().map(into_path).collect();
+    app.pick(paths?).await
+}
+
+/// Android names what the user picked by an address, not by a path.
+#[cfg(target_os = "android")]
+async fn take(
+    app: &Arc<App>,
+    window: &WebviewWindow,
+    files: Vec<FilePath>,
+) -> Result<Vec<PickedFile>, Code> {
+    let phone = window.state::<Phone>().inner().clone();
+    let folder = crate::copies_folder(window.app_handle()).ok_or(Failure::Internal)?;
+    let mut picked: Vec<PickedFile> = Vec::new();
+    for file in files {
+        let copied = async {
+            std::fs::create_dir_all(&folder).map_err(|_| Code::Storage)?;
+            let path = folder.join(random_name()?);
+            let copied = phone.copy_in(&file.to_string(), &path).await?;
+            app.add_copy(path, &copied.name, copied.size)
+        };
+        match copied.await {
+            Ok(file) => picked.push(file),
+            Err(code) => {
+                let tokens: Vec<_> = picked.into_iter().map(|file| file.token).collect();
+                app.forget_files(&tokens);
+                return Err(code);
+            }
+        }
+    }
+    Ok(picked)
+}
+
+async fn ask_for_files(window: &WebviewWindow) -> Result<Vec<FilePath>, Code> {
     let (answer, answered) = oneshot::channel();
     let dialog = window.dialog().file();
     #[cfg(desktop)]
@@ -201,16 +258,11 @@ async fn ask_for_files(window: &WebviewWindow) -> Result<Vec<PathBuf>, Code> {
         // An error means that the app is closing.
         let _ = answer.send(paths);
     });
-    let paths = answered.await.map_err(|_| Failure::Internal)?;
-    paths
-        .unwrap_or_default()
-        .into_iter()
-        .map(into_path)
-        .collect()
+    let files = answered.await.map_err(|_| Failure::Internal)?;
+    Ok(files.unwrap_or_default())
 }
 
-/// On Android the user picks something that has no path. Reading it comes with
-/// the app for Android.
+#[cfg(not(target_os = "android"))]
 fn into_path(path: FilePath) -> Result<PathBuf, Code> {
     path.into_path().map_err(|_| Code::FileUnavailable)
 }
@@ -236,19 +288,43 @@ pub(crate) async fn save_file(
     window: WebviewWindow,
     hash: String,
     name: String,
-) -> Result<Option<String>, Code> {
+) -> Result<Option<SavedDto>, Code> {
     let name = safe_name(&name);
-    let target = match test_answer("CONNECT_TEST_SAVE") {
-        Some(folder) => Some(folder.join(&name)),
+    let target = match test_answer(&window, "CONNECT_TEST_SAVE") {
+        Some(folder) => Some(inside(folder, &name)),
         None => ask_for_target(&window, name).await?,
     };
     match target {
-        Some(target) => app.save_file(&hash, target).await.map(Some),
+        Some(target) => save(&app, &window, &hash, target).await.map(Some),
         None => Ok(None),
     }
 }
 
-async fn ask_for_target(window: &WebviewWindow, name: String) -> Result<Option<PathBuf>, Code> {
+#[cfg(not(target_os = "android"))]
+async fn save(
+    app: &Arc<App>,
+    _window: &WebviewWindow,
+    hash: &str,
+    target: FilePath,
+) -> Result<SavedDto, Code> {
+    let token = app.save_file(hash, into_path(target)?).await?;
+    Ok(SavedDto { token: Some(token) })
+}
+
+#[cfg(target_os = "android")]
+async fn save(
+    app: &Arc<App>,
+    window: &WebviewWindow,
+    hash: &str,
+    target: FilePath,
+) -> Result<SavedDto, Code> {
+    let phone = window.state::<Phone>().inner().clone();
+    let source = app.stored_file(hash).await?;
+    phone.copy_out(&source, &target.to_string()).await?;
+    Ok(SavedDto { token: None })
+}
+
+async fn ask_for_target(window: &WebviewWindow, name: String) -> Result<Option<FilePath>, Code> {
     let (answer, answered) = oneshot::channel();
     let dialog = window.dialog().file().set_file_name(name);
     #[cfg(desktop)]
@@ -256,27 +332,54 @@ async fn ask_for_target(window: &WebviewWindow, name: String) -> Result<Option<P
     dialog.save_file(move |path| {
         let _ = answer.send(path);
     });
-    let path = answered.await.map_err(|_| Failure::Internal)?;
-    path.map(into_path).transpose()
+    Ok(answered.await.map_err(|_| Failure::Internal)?)
 }
 
 /// Answers a dialog in the place of a user, for tests of the whole app. Only
 /// development builds listen to it.
-fn test_answer(variable: &str) -> Option<PathBuf> {
+#[cfg(not(target_os = "android"))]
+fn test_answer(_window: &WebviewWindow, variable: &str) -> Option<FilePath> {
     if cfg!(debug_assertions) {
-        std::env::var_os(variable).map(PathBuf::from)
+        std::env::var_os(variable).map(|path| PathBuf::from(path).into())
     } else {
         None
     }
 }
 
+#[cfg(target_os = "android")]
+fn test_answer(window: &WebviewWindow, variable: &str) -> Option<FilePath> {
+    let address = crate::phone::test_setting(window.app_handle(), variable)?;
+    Url::parse(&address).ok().map(FilePath::Url)
+}
+
+/// The file `name` in the folder that a test has chosen.
+fn inside(folder: FilePath, name: &str) -> FilePath {
+    match folder {
+        FilePath::Path(path) => path.join(name).into(),
+        FilePath::Url(mut url) => {
+            if let Ok(mut parts) = url.path_segments_mut() {
+                parts.push(name);
+            }
+            FilePath::Url(url)
+        }
+    }
+}
+
 /// Shows a saved copy in its folder. The app never opens a received file.
+#[cfg(desktop)]
 #[tauri::command]
 pub(crate) async fn show_saved(app: Shared<'_>, token: String) -> Result<(), Code> {
     let path = app.saved_path(&token)?;
     let shown = tokio::task::spawn_blocking(move || opener::reveal(path));
     let shown = shown.await.map_err(|_| Failure::Internal)?;
     shown.map_err(|_| Code::FileUnavailable)
+}
+
+/// Phones have no such command, and no token for it is ever given out.
+#[cfg(mobile)]
+#[tauri::command]
+pub(crate) fn show_saved(app: Shared<'_>, token: String) -> Result<(), Code> {
+    app.saved_path(&token).and(Err(Code::FileUnavailable))
 }
 
 #[tauri::command]
@@ -329,6 +432,15 @@ pub(crate) async fn set_download_limit(app: Shared<'_>, bytes: u64) -> Result<()
 }
 
 /// Gives the frame of the window the theme that the interface has.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub(crate) async fn set_theme(handle: AppHandle, theme: String) -> Result<(), Code> {
+    let phone = handle.state::<Phone>().inner().clone();
+    phone.set_theme(&theme).await
+}
+
+/// Gives the frame of the window the theme that the interface has.
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub(crate) fn set_theme(handle: AppHandle, theme: String) {
     handle.set_theme(match theme.as_str() {
@@ -339,6 +451,31 @@ pub(crate) fn set_theme(handle: AppHandle, theme: String) {
 }
 
 /// Opens a web address in the browser, after the user has seen and confirmed it.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub(crate) async fn open_link(handle: AppHandle, url: String) -> Result<(), Code> {
+    let url = web_address(&url)?;
+    let phone = handle.state::<Phone>().inner().clone();
+    phone.open_web_address(url.as_str()).await
+}
+
+/// Lets the user choose an app that gets the text.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub(crate) async fn share_text(handle: AppHandle, text: String) -> Result<(), Code> {
+    let phone = handle.state::<Phone>().inner().clone();
+    phone.share(&text).await
+}
+
+/// Computers have nothing like it, and their interface does not offer it.
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub(crate) fn share_text(_text: String) -> Result<(), Code> {
+    Err(Failure::Internal.into())
+}
+
+/// Opens a web address in the browser, after the user has seen and confirmed it.
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub(crate) async fn open_link(url: String) -> Result<(), Code> {
     let url = web_address(&url)?;

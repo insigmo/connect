@@ -1,6 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Connect",
+  "version": "../package.json",
   "identifier": "dev.connect.messenger",
   "build": {
     "beforeDevCommand": "npm run dev",

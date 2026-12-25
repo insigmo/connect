@@ -33,8 +33,6 @@ connect-messenger = { path = "../../../crates/messenger" }
 connect-net = { path = "../../../crates/net" }
 connect-store = { path = "../../../crates/store" }
 getrandom = "0.4.4"
-keyring-core = "1.1.0"
-opener = { version = "0.8.5", features = ["reveal"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0"
 tauri = { version = "2.12.7", features = [] }
@@ -43,6 +41,8 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 zeroize = "1.9.2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+keyring-core = "1.1.0"
+opener = { version = "0.8.5", features = ["reveal"] }
 tauri-plugin-single-instance = "2.5.5"
 
 [target.'cfg(target_os = "windows")'.dependencies]

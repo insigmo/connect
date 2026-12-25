@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ReadInvite } from '../backend/types';
 import { fingerprint, plain } from '../format';
 import { errorText, t } from '../i18n';
-import { canScan, scan } from '../scan';
+import { canScan, isRefusal, scan } from '../scan';
 import { useStore } from '../store';
 import { Face, Icon, PageHead } from '../ui';
 import { NAME_LENGTH } from './start';
@@ -79,9 +79,9 @@ export function AddPage({ link }: { link: string }) {
                     setText(found);
                     void read(found);
                   }}
-                  onFailed={() => {
+                  onFailed={(failure) => {
                     setScanning(false);
-                    setError(t.add.scanFailed);
+                    setError(isRefusal(failure) ? t.add.scanRefused : t.add.scanFailed);
                   }}
                   onCancel={() => setScanning(false)}
                 />
@@ -165,7 +165,7 @@ function Agree({ invite, text }: { invite: ReadInvite; text: string }) {
 
 interface ScannerProps {
   onFound: (text: string) => void;
-  onFailed: () => void;
+  onFailed: (failure: unknown) => void;
   onCancel: () => void;
 }
 
@@ -173,8 +173,8 @@ function Scanner({ onFound, onFailed, onCancel }: ScannerProps) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const stop = new AbortController();
-    scan(video.current!, stop.signal).then(onFound, () => {
-      if (!stop.signal.aborted) onFailed();
+    scan(video.current!, stop.signal).then(onFound, (failure) => {
+      if (!stop.signal.aborted) onFailed(failure);
     });
     return () => stop.abort();
   }, []);

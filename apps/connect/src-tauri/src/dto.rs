@@ -43,14 +43,16 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 /// Reads exactly `N` bytes.
 pub(crate) fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
-    if text.len() != 2 * N || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    bytes_from_hex(text)?.try_into().ok()
+}
+
+/// Reads any number of bytes.
+pub(crate) fn bytes_from_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    let mut bytes = [0; N];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * index..2 * index + 2], 16).ok()?;
-    }
-    Some(bytes)
+    let pair = |start| u8::from_str_radix(&text[start..start + 2], 16).ok();
+    (0..text.len()).step_by(2).map(pair).collect()
 }
 
 pub(crate) fn parse_profile(text: &str) -> Result<ProfileId, Code> {
@@ -155,6 +157,13 @@ pub(crate) struct PickedFile {
     pub(crate) token: String,
     pub(crate) name: String,
     pub(crate) size: u64,
+}
+
+/// A copy of a file that the user has saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SavedDto {
+    /// Shows the copy in its folder. Phones have no such command.
+    pub(crate) token: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

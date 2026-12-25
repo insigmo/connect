@@ -13,5 +13,7 @@ async function chooseBackend(): Promise<Backend> {
 
 const store = new Store(await chooseBackend());
 setStore(store);
+// Android asks this at every press of its back button or the gesture for it.
+Object.assign(window, { connectBack: () => store.closeLast() });
 render(<App />, document.getElementById('app')!);
 void store.start().catch(() => store.set({ status: { phase: 'failed', code: 'internal' } }));

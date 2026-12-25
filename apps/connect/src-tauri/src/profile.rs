@@ -18,7 +18,8 @@ use std::{
 };
 
 use connect_core::{
-    contact_request::is_valid_name, content_store::ContentStore, identity::DeviceRecord,
+    contact_request::is_valid_name, content_store::ContentStore, file_lock::try_lock,
+    identity::DeviceRecord,
 };
 use connect_messenger::Config;
 use connect_store::{Store, StoreError};
@@ -65,7 +66,7 @@ impl Folder {
     pub(crate) fn open(path: PathBuf) -> Result<Self, Failure> {
         fs::create_dir_all(&path)?;
         let lock = File::create(path.join("lock"))?;
-        match lock.try_lock() {
+        match try_lock(&lock) {
             Ok(()) => Ok(Self { path, _lock: lock }),
             Err(TryLockError::WouldBlock) => Err(Failure::ProfileInUse),
             Err(TryLockError::Error(error)) => Err(error.into()),

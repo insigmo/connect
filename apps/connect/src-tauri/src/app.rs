@@ -275,6 +275,14 @@ impl App {
         Ok(self.messenger()?.retry_now().await?)
     }
 
+    /// The phone has another network or other addresses. The interface of a
+    /// phone hears nothing of that while it is in the background.
+    #[cfg(target_os = "android")]
+    pub(crate) async fn network_changed(&self) {
+        // Before the profile is open there is nobody to reach.
+        let _ = self.retry_now().await;
+    }
+
     /// The window came to the front, or a phone woke the app.
     pub(crate) async fn came_to_front(&self) {
         let is_recent = |last: Instant| last.elapsed() < RETRY_PAUSE;
@@ -301,6 +309,13 @@ impl App {
             person.online = messenger.is_online(&parse_profile(&person.id)?);
         }
         Ok(overview)
+    }
+
+    /// Whether packets go straight to a contact, for tests of the whole app.
+    #[cfg(debug_assertions)]
+    pub(crate) fn path(&self, id: &str) -> Result<Option<String>, Code> {
+        let path = self.messenger()?.path(&parse_profile(id)?);
+        Ok(path.map(|path| format!("{path:?}")))
     }
 
     pub(crate) async fn approve_request(&self, id: &str) -> Result<(), Code> {
@@ -457,6 +472,17 @@ impl App {
         }
     }
 
+    /// Takes a copy that was made of a picked file, see [`Paths::add_copy`].
+    #[cfg(target_os = "android")]
+    pub(crate) fn add_copy(
+        &self,
+        path: PathBuf,
+        name: &str,
+        size: u64,
+    ) -> Result<PickedFile, Code> {
+        self.paths.add_copy(path, name, size)
+    }
+
     pub(crate) fn forget_files(&self, tokens: &[String]) {
         self.paths.forget(tokens);
     }
@@ -483,8 +509,15 @@ impl App {
         Ok(self.messenger()?.file_path(hash).await?)
     }
 
+    /// Where a stored file is. Nobody may change it there.
+    #[cfg(target_os = "android")]
+    pub(crate) async fn stored_file(&self, hash: &str) -> Result<PathBuf, Code> {
+        self.stored(parse_hash(hash)?).await
+    }
+
     /// Copies a stored file to `target`. The returned token shows it in its
     /// folder.
+    #[cfg(any(test, not(target_os = "android")))]
     pub(crate) async fn save_file(&self, hash: &str, target: PathBuf) -> Result<String, Code> {
         let source = self.stored(parse_hash(hash)?).await?;
         let copied = spawn_blocking(move || files::copy_out(&source, &target).map(|()| target));

@@ -1,0 +1,327 @@
+// Runs the app on a phone and on this computer, with new profiles, and does what
+// two people would do.
+//
+//   npm run e2e:phone -- --serial <serial of adb> [--clear] [--loopback]
+//
+// Windows only, like two-profiles.mjs, and it needs the same programs. The phone
+// must be unlocked and have a development build of the app. The run uses the
+// app's own data on the phone and nothing else:
+//
+// - It stops if the app has a profile there, unless `--clear` allows to delete it.
+// - It sees the page of the app through the debugging port of the webview, never
+//   the screen. The dialogs of the system are not opened: their answers are files
+//   that only this app can see.
+// - At the end the app has no profile and no test settings, and is still installed.
+//
+// Both sides use a relay on this computer, which the phone reaches through
+// `adb reverse`. `--loopback` keeps the computer from connecting directly.
+
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { Computer, config, fail, LIMIT, Person, sleep, startRelay, stopAll, until } from './people.mjs';
+
+const { values: options } = parseArgs({
+  options: { serial: { type: 'string' }, clear: { type: 'boolean' }, loopback: { type: 'boolean' } },
+});
+if (!options.serial) fail('--serial is missing, see `adb devices`');
+
+const app = config.identifier;
+const adbProgram = process.env.ADB ?? 'adb';
+const adb = (args, more = {}) =>
+  execFileSync(adbProgram, ['-s', options.serial, ...args], { encoding: 'utf8', timeout: 60_000, ...more });
+const shell = (command, more) => adb(['shell', command], more);
+/** Runs a command with the rights of the app, in its private folder. */
+const asApp = (command, more) => shell(`run-as ${app} sh -c '${command}'`, more);
+
+const here = import.meta.dirname;
+const runs = join(here, '.run');
+mkdirSync(runs, { recursive: true });
+const folder = mkdtempSync(join(runs, 'phone-'));
+const pictures = join(runs, 'phone');
+rmSync(pictures, { recursive: true, force: true });
+mkdirSync(pictures, { recursive: true });
+
+let steps = 0;
+const step = (text) => console.log(`${String((steps += 1)).padStart(2)}. ${text}`);
+
+/** Files that stand for the user's own ones. */
+const document = (name) => `content://${app}.test-files/test/${encodeURIComponent(name)}`;
+
+class Phone extends Person {
+  constructor(name, relay) {
+    super(name, pictures);
+    this.relay = relay;
+  }
+
+  settings(more = {}) {
+    const all = { CONNECT_RELAYS: this.relay, CONNECT_TEST_SAVE: document(''), KEEP_SCREEN_ON: 1, ...more };
+    const text = Object.entries(all).map(([name, value]) => `${name}=${value}\n`).join('');
+    asApp('cat > test-settings', { input: text });
+  }
+
+  put(name, content) {
+    asApp(`mkdir -p files/test && cat > "files/test/${name}"`, { input: content });
+  }
+
+  read(name) {
+    return adb(['exec-out', `run-as ${app} cat "files/test/${name}"`], { encoding: 'buffer', maxBuffer: 2 ** 28 });
+  }
+
+  objects() {
+    return asApp('ls profile/files/objects').split(/\s+/).filter(Boolean);
+  }
+
+  pid() {
+    try {
+      return shell(`pidof ${app}`).trim();
+    } catch {
+      return '';
+    }
+  }
+
+  /** Whether our app is on the screen. Asks for nothing about other apps. */
+  isInFront() {
+    return shell(`dumpsys activity activities | grep -c 'ResumedActivity.*${app}/' || true`).trim() !== '0';
+  }
+
+  async open() {
+    shell(`am start -n ${app}/.MainActivity`);
+    await until('the app in front', () => this.isInFront());
+  }
+
+  async start() {
+    await this.open();
+    await this.look();
+  }
+
+  /** Connects to the page of the running app. */
+  async look() {
+    await this.leave();
+    await until('the webview', () => shell(`grep -c webview_devtools_remote_${this.pid()} /proc/net/unix`).trim() !== '0');
+    this.port = adb(['forward', 'tcp:0', `localabstract:webview_devtools_remote_${this.pid()}`]).trim();
+    await this.attach(this.port);
+  }
+
+  async leave() {
+    this.checkErrors();
+    await this.browser?.close();
+    this.browser = undefined;
+    if (this.port) adb(['forward', '--remove', `tcp:${this.port}`]);
+    this.port = undefined;
+  }
+
+  press(key) {
+    if (!this.isInFront()) fail('another app is in front');
+    shell(`input keyevent ${key}`);
+  }
+
+  async kill() {
+    await this.leave();
+    shell(`am force-stop ${app}`);
+    await until('the end of the app', () => this.pid() === '');
+  }
+
+  openLink(link) {
+    // In quotes for the shell of the phone; an invite has only harmless characters.
+    if (!/^connect:\/\/invite\/[\w-]+$/.test(link)) fail('not an invite');
+    shell(`am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${link}'`);
+  }
+
+  async path(id) {
+    return this.page.evaluate((contact) => window.__TAURI_INTERNALS__.invoke('test_path', { id: contact }), id);
+  }
+
+  async contactId(name) {
+    const overview = await this.page.evaluate(() => window.__TAURI_INTERNALS__.invoke('overview'));
+    return overview.people.find((person) => person.name === name)?.id;
+  }
+}
+
+async function add(host, guest, open) {
+  await host.button('Показать мой контакт').click();
+  const link = await host.invite();
+  await open(link);
+  await guest.page.getByRole('heading', { name: 'Попроситься в контакты?' }).waitFor();
+  await guest.button('Попроситься').click();
+  await host.button('Назад').click();
+  await host.button(new RegExp(`${guest.name} хочет добавить вас`)).click();
+  await host.button('Добавить').click();
+  await host.page.locator('.card', { hasText: guest.name }).waitFor();
+  await guest.page.locator('.card', { hasText: host.name }).waitFor();
+}
+
+async function removeContact(person, name) {
+  const id = await person.contactId(name);
+  await person.page.evaluate((contact) => window.__TAURI_INTERNALS__.invoke('remove_contact', { id: contact }), id);
+  await person.page.getByRole('heading', { name: 'Здесь пока никого' }).waitFor();
+}
+
+async function run() {
+  // Behind the lock the page has no size. Only the owner unlocks it.
+  const isLocked = () => shell("dumpsys window | grep -c 'isKeyguardShowing=true' || true").trim() !== '0';
+  if (isLocked()) console.log('waiting until the phone is unlocked');
+  await until('the unlocked phone', () => !isLocked(), 30 * LIMIT);
+  const hasProfile = asApp('ls profile/messages.db 2>/dev/null || true').trim() !== '';
+  if (hasProfile && !options.clear) fail('the app on the phone has a profile; --clear deletes it');
+  shell(`am force-stop ${app}`);
+  shell(`pm clear ${app}`);
+
+  const relay = await startRelay();
+  const { port } = new URL(relay);
+  adb(['reverse', `tcp:${port}`, `tcp:${port}`]);
+  const phone = new Phone('Пиксель', relay);
+  const computer = new Computer('Компьютер', { folder, relay, pictures, loopback: options.loopback ?? false });
+  const people = [phone, computer];
+  const content = Buffer.from('Одинаковое содержимое. '.repeat(50_000));
+  const estimate = join(folder, 'Смета.txt');
+  writeFileSync(estimate, content);
+  const icon = join(here, '../src-tauri/icons/icon.png');
+  try {
+    phone.settings();
+    await phone.start();
+    await computer.start(estimate);
+    await phone.picture('start');
+    for (const person of people) await person.createProfile();
+    await phone.picture('people-empty');
+    step('two profiles created, the keys of the phone are in its Keystore');
+
+    // The phone invites.
+    await add(phone, computer, async (link) => {
+      await computer.button('У меня есть приглашение').click();
+      await computer.page.getByRole('textbox').fill(link);
+      await computer.button('Дальше').click();
+    });
+    step('the computer followed a link of the phone');
+    await removeContact(phone, computer.name);
+    await removeContact(computer, phone.name);
+
+    // The computer invites; the phone gets the link from the system.
+    await add(computer, phone, async (link) => phone.openLink(link));
+    step('the phone followed a link that the system opened');
+
+    await phone.chat(computer.name);
+    await computer.chat(phone.name);
+    await phone.say('Привет с телефона');
+    await computer.message('Привет с телефона').waitFor();
+    await phone.message('Привет с телефона').getByText('прочитано').waitFor();
+    await computer.say('Привет с компьютера');
+    await phone.message('Привет с компьютера').waitFor();
+    step('messages both ways, delivered and read');
+
+    const id = await phone.contactId(computer.name);
+    let path = null;
+    for (let tries = 0; tries < 60 && !path?.includes('Direct'); tries += 1) {
+      path = await phone.path(id);
+      await sleep(250);
+    }
+    step(`the way between them: ${path}`);
+
+    // To the background with the button of the phone, and back.
+    phone.press('KEYCODE_BACK');
+    await phone.page.getByRole('heading', { name: 'Люди' }).waitFor();
+    if (!phone.isInFront()) fail('the first press left the app');
+    const pid = phone.pid();
+    phone.press('KEYCODE_BACK');
+    await until('the app in the background', () => !phone.isInFront());
+    if (phone.pid() !== pid) fail('the app ended');
+    await computer.say('Пока телефон в кармане');
+    await sleep(3000);
+    await phone.open();
+    if (phone.pid() !== pid) fail('the app was started again');
+    await phone.chat(computer.name);
+    await phone.message('Пока телефон в кармане').waitFor();
+    await computer.message('Пока телефон в кармане').getByText('прочитано').waitFor();
+    step('the back button closes the page, then leaves the app; a message arrives after the return');
+
+    await phone.kill();
+    await computer.page.locator('.chead').getByText('не в сети').waitFor();
+    await computer.say('Телефон убили?');
+    await computer.message('Телефон убили?').getByText('ждёт получателя').waitFor();
+    phone.settings({ CONNECT_TEST_PICK: document('Фото с телефона.png') });
+    phone.put('Фото с телефона.png', readFileSync(icon));
+    await phone.start();
+    await phone.chat(computer.name);
+    await phone.message('Телефон убили?').waitFor();
+    await phone.message('Привет с компьютера').waitFor();
+    step('killed and started again: the history is there, the waiting message arrives');
+
+    for (const count of [1, 2]) {
+      await computer.button('Приложить файлы').click();
+      await computer.page.locator('.picked li').waitFor();
+      await computer.button('Отправить').click();
+      const save = phone.button('Сохранить файл Смета.txt');
+      await until(`file ${count}`, async () => (await save.count()) === count);
+      for (const person of people) {
+        const stored = person.objects();
+        if (stored.length !== 1) fail(`${person.name} keeps ${stored.length} files after ${count} messages`);
+      }
+    }
+    await phone.button('Сохранить файл Смета.txt').last().click();
+    await phone.page.getByText('Файл сохранён.').waitFor();
+    if (!phone.read('Смета.txt').equals(content)) fail('the file that the phone saved differs');
+    step('a file to the phone, twice: one copy on each side, saved unchanged');
+
+    for (const count of [1, 2]) {
+      await phone.button('Приложить файлы').click();
+      await phone.page.locator('.picked li').waitFor();
+      await phone.button('Отправить').click();
+      const shown = computer.page.getByRole('button', { name: 'Открыть картинку Фото с телефона.png' }).locator('img');
+      await until(`picture ${count}`, async () => (await shown.count()) === count);
+      await until('the drawing', () => shown.last().evaluate((image) => image.complete && image.naturalWidth > 0));
+      if (computer.objects().length !== 2 || phone.objects().length !== 2) fail('a second copy was kept');
+    }
+    const left = asApp('ls cache/outgoing 2>/dev/null || true').trim();
+    if (left) fail(`copies of sent files are left: ${left}`);
+    const own = phone.page.getByRole('button', { name: 'Открыть картинку Фото с телефона.png' }).locator('img').last();
+    await until('the picture on the phone', () => own.evaluate((image) => image.complete && image.naturalWidth > 0));
+    step('a picture from the phone, twice: one copy on each side');
+
+    await phone.picture('chat');
+    await own.click();
+    await phone.page.locator('dialog[open]').waitFor();
+    phone.press('KEYCODE_BACK');
+    await phone.page.locator('dialog[open]').waitFor({ state: 'detached' });
+    await phone.page.getByRole('textbox', { name: 'Сообщение' }).waitFor();
+    step('the back button closes a dialog and leaves the page open');
+
+    const refused = await phone.page.evaluate(async () => {
+      const tries = ['plugin:phone|loadSecret', 'plugin:phone|copyIn', 'plugin:dialog|open'];
+      const results = await Promise.allSettled(tries.map((name) => window.__TAURI_INTERNALS__.invoke(name, { name: 'a' })));
+      return results.every(({ status, reason }) => status === 'rejected' && /not allowed|not found/.test(String(reason)));
+    });
+    if (!refused) fail('the page can call the plugins');
+    step('the page cannot call the plugins itself');
+
+    await phone.button('Назад').click();
+    await phone.picture('people');
+    await phone.page.getByRole('navigation').getByRole('button', { name: 'Я', exact: true }).click();
+    await phone.picture('me');
+    await phone.leave();
+    await computer.close();
+    step('done');
+  } finally {
+    await stopAll();
+    computer.deleteKeys();
+    try {
+      shell(`am force-stop ${app}`);
+      // Removes the profile, its keys and the test settings.
+      shell(`pm clear ${app}`);
+    } finally {
+      adb(['reverse', '--remove', `tcp:${port}`]);
+    }
+  }
+}
+
+let isDone = false;
+try {
+  await run();
+  isDone = true;
+} finally {
+  if (isDone) await rm(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  else console.log(`the profile of the computer is still in ${folder}`);
+}
+console.log(`all ${steps} steps passed, pictures in ${pictures}`);
+process.exit(0);

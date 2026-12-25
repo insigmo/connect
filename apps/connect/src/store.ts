@@ -244,6 +244,19 @@ export class Store {
     if (this.state.pages.length > 0) history.back();
   }
 
+  /**
+   * Closes whatever was opened last, for the back button of a phone. Returns
+   * `false` if nothing is left to close.
+   */
+  closeLast(): boolean {
+    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+    if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    else if (this.state.pages.length > 0) this.back();
+    else if (this.state.status.phase === 'ready' && this.state.tab !== 'people') this.show('people');
+    else return false;
+    return true;
+  }
+
   closePages() {
     if (this.state.pages.length > 0) {
       this.set({ pages: [] });

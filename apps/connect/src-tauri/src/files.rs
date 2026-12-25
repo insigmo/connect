@@ -19,32 +19,79 @@ use crate::{
 /// Larger pictures are shown as files, so that one message cannot fill the memory.
 const MAX_PICTURE_LEN: u64 = 32 * 1024 * 1024;
 
-/// Paths that the user chose while the app has been running.
+/// Files that the user chose while the app has been running.
 #[derive(Default)]
-pub(crate) struct Paths(Mutex<HashMap<String, PathBuf>>);
+pub(crate) struct Paths(Mutex<HashMap<String, Chosen>>);
+
+#[derive(Clone)]
+struct Chosen {
+    path: PathBuf,
+    /// What the other person will see as the name.
+    name: String,
+    /// Made by the app because the original has no path. It is deleted when the
+    /// app forgets it.
+    is_copy: bool,
+}
 
 impl Paths {
-    fn known(&self) -> MutexGuard<'_, HashMap<String, PathBuf>> {
+    fn known(&self) -> MutexGuard<'_, HashMap<String, Chosen>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn add(&self, path: PathBuf) -> Result<String, Code> {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).map_err(|_| Code::FileUnavailable)?;
-        let token = hex(&bytes);
-        self.known().insert(token.clone(), path);
+        let name = file_name(&path)?;
+        self.insert(Chosen {
+            path,
+            name,
+            is_copy: false,
+        })
+    }
+
+    /// Takes a copy that the app has made of what the user picked. `name` comes
+    /// from another app.
+    #[cfg(any(test, target_os = "android"))]
+    pub(crate) fn add_copy(
+        &self,
+        path: PathBuf,
+        name: &str,
+        size: u64,
+    ) -> Result<PickedFile, Code> {
+        let name = safe_name(name);
+        let token = self.insert(Chosen {
+            path,
+            name: name.clone(),
+            is_copy: true,
+        })?;
+        Ok(PickedFile { token, name, size })
+    }
+
+    fn insert(&self, chosen: Chosen) -> Result<String, Code> {
+        let token = random_name()?;
+        self.known().insert(token.clone(), chosen);
         Ok(token)
     }
 
+    fn chosen(&self, token: &str) -> Result<Chosen, Code> {
+        let chosen = self.known().get(token).cloned();
+        chosen.ok_or(Code::FileUnavailable)
+    }
+
     pub(crate) fn get(&self, token: &str) -> Result<PathBuf, Code> {
-        let path = self.known().get(token).cloned();
-        path.ok_or(Code::FileUnavailable)
+        self.chosen(token).map(|chosen| chosen.path)
     }
 
     pub(crate) fn forget(&self, tokens: &[String]) {
-        let mut known = self.known();
         for token in tokens {
-            known.remove(token);
+            let forgotten = self.known().remove(token);
+            if let Some(Chosen {
+                path,
+                is_copy: true,
+                ..
+            }) = forgotten
+            {
+                // What is left behind is removed at the next start.
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 
@@ -67,12 +114,18 @@ impl Paths {
 
     pub(crate) fn outgoing(&self, tokens: &[String]) -> Result<Vec<OutgoingFile>, Code> {
         let file = |token: &String| {
-            let path = self.get(token)?;
-            let name = file_name(&path)?;
+            let Chosen { path, name, .. } = self.chosen(token)?;
             Ok(OutgoingFile { path, name })
         };
         tokens.iter().map(file).collect()
     }
+}
+
+/// A name that nobody can guess.
+pub(crate) fn random_name() -> Result<String, Code> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| Code::FileUnavailable)?;
+    Ok(hex(&bytes))
 }
 
 fn file_name(path: &Path) -> Result<String, Code> {
@@ -99,7 +152,9 @@ pub(crate) fn safe_name(name: &str) -> String {
     }
 }
 
-/// Copies a stored file to where the user wants it.
+/// Copies a stored file to where the user wants it. On Android only the system's
+/// own interface can write there.
+#[cfg(any(test, not(target_os = "android")))]
 pub(crate) fn copy_out(from: &Path, to: &Path) -> io::Result<()> {
     let mut source = File::open(from)?;
     // Not `fs::copy`, which would pass on that stored files are read-only.
@@ -112,6 +167,7 @@ pub(crate) fn copy_out(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Tells Windows that the file came from someone else, so that it warns before a
 /// program is run. File systems without such marks refuse, which does no harm.
+#[cfg(any(test, not(target_os = "android")))]
 fn mark_as_foreign(path: &Path) {
     if cfg!(target_os = "windows") {
         let mut mark = path.as_os_str().to_owned();
@@ -182,6 +238,25 @@ mod tests {
         let path = [path.to_string_lossy().into_owned()];
         assert_eq!(paths.outgoing(&path).err(), Some(Code::FileUnavailable));
         paths.forget(&tokens);
+        assert_eq!(paths.outgoing(&tokens).err(), Some(Code::FileUnavailable));
+    }
+
+    #[test]
+    fn a_copy_is_deleted_when_it_is_not_needed_any_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let [copy, original] = ["copy", "original"].map(|name| dir.path().join(name));
+        for path in [&copy, &original] {
+            fs::write(path, "four").unwrap();
+        }
+        let paths = Paths::default();
+        let file = paths.add_copy(copy.clone(), "../фото.jpg", 4).unwrap();
+        assert_eq!((file.name.as_str(), file.size), (".._фото.jpg", 4));
+        let tokens = [file.token, paths.add(original.clone()).unwrap()];
+        let outgoing = paths.outgoing(&tokens).unwrap();
+        assert!(outgoing[0].path == copy && outgoing[0].name == ".._фото.jpg");
+
+        paths.forget(&tokens);
+        assert!(!copy.exists() && original.exists());
         assert_eq!(paths.outgoing(&tokens).err(), Some(Code::FileUnavailable));
     }
 

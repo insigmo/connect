@@ -202,7 +202,17 @@ function Shown({ invite, way }: { invite: Invite; way: 'qr' | 'link' }) {
         <p class="url" dir="ltr">
           {invite.link}
         </p>
-        <button type="button" class="big go" onClick={() => void store.copy(invite.link)}>
+        {store.backend.isPhone() && (
+          <button type="button" class="big go" onClick={() => void store.attempt(store.backend.shareText(invite.link))}>
+            <Icon name="send" />
+            {t.share.send}
+          </button>
+        )}
+        <button
+          type="button"
+          class={store.backend.isPhone() ? 'big quiet' : 'big go'}
+          onClick={() => void store.copy(invite.link)}
+        >
           <Icon name="copy" />
           {t.share.copy}
         </button>

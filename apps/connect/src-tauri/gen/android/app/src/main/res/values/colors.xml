@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- `bg` of styles.css, seen behind the bars of the system. -->
+    <color name="background">#F7F5F1</color>
+    <color name="ic_launcher_background">#15171A</color>
+</resources>

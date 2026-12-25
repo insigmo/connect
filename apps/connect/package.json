@@ -12,10 +12,11 @@
     "test": "vitest run",
     "tauri": "tauri",
     "screens": "node e2e/screens.mjs",
-    "e2e": "node e2e/two-profiles.mjs"
+    "e2e": "node e2e/two-profiles.mjs",
+    "e2e:phone": "node e2e/phone.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/api": "2.12.5",
     "jsqr": "1.4.0",
     "preact": "11.3.0",
     "qrcode-generator": "2.0.4"

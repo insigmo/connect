@@ -88,6 +88,17 @@ impl Options {
     }
 }
 
+/// Finds a setting in lines of the form `NAME=value`, which take the place of the
+/// environment in tests on a phone.
+#[cfg(any(test, all(target_os = "android", debug_assertions)))]
+pub(crate) fn test_setting(text: &str, name: &str) -> Option<String> {
+    let value = |line: &str| {
+        let (known, value) = line.split_once('=')?;
+        (known.trim() == name).then(|| value.trim().to_owned())
+    };
+    text.lines().find_map(value)
+}
+
 /// The invite among the arguments of a second start, which only passes it on.
 pub(crate) fn invite_among(arguments: &[String]) -> Option<String> {
     arguments.iter().find(|text| is_link(text)).cloned()
@@ -185,6 +196,18 @@ mod tests {
         ] {
             assert_eq!(read(&["--relays", bad]), Err(BadOptions), "{bad}");
         }
+    }
+
+    #[test]
+    fn test_settings_take_the_place_of_the_environment() {
+        let text =
+            "CONNECT_RELAYS = http://127.0.0.1:3340\r\n\nCONNECT_TEST_PICK=content://a/b?c=d\n";
+        let setting = |name: &str| test_setting(text, name);
+        let options = Options::read([], |name| setting(name).map(OsString::from)).unwrap();
+        let relay = "http://127.0.0.1:3340".parse().unwrap();
+        assert_eq!(options.relays, Relays::Urls(vec![relay]));
+        assert_eq!(setting("CONNECT_TEST_PICK").unwrap(), "content://a/b?c=d");
+        assert_eq!(setting("CONNECT_LOOPBACK"), None);
     }
 
     #[test]

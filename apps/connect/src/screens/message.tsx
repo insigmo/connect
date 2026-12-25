@@ -170,7 +170,9 @@ export function useSaveFile() {
     await store.attempt(
       store.backend.saveFile(file.hash, file.name).then((saved) => {
         if (!saved) return;
-        const run = () => void store.attempt(store.backend.showSaved(saved));
+        const { token } = saved;
+        if (token === null) return store.toast(t.file.saved);
+        const run = () => void store.attempt(store.backend.showSaved(token));
         store.toast(t.file.saved, { label: t.file.show, run });
       }),
     );

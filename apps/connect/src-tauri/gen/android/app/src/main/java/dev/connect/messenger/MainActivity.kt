@@ -1,0 +1,91 @@
+package dev.connect.messenger
+
+import android.content.res.Configuration
+import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import java.io.File
+
+/** The only screen. The interface in it is a web page of the app. */
+class MainActivity : TauriActivity() {
+  private var webView: WebView? = null
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+    keepClearOfBars(findViewById(android.R.id.content))
+    if (BuildConfig.DEBUG && File(dataDir, "test-settings").hasLine("KEEP_SCREEN_ON=1")) {
+      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    showTheme()
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    this.webView = webView
+  }
+
+  override fun onStart() {
+    super.onStart()
+    // The one that was added last is asked first, and Tauri adds its own while
+    // the plugins are loaded.
+    back.remove()
+    onBackPressedDispatcher.addCallback(this, back)
+  }
+
+  private val back = object : OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() = goBack()
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    showTheme()
+  }
+
+  /**
+   * The interface closes what is open. If there is nothing, the app goes to the
+   * background instead of ending, because messages arrive only while it runs.
+   */
+  private fun goBack() {
+    val page = webView
+    if (page == null) {
+      moveTaskToBack(true)
+      return
+    }
+    page.evaluateJavascript("window.connectBack?.() === true") { wasUsed ->
+      if (wasUsed != "true") moveTaskToBack(true)
+    }
+  }
+
+  /** Older webviews know neither the bars nor the keyboard, so the page never has to. */
+  private fun keepClearOfBars(content: View) {
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val covered = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or
+          WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime()
+      )
+      view.setPadding(covered.left, covered.top, covered.right, covered.bottom)
+      WindowInsetsCompat.CONSUMED
+    }
+  }
+
+  private fun File.hasLine(line: String) = exists() && line in readLines()
+
+  private fun showTheme() {
+    val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    val isLight = night != Configuration.UI_MODE_NIGHT_YES
+    window.decorView.setBackgroundColor(ContextCompat.getColor(this, R.color.background))
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+      isAppearanceLightStatusBars = isLight
+      isAppearanceLightNavigationBars = isLight
+    }
+  }
+}

@@ -24,6 +24,8 @@ mod dto;
 mod error;
 mod files;
 mod options;
+#[cfg(target_os = "android")]
+mod phone;
 mod profile;
 mod secrets;
 
@@ -89,6 +91,8 @@ pub fn run() {
             }
         },
     ));
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(phone::plugin());
     let application = builder
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(PICTURE, |context, request, responder| {
@@ -107,7 +111,19 @@ pub fn run() {
                 None => handle.path().app_local_data_dir()?.join("profile"),
             };
             let webview_data = folder.join("webview");
+            #[cfg(not(target_os = "android"))]
             let storage = secrets::system_storage(&service);
+            #[cfg(target_os = "android")]
+            let storage: Arc<dyn secrets::SecretStorage> = {
+                // One app has one entry per profile, so the service is not needed.
+                let _ = service;
+                Arc::new(handle.state::<phone::Phone>().inner().clone())
+            };
+            // On a phone nobody gives arguments or an environment.
+            #[cfg(target_os = "android")]
+            let options = Options::read([], |name| {
+                phone::test_setting(&handle, name).map(Into::into)
+            });
             let is_configured = options.is_ok();
             // With unusable options the app only says so.
             let options = options.unwrap_or_else(|_| fallback_options());
@@ -119,6 +135,8 @@ pub fn run() {
             setup.manage(app.clone());
             setup.manage(Closing::default());
             open_window(&handle, webview_data)?;
+            #[cfg(target_os = "android")]
+            prepare_phone(&handle, &app);
             async_runtime::spawn(async move {
                 if is_configured {
                     app.start().await;
@@ -132,6 +150,32 @@ pub fn run() {
         .build(context)
         .expect("the window system is available");
     application.run(on_run_event);
+}
+
+/// Where copies of picked files are until their message is sent.
+#[cfg(target_os = "android")]
+fn copies_folder(handle: &AppHandle) -> Option<PathBuf> {
+    let cache = handle.path().app_cache_dir().ok()?;
+    Some(cache.join("outgoing"))
+}
+
+#[cfg(target_os = "android")]
+fn prepare_phone(handle: &AppHandle, app: &Arc<App>) {
+    // The app was ended before their messages were sent.
+    if let Some(folder) = copies_folder(handle) {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+    let phone = handle.state::<phone::Phone>().inner().clone();
+    let app = app.clone();
+    async_runtime::spawn(async move {
+        let changed = move || {
+            let app = app.clone();
+            async_runtime::spawn(async move { app.network_changed().await });
+        };
+        if phone.watch_network(changed).await.is_err() {
+            eprintln!("changes of the network will not be noticed");
+        }
+    });
 }
 
 /// The options of an app that will not start. They must do nothing by themselves.

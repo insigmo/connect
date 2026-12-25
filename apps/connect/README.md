@@ -58,12 +58,55 @@ npm run e2e
 `screens` takes pictures of all screens with invented people and checks contrast, names and sizes. `e2e` runs two real apps
 with new profiles against a relay on this computer, on Windows only; see the top of `e2e/two-profiles.mjs`.
 
-## Phones
+## Android
 
-Not built yet. What is known to be missing:
+A development build for phones with a 64-bit ARM processor and Android 8 or later. Needs the SDK with the platform 36 and
+the build tools 36.0.0, the NDK 28.2, a JDK from 17 to 27 and `rustup target add aarch64-linux-android`. In `apps/connect`,
+with PowerShell:
 
-- `SecretStorage` for the Android Keystore and the Keychain of the iPhone in `src-tauri/src/secrets.rs`. Until then the
-  app says that it cannot keep the keys and stops.
-- Reading files that Android names by a `content://` address instead of a path, in `src-tauri/src/commands.rs`.
-- `tauri-plugin-deep-link`, whose build script adds the scheme to the Android manifest.
-- `staticlib` among the crate types for the iPhone, and the camera permission of Android.
+```
+$env:JAVA_HOME = '<folder of the JDK>'
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:NDK_HOME = "$env:ANDROID_HOME\ndk\28.2.13676358"
+npm run tauri -- android build --debug --target aarch64 --apk
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+```
+
+`npm run tauri` warns that Gradle 9.9.2 does not run on Java 27. Gradle itself has supported it since 9.8.
+
+On a phone and this computer at once, without any outside server: build the programs from "Start" and the example
+`local_relay`, then run `powershell -ExecutionPolicy Bypass -File apps/connect/try-with-phone.ps1` from the root.
+
+A phone has no command line, so a development build reads the settings of the table above from the file `test-settings` in
+its private folder, one `NAME=value` per line. Only `adb shell run-as` can write there, and it refuses release builds,
+which do not contain the code for it either.
+
+`npm run e2e:phone -- --serial <serial>` does what two people would do, on a phone and on this computer. It deletes the
+profile of the app on the phone; see the top of `e2e/phone.mjs`.
+
+### What is in `src-tauri/gen/android`
+
+`tauri android init` has created this project once, and it is in git because it is no longer what Tauri would create:
+the manifest, the rules against backups, the icon and the classes `MainActivity`, `PhonePlugin` and `KeyVault` are written
+by hand. Running `init` again would overwrite some of them. Not in git, by the `.gitignore` files in it: what every build
+writes again (`generated`, `tauri.settings.gradle`, `tauri.build.gradle.kts`, `tauri.properties`, `assets`, `jniLibs`),
+paths of one computer (`local.properties`) and keys for signing.
+
+### Decisions
+
+- **Keys.** The entry with the four keys of a profile is encrypted by a key of the Android Keystore that cannot be read
+  out. The encrypted entry is in a folder that Android does not back up, and the whole app is excluded from backups and
+  from the transfer to another phone.
+- **Files.** Android names a picked file by an address that is valid only for a while. The app copies the file to its cache
+  until the message is sent. It needs no permission for storage.
+- **Permissions.** Internet, the state of the network, and the camera at the first scan.
+- **`targetSdk` is 36.** From 37 on, Android blocks connections in the local network until the user allows them. That
+  question needs a text of its own in the interface.
+- **Back.** The button or gesture closes a dialog, then the page, then returns to the list of people, then leaves the app
+  without ending it.
+- **In the background** nothing keeps the app running. Android stops it soon, and messages arrive after the return.
+
+## iPhone
+
+Not built yet. Known to be missing: `SecretStorage` for the Keychain, `staticlib` among the crate types, and the other half
+of `src-tauri/src/phone.rs`.

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The drawing of public/icon.svg, small enough for every shape of icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.145"
+        android:scaleY="0.145"
+        android:translateX="16.88"
+        android:translateY="16.88">
+        <path
+            android:pathData="M150 292C222 116 290 396 362 220"
+            android:strokeColor="#F2A33A"
+            android:strokeLineCap="round"
+            android:strokeWidth="40" />
+        <path
+            android:fillColor="#F5F1E9"
+            android:pathData="M106 178h52a30 30 0 0 1 30 30v144a30 30 0 0 1 -30 30h-52a30 30 0 0 1 -30 -30v-144a30 30 0 0 1 30 -30z" />
+        <path
+            android:fillColor="#F5F1E9"
+            android:pathData="M354 130h52a30 30 0 0 1 30 30v144a30 30 0 0 1 -30 30h-52a30 30 0 0 1 -30 -30v-144a30 30 0 0 1 30 -30z" />
+    </group>
+</vector>

@@ -8,6 +8,9 @@ const LONGEST_SIDE = 960;
 /** Some webviews have no access to cameras, for example the one on Linux. */
 export const canScan = () => typeof navigator.mediaDevices?.getUserMedia === 'function';
 
+/** Whether the user, or the system for them, does not let the app use the camera. */
+export const isRefusal = (failure: unknown) => failure instanceof DOMException && failure.name === 'NotAllowedError';
+
 /** The text of a QR code in a picture. */
 export const decode = (image: { data: Uint8ClampedArray; width: number; height: number }): string | null =>
   jsQR(image.data, image.width, image.height)?.data || null;

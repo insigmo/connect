@@ -119,7 +119,7 @@ export function MePage() {
         <section class="box">
           <h2>{t.me.servers}</h2>
           <p class="hint">{settings.publicRelays ? t.me.publicServers : t.me.ownServers}</p>
-          <p class="hint">{t.me.running}</p>
+          <p class="hint">{backend.isPhone() ? t.me.runningOnPhone : t.me.running}</p>
           <p class="hint">
             {t.me.version} {settings.version}
           </p>
