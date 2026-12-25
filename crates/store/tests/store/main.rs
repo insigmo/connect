@@ -6,6 +6,7 @@ mod crash;
 mod files;
 mod queue;
 mod search;
+mod transfers;
 
 use std::path::{Path, PathBuf};
 
@@ -53,6 +54,7 @@ fn attachment(name: &str) -> Attachment {
     Attachment {
         hash: ContentHash::of_reader(name.as_bytes()).unwrap(),
         file_name: name.into(),
+        size: name.len() as u64,
     }
 }
 

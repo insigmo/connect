@@ -377,6 +377,44 @@ impl ContentStore {
             .map(|_| ())
     }
 
+    /// Moves the finished file at `path` into the store instead of copying it,
+    /// if it has the hash `expected`, and records that `owner` uses it. If the
+    /// same content is already there, the file is deleted.
+    ///
+    /// `path` must be on the same file system as the store, and nothing may
+    /// write to the file any more.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Source`] if the file cannot be read,
+    /// [`StoreError::HashMismatch`] for unexpected content, and
+    /// [`StoreError::Io`] if the store cannot be written. After the first two
+    /// the file is still at `path`; after the last it may be gone.
+    pub fn import_file(
+        &mut self,
+        path: &Path,
+        expected: ContentHash,
+        owner: &OwnerId,
+    ) -> Result<(), StoreError> {
+        // Opened for writing because Windows flushes only such files.
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(StoreError::Source)?;
+        let actual = ContentHash::of_reader(&file).map_err(StoreError::Source)?;
+        if actual != expected {
+            return Err(StoreError::HashMismatch { expected, actual });
+        }
+        let size = file.metadata().map_err(StoreError::Source)?.len();
+        file.sync_all().map_err(io_error("flush a file"))?;
+        drop(file);
+        let file = TempFile {
+            path: path.to_owned(),
+        };
+        self.insert(file, expected, size, owner)
+    }
+
     fn import_checked(
         &mut self,
         reader: impl Read,
@@ -392,11 +430,22 @@ impl ContentStore {
                 actual: hash,
             });
         }
+        self.insert(temp, hash, size, owner)?;
+        Ok(hash)
+    }
 
+    /// Puts a complete, flushed file whose hash is known into place.
+    fn insert(
+        &mut self,
+        file: TempFile,
+        hash: ContentHash,
+        size: u64,
+        owner: &OwnerId,
+    ) -> Result<(), StoreError> {
         // A file of the wrong size was damaged from outside: replace it.
         let target = self.object_path(&hash);
         if !fs::metadata(&target).is_ok_and(|found| found.is_file() && found.len() == size) {
-            temp.move_to(&target)
+            file.move_to(&target)
                 .map_err(io_error("move a file into the store"))?;
             sync_dir(&objects_dir(&self.root))?;
         }
@@ -411,8 +460,7 @@ impl ContentStore {
             })
             .owners
             .insert(owner.clone());
-        self.commit(index)?;
-        Ok(hash)
+        self.commit(index)
     }
 
     /// Records that `owner` uses a file already in the store. Returns `false`
@@ -515,6 +563,19 @@ impl ContentStore {
             .objects
             .get(hash)
             .map_or(0, |object| object.owners.len())
+    }
+
+    /// Size of the file in bytes, or nothing if the store does not list it.
+    #[must_use]
+    pub fn size(&self, hash: &ContentHash) -> Option<u64> {
+        self.index.objects.get(hash).map(|object| object.size)
+    }
+
+    /// Every recorded use of a file, for comparing the store with what the
+    /// caller knows about the owners.
+    pub fn references(&self) -> impl Iterator<Item = (&ContentHash, &OwnerId)> {
+        let objects = self.index.objects.iter();
+        objects.flat_map(|(hash, object)| object.owners.iter().map(move |owner| (hash, owner)))
     }
 
     /// Where the file is, for reading only. Changing it damages the store. Its

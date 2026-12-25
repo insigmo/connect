@@ -6,11 +6,12 @@ use connect_core::{content_store::ContentHash, identity::ProfileId};
 use rusqlite::{Connection, Row, params};
 
 use crate::{
-    Attachment, Change, Event, InvalidContent, MAX_READ_MESSAGES, MessageContent, MessageId,
-    MessageRef, Store, StoreError,
+    Attachment, Change, Event, FileState, InvalidContent, MAX_READ_MESSAGES, MessageContent,
+    MessageId, MessageRef, Store, StoreError,
     contacts::{ContactState, approved_contact, find_contact},
     database::{array_from_db, time_from_db, time_to_db},
     event::{Redacted, validate},
+    files::{initial_state, size_from_db, size_to_db},
     outbox::{self, enqueue},
     search,
 };
@@ -98,6 +99,9 @@ pub struct Message {
     pub status: MessageStatus,
     /// The owner's and the contact's reactions.
     pub reactions: Vec<Reaction>,
+    /// Whether each file in `content.attachments` is on this device, in the
+    /// same order.
+    pub file_states: Vec<FileState>,
 }
 
 /// Which part of a conversation to read.
@@ -167,7 +171,8 @@ struct Slot {
 }
 
 impl Store {
-    /// Stores the owner's new message and queues it for sending.
+    /// Stores the owner's new message and queues it for sending. Its files must
+    /// already be in the content store.
     ///
     /// # Errors
     ///
@@ -193,7 +198,7 @@ impl Store {
         }
         let slot = create_slot(&tx, contact_id, true, id)?;
         if let Change::Message { content, .. } = &change {
-            fill_slot(&tx, &slot, true, &owner, content, now, now)?;
+            fill_slot(&tx, contact_id, &slot, true, &owner, content, now, now)?;
         }
         enqueue(&tx, contact_id, change, Some(slot.id), now)?;
         tx.commit()?;
@@ -513,6 +518,7 @@ impl Store {
                 })
             })?
             .collect::<Result<_, _>>()?;
+        let (attachments, file_states) = load_files(&self.conn, id)?;
         Ok(Message {
             contact,
             reference: MessageRef {
@@ -522,7 +528,7 @@ impl Store {
             position: Position(row.get(4)?),
             content: MessageContent {
                 text: row.get(5)?,
-                attachments: load_attachments(&self.conn, id)?,
+                attachments,
                 reply_to,
             },
             sent_at: time_from_db(row.get(8)?)?,
@@ -531,6 +537,7 @@ impl Store {
             deleted: row.get(11)?,
             status: MessageStatus::from_db(row.get(12)?)?,
             reactions,
+            file_states,
         })
     }
 }
@@ -562,7 +569,16 @@ fn apply(
             let slot = create_slot(conn, contact_id, false, *id)?;
             !slot.arrived
                 && !slot.deleted
-                && fill_slot(conn, &slot, false, owner, content, event.sent_at, now)?
+                && fill_slot(
+                    conn,
+                    contact_id,
+                    &slot,
+                    false,
+                    owner,
+                    content,
+                    event.sent_at,
+                    now,
+                )?
         }
         Change::Edit {
             target,
@@ -685,8 +701,10 @@ fn next_revision(last: u32) -> Result<u32, StoreError> {
 }
 
 /// Puts the content into a row that has none yet. Always returns `true`.
+#[allow(clippy::too_many_arguments)]
 fn fill_slot(
     conn: &Connection,
+    contact_id: i64,
     slot: &Slot,
     outgoing: bool,
     owner: &ProfileId,
@@ -719,14 +737,22 @@ fn fill_slot(
         !content.attachments.is_empty(),
     ])?;
     let mut statement = conn.prepare_cached(
-        "INSERT INTO attachments (message, number, hash, file_name) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO attachments (message, number, hash, file_name, size, state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for (number, attachment) in (0_i64..).zip(&content.attachments) {
+        let state = if outgoing {
+            FileState::Available
+        } else {
+            initial_state(conn, contact_id, &attachment.hash, attachment.size)?
+        };
         statement.execute(params![
             slot.id,
             number,
             attachment.hash.as_bytes(),
-            attachment.file_name
+            attachment.file_name,
+            size_to_db(attachment.size),
+            state.to_db()
         ])?;
     }
     search::index_message(conn, slot.id)?;
@@ -743,7 +769,7 @@ fn apply_edit(
     if slot.deleted || revision <= slot.revision {
         return Ok(Ok(false));
     }
-    if text.is_empty() && slot.arrived && load_attachments(conn, slot.id)?.is_empty() {
+    if text.is_empty() && slot.arrived && load_files(conn, slot.id)?.0.is_empty() {
         return Ok(Err(InvalidContent::Empty));
     }
     conn.prepare_cached("UPDATE messages SET text = ?2, revision = ?3 WHERE id = ?1")?
@@ -797,18 +823,23 @@ fn apply_reaction(
     Ok(changed > 0)
 }
 
-fn load_attachments(conn: &Connection, message: i64) -> Result<Vec<Attachment>, StoreError> {
+fn load_files(
+    conn: &Connection,
+    message: i64,
+) -> Result<(Vec<Attachment>, Vec<FileState>), StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT hash, file_name FROM attachments WHERE message = ?1 ORDER BY number",
+        "SELECT hash, file_name, size, state FROM attachments WHERE message = ?1 ORDER BY number",
     )?;
     let mut rows = statement.query([message])?;
-    let mut attachments = Vec::new();
+    let (mut attachments, mut states) = (Vec::new(), Vec::new());
     while let Some(row) = rows.next()? {
         let hash: Vec<u8> = row.get(0)?;
         attachments.push(Attachment {
             hash: ContentHash::from_bytes(array_from_db(&hash)?),
             file_name: row.get(1)?,
+            size: size_from_db(row.get(2)?)?,
         });
+        states.push(FileState::from_db(row.get(3)?)?);
     }
-    Ok(attachments)
+    Ok((attachments, states))
 }

@@ -20,6 +20,9 @@
 //! changes nothing. Events carry no signature: the caller must know from the
 //! authenticated connection who sent them.
 //!
+//! Attached files live in the content store of `connect-core` and are fetched
+//! apart from the messages: [`Store::next_wanted_file`] says what is missing.
+//!
 //! # Encryption
 //!
 //! The database is `SQLite` with `SQLCipher`: every page of the database and of
@@ -65,6 +68,8 @@ mod contacts;
 mod database;
 mod error;
 mod event;
+mod files;
+mod followed;
 mod groups;
 mod messages;
 mod outbox;
@@ -79,6 +84,8 @@ pub use event::{
     MAX_EVENT_LEN, MAX_FILE_NAME_LEN, MAX_REACTION_LEN, MAX_READ_MESSAGES, MAX_TEXT_LEN,
     MessageContent, MessageId, MessageRef,
 };
+pub use files::{DEFAULT_INCOMING_FILE_LIMIT, FileState, FileUse, WantedFile};
+pub use followed::{FollowState, FollowedInvite};
 pub use messages::{
     MAX_PAGE_LEN, Message, MessageStatus, PageStart, Position, Reaction, ReceiveOutcome, Rejection,
 };

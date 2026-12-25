@@ -17,8 +17,8 @@ pub const FIRST_RETRY_DELAY_SECS: u64 = 5;
 pub const MAX_RETRY_DELAY_SECS: u64 = 60 * 60;
 
 impl Store {
-    /// Approved contacts for whom something waits and whose next attempt is
-    /// due.
+    /// Approved contacts for whom something waits, or from whom a file is
+    /// wanted, and whose next attempt is due.
     ///
     /// A wait longer than [`MAX_RETRY_DELAY_SECS`] can only come from a clock
     /// that was set back, so it does not count.
@@ -27,19 +27,33 @@ impl Store {
     ///
     /// Returns an error if the database cannot be read.
     pub fn contacts_due(&self, now: u64) -> Result<Vec<ProfileId>, StoreError> {
+        let mut due = self.next_attempts(now)?;
+        due.retain(|(_, at)| *at <= now);
+        Ok(due.into_iter().map(|(contact, _)| contact).collect())
+    }
+
+    /// Everyone whom [`contacts_due`](Self::contacts_due) will name sooner or
+    /// later, with the time in Unix seconds from which it does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be read.
+    pub fn next_attempts(&self, now: u64) -> Result<Vec<(ProfileId, u64)>, StoreError> {
         let mut statement = self.conn.prepare_cached(
-            "SELECT profile FROM contacts
-             WHERE state = 1 AND (next_attempt_at <= ?1 OR next_attempt_at > ?2)
-               AND EXISTS (SELECT 1 FROM outbox WHERE outbox.contact = contacts.id)
+            "SELECT profile, next_attempt_at FROM contacts
+             WHERE state = 1
+               AND (EXISTS (SELECT 1 FROM outbox WHERE outbox.contact = contacts.id)
+                    OR EXISTS (SELECT 1 FROM attachments JOIN messages ON messages.id = message
+                               WHERE messages.contact = contacts.id AND attachments.state = 1))
              ORDER BY id",
         )?;
-        let latest = now.saturating_add(MAX_RETRY_DELAY_SECS);
-        let mut rows = statement.query([time_to_db(now), time_to_db(latest)])?;
-        let mut due = Vec::new();
+        let mut rows = statement.query([])?;
+        let mut attempts = Vec::new();
         while let Some(row) = rows.next()? {
-            due.push(ProfileId::from_bytes(row.get(0)?).map_err(|_| StoreError::Damaged)?);
+            let contact = ProfileId::from_bytes(row.get(0)?).map_err(|_| StoreError::Damaged)?;
+            attempts.push((contact, wait_until(time_from_db(row.get(1)?)?, now)));
         }
-        Ok(due)
+        Ok(attempts)
     }
 
     /// The oldest events that wait for `contact`, in the order in which to
@@ -141,6 +155,33 @@ impl Store {
             find_contact(&self.conn, contact)?.ok_or(StoreError::UnknownContact)?;
         reset_retry(&self.conn, contact_id)
     }
+
+    /// Ends every wait for contacts and for the issuers of followed invites,
+    /// for example because the network is back.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error.
+    pub fn retry_all_now(&mut self) -> Result<(), StoreError> {
+        let tx = self.transaction()?;
+        for table in ["contacts", "followed_invites"] {
+            tx.execute(
+                &format!("UPDATE {table} SET failed_attempts = 0, next_attempt_at = 0"),
+                [],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// A stored time of the next attempt, unless it is too far away to be true.
+pub(crate) fn wait_until(next_attempt_at: u64, now: u64) -> u64 {
+    if next_attempt_at > now.saturating_add(MAX_RETRY_DELAY_SECS) {
+        now
+    } else {
+        next_attempt_at
+    }
 }
 
 fn reset_retry(conn: &Connection, contact_id: i64) -> Result<(), StoreError> {
@@ -151,7 +192,7 @@ fn reset_retry(conn: &Connection, contact_id: i64) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn retry_delay(failed_attempts: u64) -> u64 {
+pub(crate) fn retry_delay(failed_attempts: u64) -> u64 {
     u32::try_from(failed_attempts)
         .ok()
         .and_then(|attempts| 2_u64.checked_pow(attempts))

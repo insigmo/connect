@@ -508,10 +508,10 @@ fn unreadable_events_are_told_apart() {
         Err(EventDecodeError::TooLarge)
     );
     let mut newer = bytes;
-    newer[0] = 2;
+    newer[0] = 3;
     assert_eq!(
         Event::decode(&newer),
-        Err(EventDecodeError::UnsupportedVersion(2))
+        Err(EventDecodeError::UnsupportedVersion(3))
     );
 }
 

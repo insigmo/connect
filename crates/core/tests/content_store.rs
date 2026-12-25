@@ -61,6 +61,33 @@ impl Read for BrokenReader {
 }
 
 #[test]
+fn a_finished_file_is_moved_into_the_store() {
+    let (dir, mut store) = new_store();
+    let download = dir.path().join("download");
+    fs::write(&download, "holiday").unwrap();
+
+    let expected = hash_of(b"another");
+    let error = store.import_file(&download, expected, &owner("m1"));
+    assert!(matches!(error, Err(StoreError::HashMismatch { .. })));
+    assert!(download.exists());
+    assert_eq!(store.references().count(), 0);
+
+    let hash = hash_of(b"holiday");
+    store.import_file(&download, hash, &owner("m1")).unwrap();
+    assert!(!download.exists());
+    assert!(store.verify(&hash).unwrap());
+    assert_eq!(store.size(&hash), Some(7));
+
+    // The second copy is not kept.
+    fs::write(&download, "holiday").unwrap();
+    store.import_file(&download, hash, &owner("m2")).unwrap();
+    assert!(!download.exists());
+    assert_file_counts(dir.path(), 1);
+    let references: Vec<_> = store.references().collect();
+    assert_eq!(references, [(&hash, &owner("m1")), (&hash, &owner("m2"))]);
+}
+
+#[test]
 fn imported_file_is_named_by_its_hash_and_survives_reopening() {
     let (dir, mut store) = new_store();
     // Larger than one copy buffer.
