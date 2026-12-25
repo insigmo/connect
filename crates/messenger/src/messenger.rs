@@ -3,7 +3,8 @@ use std::{
     fmt,
     fs::File,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError, RwLock},
+    time::Duration,
 };
 
 use connect_core::{
@@ -183,7 +184,7 @@ impl Messenger {
         }
         let context = Arc::new(Context {
             profile,
-            name,
+            name: RwLock::new(name),
             record,
             relays,
             patience,
@@ -240,6 +241,43 @@ impl Messenger {
     #[must_use]
     pub fn is_online(&self, contact: &ProfileId) -> bool {
         self.context.peers.current(contact).is_some()
+    }
+
+    /// Waits up to `limit` until this device is connected to a relay, and
+    /// returns whether it is. Returns `false` at once without relays and when
+    /// the messenger is locked. Without a relay nobody can be reached except on
+    /// the paths that contacts remember.
+    pub async fn wait_for_relay(&self, limit: Duration) -> bool {
+        match &self.context.network {
+            Some(network) if !self.is_locked() => network.endpoint.wait_for_relay(limit).await,
+            _ => false,
+        }
+    }
+
+    /// Changes what the owner calls themselves. Those who get to know the owner
+    /// from now on see it; for others the name they have stays. The caller
+    /// stores it and passes it to [`start`](Self::start) the next time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidName`].
+    pub fn set_name(&self, name: String) -> Result<(), Error> {
+        if !is_valid_name(&name) {
+            return Err(Error::InvalidName);
+        }
+        let known = &self.context.name;
+        *known.write().unwrap_or_else(PoisonError::into_inner) = name;
+        Ok(())
+    }
+
+    /// Stores a value of the application with [`Store::set_setting`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if it cannot be stored.
+    pub async fn save_setting(&self, name: &'static str, value: Vec<u8>) -> Result<(), Error> {
+        self.write(move |store| store.set_setting(name, &value))
+            .await
     }
 
     /// Reads from the database, for example with
@@ -310,6 +348,19 @@ impl Messenger {
         })
         .await?;
         Ok(invite)
+    }
+
+    /// The owner's invites that can still be followed, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the database cannot be read.
+    pub async fn invites(&self) -> Result<Vec<Invite>, Error> {
+        self.read(|store| {
+            let requests = store.contact_requests()?;
+            Ok(requests.invites().active(now()).cloned().collect())
+        })
+        .await
     }
 
     /// Stops an invite from being accepted. Requests that came in through it

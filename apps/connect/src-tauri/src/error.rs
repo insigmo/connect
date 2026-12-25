@@ -1,0 +1,164 @@
+//! What the interface is told when something fails. It gets a code and has the
+//! text for it; details never leave this side.
+
+use connect_core::{DecodeError, content_store};
+use connect_messenger::Error;
+use connect_store::{InvalidContent, StoreError};
+use serde::Serialize;
+
+/// Why the app cannot open the profile. It stops and changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Failure {
+    KeyStorageUnavailable,
+    KeysMissing,
+    KeysDamaged,
+    ProfileInUse,
+    DataDamaged,
+    DataTooNew,
+    DataUnreadable,
+    BadConfiguration,
+    Network,
+    Internal,
+}
+
+/// Why a command failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Code {
+    Locked,
+    Stopped,
+    InvalidName,
+    NoRelay,
+    BadInvite,
+    InviteTooNew,
+    OwnInvite,
+    UnknownRequest,
+    UnknownContact,
+    NotApproved,
+    UnknownMessage,
+    MessageDeleted,
+    TextTooLong,
+    TooManyFiles,
+    BadFileName,
+    FileUnavailable,
+    Storage,
+    BadLink,
+    /// Written like the others, as one word.
+    #[serde(untagged)]
+    Failure(Failure),
+}
+
+impl From<Failure> for Code {
+    fn from(failure: Failure) -> Self {
+        Self::Failure(failure)
+    }
+}
+
+impl From<StoreError> for Failure {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::InUse => Self::ProfileInUse,
+            StoreError::WrongKey
+            | StoreError::Damaged
+            | StoreError::WrongKeyOrDamaged
+            | StoreError::WrongOwner => Self::DataDamaged,
+            StoreError::NewerVersion { .. } => Self::DataTooNew,
+            StoreError::Io(_) | StoreError::Database(_) => Self::DataUnreadable,
+            _ => Self::Internal,
+        }
+    }
+}
+
+impl From<content_store::StoreError> for Failure {
+    fn from(error: content_store::StoreError) -> Self {
+        match error {
+            content_store::StoreError::Locked => Self::ProfileInUse,
+            content_store::StoreError::IndexCorrupt | content_store::StoreError::IndexMissing => {
+                Self::DataDamaged
+            }
+            _ => Self::DataUnreadable,
+        }
+    }
+}
+
+/// For the start of the messenger.
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::WrongProfile => Self::DataDamaged,
+            Error::Network(_) => Self::Network,
+            Error::Store(error) => error.into(),
+            Error::Files(error) => error.into(),
+            Error::Io(_) => Self::DataUnreadable,
+            _ => Self::Internal,
+        }
+    }
+}
+
+impl From<Error> for Code {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Stopped => Self::Stopped,
+            Error::Locked => Self::Locked,
+            Error::InvalidName => Self::InvalidName,
+            Error::NoRelay => Self::NoRelay,
+            Error::UnknownRequest => Self::UnknownRequest,
+            Error::Store(error) => error.into(),
+            Error::Files(content_store::StoreError::Io { .. }) => Self::Storage,
+            Error::UnknownFile | Error::Files(_) | Error::Io(_) => Self::FileUnavailable,
+            _ => Self::Failure(Failure::Internal),
+        }
+    }
+}
+
+impl From<StoreError> for Code {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::UnknownContact => Self::UnknownContact,
+            StoreError::ContactNotApproved => Self::NotApproved,
+            StoreError::OwnProfile => Self::OwnInvite,
+            StoreError::UnknownMessage | StoreError::NotAuthor => Self::UnknownMessage,
+            StoreError::MessageDeleted => Self::MessageDeleted,
+            StoreError::InvalidContent(InvalidContent::TextTooLong) => Self::TextTooLong,
+            StoreError::InvalidContent(InvalidContent::TooManyAttachments) => Self::TooManyFiles,
+            StoreError::InvalidContent(InvalidContent::FileName) => Self::BadFileName,
+            StoreError::InvalidContent(InvalidContent::ContactName) => Self::InvalidName,
+            StoreError::Io(_) | StoreError::Database(_) | StoreError::Damaged => Self::Storage,
+            _ => Self::Failure(Failure::Internal),
+        }
+    }
+}
+
+/// For the text of an invite.
+impl From<DecodeError> for Code {
+    fn from(error: DecodeError) -> Self {
+        match error {
+            DecodeError::UnsupportedVersion(_) => Self::InviteTooNew,
+            _ => Self::BadInvite,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_are_the_words_that_the_interface_knows() {
+        let json = |code: Code| serde_json::to_value(code).unwrap();
+        assert_eq!(json(Code::NoRelay), "noRelay");
+        assert_eq!(
+            json(Failure::KeyStorageUnavailable.into()),
+            "keyStorageUnavailable"
+        );
+    }
+
+    #[test]
+    fn a_failed_command_names_its_reason() {
+        let code = |error: StoreError| Code::from(Error::Store(error));
+        assert_eq!(code(StoreError::UnknownContact), Code::UnknownContact);
+        assert_eq!(code(InvalidContent::TextTooLong.into()), Code::TextTooLong);
+        assert_eq!(Failure::from(StoreError::WrongKey), Failure::DataDamaged);
+    }
+}

@@ -6,6 +6,7 @@ mod crash;
 mod files;
 mod queue;
 mod search;
+mod settings;
 mod transfers;
 
 use std::path::{Path, PathBuf};

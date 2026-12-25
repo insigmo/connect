@@ -296,7 +296,7 @@ async fn converse(context: &Arc<Context>, session: &Session, establish: impl FnO
     let outbound = Outbound { urgent, parts };
     let hello = Message::Hello(Hello {
         version: VERSION,
-        name: context.name.clone(),
+        name: context.name(),
         address: context.own_address().to_string(),
     });
     if let Err(end) = outbound.reply(&hello) {

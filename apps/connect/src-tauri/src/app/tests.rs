@@ -1,0 +1,492 @@
+//! Two apps without windows in one process, connected over loopback and a relay
+//! on this computer. The key storage is one in memory.
+
+use std::{fs, net::Ipv4Addr, path::Path};
+
+use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+use tempfile::TempDir;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+use super::*;
+use crate::{
+    dto::{DeliveryDto, FileStateDto, FollowStateDto},
+    secrets::tests::Memory,
+};
+
+const LIMIT: Duration = Duration::from_secs(60);
+const TICK: Duration = Duration::from_millis(20);
+
+struct Computer {
+    app: Arc<App>,
+    dir: TempDir,
+    storage: Arc<Memory>,
+    relays: Relays,
+    events: UnboundedReceiver<AppEvent>,
+}
+
+/// A relay on this computer, which needs no certificate.
+async fn relay() -> (Relays, Server) {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let server = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", server.http_addr().unwrap());
+    (Relays::Urls(vec![url.parse().unwrap()]), server)
+}
+
+fn launch(
+    dir: &Path,
+    storage: &Arc<Memory>,
+    relays: &Relays,
+) -> (Arc<App>, UnboundedReceiver<AppEvent>) {
+    let (sender, events) = unbounded_channel();
+    let options = Options {
+        profile: None,
+        relays: relays.clone(),
+        loopback: true,
+        invite: None,
+    };
+    let folder = dir.join("profile");
+    let app = App::new(options, folder, storage.clone(), move |event| {
+        // Nobody listens any more at the end of a test.
+        let _ = sender.send(event);
+    });
+    (app, events)
+}
+
+impl Computer {
+    async fn empty(relays: &Relays) -> Self {
+        let (dir, storage) = (tempfile::tempdir().unwrap(), Arc::<Memory>::default());
+        let (app, events) = launch(dir.path(), &storage, relays);
+        app.start().await;
+        Self {
+            app,
+            dir,
+            storage,
+            relays: relays.clone(),
+            events,
+        }
+    }
+
+    async fn new(name: &str, relays: &Relays) -> Self {
+        let computer = Self::empty(relays).await;
+        assert_eq!(computer.app.status(), Status::New);
+        computer.app.create_profile(name.into()).await.unwrap();
+        computer
+    }
+
+    async fn start_again(&mut self) {
+        (self.app, self.events) = launch(self.dir.path(), &self.storage, &self.relays);
+        self.app.start().await;
+    }
+
+    async fn id(&self) -> String {
+        self.app.settings().await.unwrap().id
+    }
+
+    async fn conversation(&self, with: &str) -> Vec<MessageDto> {
+        self.app
+            .messages(with, PageStartDto::Newest, 200)
+            .await
+            .unwrap()
+    }
+
+    async fn texts(&self, with: &str) -> Vec<String> {
+        let messages = self.conversation(with).await.into_iter();
+        messages.map(|message| message.text).collect()
+    }
+
+    async fn say(&self, to: &str, text: &str) {
+        self.app.send(to, draft(text)).await.unwrap();
+    }
+
+    async fn is_contact(&self, id: &str) -> bool {
+        let people = self.app.overview().await.unwrap().people;
+        people.iter().any(|person| person.id == id)
+    }
+}
+
+fn draft(text: &str) -> DraftDto {
+    DraftDto {
+        text: text.into(),
+        files: Vec::new(),
+        reply_to: None,
+    }
+}
+
+async fn until(what: &str, mut condition: impl AsyncFnMut() -> bool) {
+    let wait = async {
+        while !condition().await {
+            sleep(TICK).await;
+        }
+    };
+    assert!(
+        timeout(LIMIT, wait).await.is_ok(),
+        "waited too long for {what}"
+    );
+}
+
+/// Makes contacts of two computers in the way that users do.
+async fn introduce(host: &Computer, guest: &Computer) -> (String, String) {
+    let (host_id, guest_id) = (host.id().await, guest.id().await);
+    let invite = host
+        .app
+        .create_invite(InviteKindDto::OneTime)
+        .await
+        .unwrap();
+    let read = guest.app.read_invite(&invite.link).await.unwrap();
+    assert_eq!(
+        (&read.issuer, read.expired, read.known_as),
+        (&host_id, false, None)
+    );
+    guest.app.follow_invite(&invite.link, None).await.unwrap();
+    until("the request", async || {
+        guest.app.retry_now().await.unwrap();
+        let requests = host.app.overview().await.unwrap().requests;
+        requests.iter().any(|r| r.id == guest_id && !r.approved)
+    })
+    .await;
+    host.app.approve_request(&guest_id).await.unwrap();
+    until("the contact on both sides", async || {
+        guest.app.retry_now().await.unwrap();
+        host.is_contact(&guest_id).await && guest.is_contact(&host_id).await
+    })
+    .await;
+    (host_id, guest_id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_people_meet_and_talk() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, guest_id) = introduce(&host, &guest).await;
+
+    // The invite was for one time and is no longer offered.
+    assert!(host.app.invites().await.unwrap().is_empty());
+    let overview = host.app.overview().await.unwrap();
+    assert!(overview.requests.is_empty() && overview.people[0].name == "Олег");
+    assert!(guest.app.overview().await.unwrap().followed.is_empty());
+
+    host.say(&guest_id, "привет").await;
+    until("the message", async || {
+        guest.texts(&host_id).await == ["привет"]
+    })
+    .await;
+    assert_eq!(guest.app.overview().await.unwrap().people[0].unread, 1);
+    let received = guest.conversation(&host_id).await.remove(0);
+    assert!(!received.reference.mine);
+
+    let mut answer = draft("и тебе");
+    answer.reply_to = Some(received.reference.clone());
+    guest.app.send(&host_id, answer).await.unwrap();
+    guest
+        .app
+        .mark_read(&host_id, received.position)
+        .await
+        .unwrap();
+    until("the answer", async || {
+        host.conversation(&guest_id).await.len() == 2
+    })
+    .await;
+    until("the news that it was read", async || {
+        host.conversation(&guest_id).await[0].delivery == DeliveryDto::Read
+    })
+    .await;
+    let answer = host.conversation(&guest_id).await.remove(1);
+    let quote = serde_json::to_value(answer.reply_to).unwrap();
+    assert!(quote["mine"] == true && quote["text"] == "привет" && quote["state"] == "known");
+
+    let own = host.conversation(&guest_id).await.remove(0).reference;
+    host.app
+        .edit(&guest_id, &own.id, "привет!".into())
+        .await
+        .unwrap();
+    guest
+        .app
+        .react(&host_id, &received.reference, Some("👍".into()))
+        .await
+        .unwrap();
+    until("the change", async || {
+        guest.texts(&host_id).await[0] == "привет!"
+    })
+    .await;
+    until("the reaction", async || {
+        host.conversation(&guest_id).await[0].reactions.len() == 1
+    })
+    .await;
+    let found = guest.app.search("ПРИВ".into(), None, None).await.unwrap();
+    assert!(found.len() == 1 && found[0].contact == host_id);
+
+    host.app.remove(&guest_id, &own.id).await.unwrap();
+    until("the removal", async || {
+        guest.conversation(&host_id).await[0].deleted
+    })
+    .await;
+    // Nobody can remove what the other one wrote.
+    let foreign = guest.app.remove(&host_id, &own.id).await;
+    assert_eq!(foreign, Err(Code::UnknownMessage));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_for_someone_who_is_away() {
+    let (relays, _server) = relay().await;
+    let (host, mut guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, guest_id) = introduce(&host, &guest).await;
+    guest.app.stop().await;
+    assert_eq!(guest.app.overview().await, Err(Code::Stopped));
+    until("the absence", async || {
+        !host.app.overview().await.unwrap().people[0].online
+    })
+    .await;
+
+    host.say(&guest_id, "жду").await;
+    let message = host.conversation(&guest_id).await.remove(0);
+    assert_eq!(message.delivery, DeliveryDto::Waiting);
+
+    guest.start_again().await;
+    assert_eq!(guest.app.status(), Status::Ready { locked: false });
+    until("the message", async || {
+        host.app.retry_now().await.unwrap();
+        guest.texts(&host_id).await == ["жду"]
+    })
+    .await;
+    assert_eq!(guest.app.settings().await.unwrap().name, "Олег");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_arrives_once_and_can_be_saved() {
+    let (relays, _server) = relay().await;
+    let (host, mut guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, guest_id) = introduce(&host, &guest).await;
+    let content = b"\x89PNG\r\n\x1a\n and more".repeat(20_000);
+    let source = host.dir.path().join("рисунок.png");
+    fs::write(&source, &content).unwrap();
+
+    let send = async || {
+        let picked = host.app.pick(vec![source.clone()]).await.unwrap().remove(0);
+        assert_eq!(
+            (picked.name.as_str(), picked.size),
+            ("рисунок.png", content.len() as u64)
+        );
+        let mut message = draft("");
+        message.files = vec![picked.token.clone()];
+        host.app.send(&guest_id, message.clone()).await.unwrap();
+        // The token was used up.
+        let again = host.app.send(&guest_id, message).await;
+        assert_eq!(again, Err(Code::FileUnavailable));
+    };
+    let has_files = async |count| {
+        let messages = guest.conversation(&host_id).await;
+        let is_present = |message: &MessageDto| message.files[0].state == FileStateDto::Present;
+        messages.len() == count && messages.iter().all(is_present)
+    };
+    send().await;
+    until("the file", async || has_files(1).await).await;
+    send().await;
+    until("the same file again", async || has_files(2).await).await;
+
+    let messages = guest.conversation(&host_id).await;
+    let file = &messages[0].files[0];
+    assert_eq!(messages[1].files[0].hash, file.hash);
+    let stored = guest
+        .dir
+        .path()
+        .join("profile")
+        .join("files")
+        .join("objects");
+    assert_eq!(fs::read_dir(stored).unwrap().count(), 1);
+
+    let target = guest.dir.path().join("copy.png");
+    let token = guest
+        .app
+        .save_file(&file.hash, target.clone())
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&target).unwrap(), content);
+    assert_eq!(guest.app.saved_path(&token), Ok(target));
+    let (kind, shown) = guest.app.picture(&file.hash).await.unwrap();
+    assert!(kind == "image/png" && shown == content);
+    assert!(guest.app.picture(&"0".repeat(64)).await.is_none());
+
+    // Presence and progress come as events, not only by reading again.
+    let mut seen = Vec::new();
+    while let Ok(event) = guest.events.try_recv() {
+        seen.push(event);
+    }
+    let contact = host_id.clone();
+    assert!(
+        seen.contains(&AppEvent::Presence {
+            contact,
+            online: true
+        }),
+        "{seen:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_file_waits_for_the_user() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, guest_id) = introduce(&host, &guest).await;
+    guest.app.set_download_limit(10).await.unwrap();
+    assert_eq!(guest.app.settings().await.unwrap().download_limit, 10);
+    let source = host.dir.path().join("large.bin");
+    fs::write(&source, [1; 5000]).unwrap();
+    let mut message = draft("");
+    message.files = vec![host.app.pick(vec![source]).await.unwrap().remove(0).token];
+    host.app.send(&guest_id, message).await.unwrap();
+
+    let state = async || {
+        let messages = guest.conversation(&host_id).await;
+        messages.first().map(|message| message.files[0].state)
+    };
+    until("the offer", async || {
+        state().await == Some(FileStateDto::TooLarge)
+    })
+    .await;
+    let message = guest.conversation(&host_id).await.remove(0);
+    let (id, hash) = (&message.reference.id, &message.files[0].hash);
+    guest.app.request_file(&host_id, id, hash).await.unwrap();
+    until("the file", async || {
+        state().await == Some(FileStateDto::Present)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_person_cannot_reach_the_owner() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, guest_id) = introduce(&host, &guest).await;
+    host.app.block_contact(&guest_id).await.unwrap();
+    assert!(host.app.overview().await.unwrap().people[0].blocked);
+    let refused = host.app.send(&guest_id, draft("нет")).await;
+    assert_eq!(refused, Err(Code::NotApproved));
+    guest.say(&host_id, "ау").await;
+
+    host.app.unblock_contact(&guest_id).await.unwrap();
+    until("the message", async || {
+        guest.app.retry_now().await.unwrap();
+        host.texts(&guest_id).await == ["ау"]
+    })
+    .await;
+    host.app.remove_contact(&guest_id).await.unwrap();
+    assert!(host.app.overview().await.unwrap().people.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invites_are_shown_again_and_revoked() {
+    let (relays, _server) = relay().await;
+    let host = Computer::new("Ира", &relays).await;
+    let permanent = host
+        .app
+        .create_invite(InviteKindDto::Permanent)
+        .await
+        .unwrap();
+    let once = host
+        .app
+        .create_invite(InviteKindDto::OneTime)
+        .await
+        .unwrap();
+    assert!(permanent.expires_at.is_none() && once.expires_at.is_some());
+    let invites = host.app.invites().await.unwrap();
+    assert_eq!(invites, [once.clone(), permanent.clone()]);
+
+    assert_eq!(host.app.read_invite(&once.link).await, Err(Code::OwnInvite));
+    assert_eq!(
+        host.app.read_invite("connect://invite/x").await,
+        Err(Code::BadInvite)
+    );
+    host.app.revoke_invite(&permanent.link).await.unwrap();
+    assert_eq!(host.app.invites().await.unwrap(), [once.clone()]);
+
+    let guest = Computer::new("Олег", &relays).await;
+    guest
+        .app
+        .follow_invite(&permanent.link, None)
+        .await
+        .unwrap();
+    until("the refusal", async || {
+        guest.app.retry_now().await.unwrap();
+        let followed = guest.app.overview().await.unwrap().followed;
+        followed[0].state == FollowStateDto::Refused && followed[0].name.is_none()
+    })
+    .await;
+    guest.app.forget_followed(&host.id().await).await.unwrap();
+    assert!(guest.app.overview().await.unwrap().followed.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_relays_the_app_runs_but_has_no_invites() {
+    let mut computer = Computer::new("Ира", &Relays::None).await;
+    until("the state", async || {
+        computer.app.network() == NetworkState::None
+    })
+    .await;
+    let refused = computer.app.create_invite(InviteKindDto::OneTime).await;
+    assert_eq!(refused, Err(Code::NoRelay));
+
+    computer.app.set_name("Ирина".into()).await.unwrap();
+    assert_eq!(
+        computer.app.set_name("\n".into()).await,
+        Err(Code::InvalidName)
+    );
+    computer.app.stop().await;
+    computer.start_again().await;
+    assert_eq!(computer.app.settings().await.unwrap().name, "Ирина");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_key_storage_stops_the_app() {
+    let mut computer = Computer::new("Ира", &Relays::None).await;
+    computer.app.stop().await;
+    let entries = std::mem::take(&mut *computer.storage.entries.lock().unwrap());
+    computer.storage = Arc::new(Memory {
+        entries: Mutex::new(entries),
+        is_locked: true,
+        ..Memory::default()
+    });
+    computer.start_again().await;
+    let code = Failure::KeyStorageUnavailable;
+    assert_eq!(computer.app.status(), Status::Failed { code });
+    // It does not offer to start over either.
+    assert!(computer.app.create_profile("Ира".into()).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_profile_is_open_only_once() {
+    let computer = Computer::new("Ира", &Relays::None).await;
+    let (second, _events) = launch(computer.dir.path(), &computer.storage, &Relays::None);
+    second.start().await;
+    let code = Failure::ProfileInUse;
+    assert_eq!(second.status(), Status::Failed { code });
+
+    computer.app.stop().await;
+    second.start().await;
+    assert_eq!(second.status(), Status::Ready { locked: false });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opened_invite_is_given_out_once() {
+    let mut computer = Computer::empty(&Relays::None).await;
+    computer.app.open_invite("connect://invite/x".into());
+    let told = async { while computer.events.recv().await != Some(AppEvent::InviteOpened) {} };
+    timeout(LIMIT, told).await.unwrap();
+    let taken = computer.app.take_opened_invite();
+    assert_eq!(taken.as_deref(), Some("connect://invite/x"));
+    assert_eq!(computer.app.take_opened_invite(), None);
+}

@@ -75,6 +75,7 @@ mod messages;
 mod outbox;
 mod schema;
 mod search;
+mod settings;
 
 pub use contacts::{AddContactOutcome, Contact, ContactState, MAX_CONTACT_NAME_LEN};
 pub use database::{DatabaseKey, Store};

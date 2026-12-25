@@ -226,7 +226,7 @@ impl Invite {
     /// [`expires_at`](Self::expires_at) and expired from that second on.
     #[must_use]
     pub fn is_expired(&self, now: u64) -> bool {
-        is_expired(self.expires_at(), now)
+        self.expires_at().is_some_and(|end| now >= end)
     }
 
     /// The profile that issued and signed the invite.
@@ -275,10 +275,6 @@ impl fmt::Debug for Invite {
     }
 }
 
-fn is_expired(expires_at: Option<u64>, now: u64) -> bool {
-    expires_at.is_some_and(|end| now >= end)
-}
-
 /// Why a presented secret was refused.
 ///
 /// Meant for the issuer's own interface and logs. Telling the peer more than
@@ -317,12 +313,9 @@ enum InviteState {
     Revoked,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct BookEntry {
-    secret: InviteSecret,
-    address: InviteAddress,
-    kind: InviteKind,
-    expires_at: Option<u64>,
+    invite: Invite,
     state: InviteState,
 }
 
@@ -338,8 +331,8 @@ pub struct InviteBook {
     entries: Vec<BookEntry>,
 }
 
-// Version 1 did not store the address of an invite.
-const BOOK_VERSION: u8 = 2;
+// Version 1 did not store the address of an invite, version 2 not its link.
+const BOOK_VERSION: u8 = 3;
 
 impl InviteBook {
     /// An empty book for invites issued by `issuer`.
@@ -371,13 +364,21 @@ impl InviteBook {
             return Err(RegisterError::AlreadyRegistered);
         }
         self.entries.push(BookEntry {
-            secret: invite.secret().clone(),
-            address: invite.address(),
-            kind: invite.kind(),
-            expires_at: invite.expires_at(),
+            invite: invite.clone(),
             state: InviteState::Active,
         });
         Ok(())
+    }
+
+    /// The invites that would be accepted now, in the order they were
+    /// registered, for example to show their links again.
+    pub fn active(&self, now: u64) -> impl Iterator<Item = &Invite> {
+        self.entries
+            .iter()
+            .filter(move |entry| {
+                entry.state == InviteState::Active && !entry.invite.is_expired(now)
+            })
+            .map(|entry| &entry.invite)
     }
 
     /// Accepts or refuses a secret presented by a peer. Accepting a one-time
@@ -400,12 +401,13 @@ impl InviteBook {
         match entry.state {
             InviteState::Revoked => Err(InviteRefusal::Revoked),
             InviteState::Used => Err(InviteRefusal::AlreadyUsed),
-            InviteState::Active if is_expired(entry.expires_at, now) => Err(InviteRefusal::Expired),
+            InviteState::Active if entry.invite.is_expired(now) => Err(InviteRefusal::Expired),
             InviteState::Active => {
-                if entry.kind == InviteKind::OneTime {
+                let kind = entry.invite.kind();
+                if kind == InviteKind::OneTime {
                     entry.state = InviteState::Used;
                 }
-                Ok(entry.kind)
+                Ok(kind)
             }
         }
     }
@@ -429,7 +431,7 @@ impl InviteBook {
     pub fn revoke_other_addresses(&mut self, current: InviteAddress) -> usize {
         let mut revoked = 0;
         for entry in &mut self.entries {
-            if entry.address != current && entry.state == InviteState::Active {
+            if entry.invite.address() != current && entry.state == InviteState::Active {
                 entry.state = InviteState::Revoked;
                 revoked += 1;
             }
@@ -440,19 +442,23 @@ impl InviteBook {
     /// Drops invites that are past their time, so the book does not grow
     /// forever. They are then refused as [`InviteRefusal::Unknown`].
     pub fn forget_expired(&mut self, now: u64) {
-        self.entries
-            .retain(|entry| !is_expired(entry.expires_at, now));
+        self.entries.retain(|entry| !entry.invite.is_expired(now));
     }
 
     /// The book as bytes for storage. They contain live secrets and are not
     /// encrypted or authenticated.
     #[must_use]
     pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
-        Zeroizing::new(envelope::to_bytes(&(
-            BOOK_VERSION,
-            self.issuer,
-            &self.entries,
-        )))
+        let invites: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| (Zeroizing::new(entry.invite.0.encode()), entry.state))
+            .collect();
+        let entries: Vec<(&[u8], InviteState)> = invites
+            .iter()
+            .map(|(invite, state)| (invite.as_slice(), *state))
+            .collect();
+        Zeroizing::new(envelope::to_bytes(&(BOOK_VERSION, self.issuer, entries)))
     }
 
     /// Reads a book from this device's own storage. There is no signature, so
@@ -467,17 +473,30 @@ impl InviteBook {
         if version != BOOK_VERSION {
             return Err(DecodeError::UnsupportedVersion(version));
         }
-        match postcard::take_from_bytes(body) {
-            Ok(((issuer, entries), [])) => Ok(Self { issuer, entries }),
-            _ => Err(DecodeError::Malformed),
+        let ((issuer, entries), rest): ((ProfileId, Vec<(&[u8], InviteState)>), &[u8]) =
+            postcard::take_from_bytes(body).map_err(|_| DecodeError::Malformed)?;
+        if !rest.is_empty() {
+            return Err(DecodeError::Malformed);
         }
+        let entries = entries
+            .into_iter()
+            .map(|(invite, state)| {
+                let invite = Signed::decode(invite).map(Invite)?;
+                if invite.issuer() == issuer {
+                    Ok(BookEntry { invite, state })
+                } else {
+                    Err(DecodeError::Malformed)
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { issuer, entries })
     }
 
     /// Compares with every entry, without stopping at a match.
     fn find(&self, secret: &InviteSecret) -> Option<usize> {
         let mut found = None;
         for (index, entry) in self.entries.iter().enumerate() {
-            if entry.secret == *secret {
+            if entry.invite.secret() == secret {
                 found = Some(index);
             }
         }

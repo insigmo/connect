@@ -255,6 +255,29 @@ fn forgetting_drops_only_expired_invites() {
 }
 
 #[test]
+fn only_invites_that_still_work_are_listed() {
+    let (used, revoked, good) = (one_time(), permanent(), permanent());
+    let short = one_time();
+    let mut book = book_with(&[&used, &revoked, &good, &short]);
+    book.accept(used.secret(), NOW).unwrap();
+    book.revoke(revoked.secret());
+
+    // The links are still there after a restart.
+    let book = InviteBook::from_bytes(&book.to_bytes()).unwrap();
+    let links = |now| -> Vec<_> { book.active(now).map(Invite::to_link).collect() };
+    assert_eq!(links(NOW), [good.to_link(), short.to_link()]);
+    assert_eq!(links(short.expires_at().unwrap()), [good.to_link()]);
+}
+
+#[test]
+fn a_book_with_an_invite_of_another_profile_is_an_error() {
+    let mut bytes = book_with(&[&one_time()]).to_bytes();
+    // The issuer of the book follows the version.
+    bytes[1..33].copy_from_slice(key(9).public().as_bytes());
+    assert_eq!(InviteBook::from_bytes(&bytes), Err(DecodeError::Malformed));
+}
+
+#[test]
 fn damaged_book_is_an_error() {
     let bytes = book_with(&[&one_time(), &permanent()]).to_bytes();
     for length in 0..bytes.len() {
@@ -275,7 +298,7 @@ proptest! {
 
     #[test]
     fn arbitrary_book_bytes_never_panic(mut bytes in prop::collection::vec(any::<u8>(), 1..200)) {
-        bytes[0] = 2;
+        bytes[0] = 3;
         let _ = InviteBook::from_bytes(&bytes);
     }
 }

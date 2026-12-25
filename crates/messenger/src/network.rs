@@ -306,7 +306,8 @@ async fn ask(context: &Context, invites: &InviteEndpoint, followed: FollowedInvi
     let FollowedInvite { invite, name, .. } = followed;
     let issuer = invite.issuer();
     let introduction = context.introduction();
-    let answer = invites.request(&invite, &context.name, &introduction).await;
+    let own_name = context.name();
+    let answer = invites.request(&invite, &own_name, &introduction).await;
     let state = match answer {
         Ok(Answer::Approved(introduction)) => {
             return introduced(context, introduction, name, Some(issuer)).await;

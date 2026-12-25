@@ -27,6 +27,22 @@ pub const MAX_PAGE_LEN: usize = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Position(pub(crate) i64);
 
+impl Position {
+    /// The position as a number, for an interface that can keep only plain
+    /// values. A later message has a larger one.
+    #[must_use]
+    pub fn number(self) -> i64 {
+        self.0
+    }
+
+    /// The reverse of [`number`](Self::number). A number that names no message
+    /// is allowed: `Before` and `After` then mean the messages next to it.
+    #[must_use]
+    pub fn from_number(number: i64) -> Self {
+        Self(number)
+    }
+}
+
 /// How far a message has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MessageStatus {

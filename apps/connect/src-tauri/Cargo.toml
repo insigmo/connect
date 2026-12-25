@@ -1,0 +1,61 @@
+[package]
+name = "connect-app"
+description = "The Connect application for computers and phones"
+version.workspace = true
+edition.workspace = true
+# As for the network crate; the plugins need more than that.
+rust-version = "1.94"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# Another name than the program, whose files would otherwise be overwritten.
+name = "connect_app"
+# Android loads a `cdylib`. For the iPhone `staticlib` has to be added; it is
+# left out because it costs every build several hundred megabytes.
+crate-type = ["cdylib", "rlib"]
+
+[lints.rust]
+# Not `forbid` as elsewhere: the entry point of phones, which a macro of Tauri
+# writes, needs an exported function.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[build-dependencies]
+tauri-build = "2.7.6"
+
+[dependencies]
+connect-core = { path = "../../../crates/core" }
+connect-messenger = { path = "../../../crates/messenger" }
+connect-net = { path = "../../../crates/net" }
+connect-store = { path = "../../../crates/store" }
+getrandom = "0.4.4"
+keyring-core = "1.1.0"
+opener = { version = "0.8.5", features = ["reveal"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0"
+tauri = "2.12.7"
+tauri-plugin-dialog = "2.8.4"
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+zeroize = "1.9.2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2.5.5"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
+
+[dev-dependencies]
+# The same version as iroh itself. Only for a relay on this computer.
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"] }
+tempfile = "3.27.0"
+tokio = { workspace = true, features = ["rt-multi-thread"] }

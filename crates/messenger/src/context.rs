@@ -3,7 +3,7 @@
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -30,7 +30,8 @@ pub(crate) struct Network {
 
 pub(crate) struct Context {
     pub(crate) profile: ProfileKey,
-    pub(crate) name: String,
+    /// It may change while the messenger runs.
+    pub(crate) name: RwLock<String>,
     pub(crate) record: DeviceRecord,
     /// The configured relays, as far as they are known by name.
     pub(crate) relays: Vec<RelayUrl>,
@@ -55,6 +56,11 @@ pub(crate) struct Context {
 }
 
 impl Context {
+    pub(crate) fn name(&self) -> String {
+        let name = self.name.read().unwrap_or_else(PoisonError::into_inner);
+        name.clone()
+    }
+
     pub(crate) fn network(&self) -> Result<&Network, Error> {
         self.network.as_ref().ok_or(Error::Locked)
     }

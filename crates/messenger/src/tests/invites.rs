@@ -249,3 +249,59 @@ async fn an_unknown_relay_is_not_contacted() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invites_are_listed_until_they_stop_working() {
+    let (relay, _server) = relay().await;
+    let (mut host, guest) = tokio::join!(
+        Phone::new(1, "Host", &relay),
+        Phone::new(2, "Guest", &relay)
+    );
+    let permanent = invite(&host, InviteKind::Permanent).await;
+    let once = invite(&host, InviteKind::OneTime).await;
+    host.restart().await;
+    let expected = [permanent.clone(), once.clone()];
+    assert_eq!(host.messenger.invites().await.unwrap(), expected);
+
+    ask(&guest, &host, once).await;
+    let left = [permanent.clone()];
+    assert_eq!(host.messenger.invites().await.unwrap(), left);
+    let secret = permanent.secret().clone();
+    assert!(host.messenger.revoke_invite(secret).await.unwrap());
+    assert!(host.messenger.invites().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_name_is_told_to_new_contacts() {
+    let (relay, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Phone::new(1, "Host", &relay),
+        Phone::new(2, "Guest", &relay)
+    );
+    let refused = guest.messenger.set_name("\n".into());
+    assert!(matches!(refused, Err(Error::InvalidName)));
+    guest.messenger.set_name("New guest".into()).unwrap();
+    host.messenger.set_name("New host".into()).unwrap();
+
+    let invite = invite(&host, InviteKind::OneTime).await;
+    ask(&guest, &host, invite).await;
+    host.messenger.approve_request(guest.id()).await.unwrap();
+    until_contacts(&guest, &host).await;
+    assert_eq!(name_of(&host, guest.id()).await, "New guest");
+    until("the host's name", async || {
+        name_of(&guest, host.id()).await == "New host"
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_relay_is_noticed() {
+    let (relay, server) = relay().await;
+    let phone = Phone::new(1, "Phone", &relay).await;
+    assert!(phone.messenger.wait_for_relay(super::LIMIT).await);
+    server.shutdown().await.unwrap();
+    until("the loss", async || {
+        !phone.messenger.wait_for_relay(super::TICK).await
+    })
+    .await;
+}

@@ -1,0 +1,569 @@
+//! What the app does, without any window. The commands in [`crate::commands`]
+//! only pass on to this.
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+use connect_core::{content_store::ContentHash, identity::ProfileId, invite::Invite};
+use connect_messenger::{Draft, Error, Event, Events, Messenger};
+use connect_net::Relays;
+use connect_store::{ContactState, MessageRef, Position, Store};
+use tokio::{
+    task::{AbortHandle, spawn_blocking},
+    time::{sleep, timeout},
+};
+
+use crate::{
+    dto::{
+        AppEvent, DraftDto, FoundDto, InviteDto, InviteKindDto, MessageDto, NetworkState, Overview,
+        PageStartDto, PickedFile, ReadInviteDto, ReferenceDto, SettingsDto, Status, now,
+        parse_hash, parse_message, parse_profile,
+    },
+    error::{Code, Failure},
+    files::{self, Paths},
+    options::Options,
+    profile::{Folder, NAME, Profile},
+    secrets::SecretStorage,
+};
+
+/// How long a relay may take before the user hears that something is in the way.
+const RELAY_PATIENCE: Duration = Duration::from_secs(20);
+/// Between two looks at a relay that works.
+const RELAY_PAUSE: Duration = Duration::from_secs(10);
+/// Switching between windows does not start new attempts more often than this.
+const RETRY_PAUSE: Duration = Duration::from_secs(15);
+/// The user has closed the window, so contacts who do not answer are left.
+const STOP_PATIENCE: Duration = Duration::from_secs(10);
+/// Messages found at once.
+const FOUND_LEN: usize = 50;
+
+type Report = Box<dyn Fn(AppEvent) + Send + Sync>;
+
+struct Running {
+    messenger: Messenger,
+    tasks: Vec<AbortHandle>,
+}
+
+struct State {
+    status: Status,
+    network: NetworkState,
+    running: Option<Running>,
+    /// Kept so that the folder stays locked, and for creating the profile.
+    folder: Option<Arc<Folder>>,
+    opened_invite: Option<String>,
+    last_retry: Option<Instant>,
+}
+
+/// The app without its window.
+pub(crate) struct App {
+    options: Options,
+    folder: PathBuf,
+    storage: Arc<dyn SecretStorage>,
+    report: Report,
+    paths: Paths,
+    state: Mutex<State>,
+    /// Held while a profile is opened, created or closed.
+    changing: tokio::sync::Mutex<()>,
+}
+
+impl App {
+    /// `folder` is where the profile is. `report` tells the interface about
+    /// changes. Nothing happens before [`start`](Self::start).
+    pub(crate) fn new(
+        mut options: Options,
+        folder: PathBuf,
+        storage: Arc<dyn SecretStorage>,
+        report: impl Fn(AppEvent) + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        let state = State {
+            status: Status::Starting,
+            network: NetworkState::Connecting,
+            running: None,
+            folder: None,
+            opened_invite: options.invite.take(),
+            last_retry: None,
+        };
+        Arc::new(Self {
+            options,
+            folder,
+            storage,
+            report: Box::new(report),
+            paths: Paths::default(),
+            state: Mutex::new(state),
+            changing: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_status(&self, status: Status) {
+        self.state().status = status;
+        (self.report)(AppEvent::Status { status });
+    }
+
+    pub(crate) fn status(&self) -> Status {
+        self.state().status
+    }
+
+    pub(crate) fn network(&self) -> NetworkState {
+        self.state().network
+    }
+
+    fn set_network(&self, network: NetworkState) {
+        let before = std::mem::replace(&mut self.state().network, network);
+        if before != network {
+            (self.report)(AppEvent::Network { network });
+        }
+    }
+
+    /// Opens the profile, or finds out that there is none yet.
+    pub(crate) async fn start(self: &Arc<Self>) {
+        let _changing = self.changing.lock().await;
+        let status = match self.open().await {
+            Ok(true) => return,
+            Ok(false) => Status::New,
+            Err(code) => Status::Failed { code },
+        };
+        self.set_status(status);
+    }
+
+    /// Returns `false` if no profile was created yet.
+    async fn open(self: &Arc<Self>) -> Result<bool, Failure> {
+        let (path, storage) = (self.folder.clone(), self.storage.clone());
+        let opened = spawn_blocking(move || {
+            let folder = Folder::open(path)?;
+            let profile = folder.load(storage.as_ref())?;
+            Ok::<_, Failure>((folder, profile))
+        });
+        let (folder, profile) = opened.await.map_err(|_| Failure::Internal)??;
+        self.state().folder = Some(Arc::new(folder));
+        match profile {
+            Some(profile) => self.run(profile).await.map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    pub(crate) async fn create_profile(self: &Arc<Self>, name: String) -> Result<(), Code> {
+        let _changing = self.changing.lock().await;
+        if self.status() != Status::New {
+            return Err(Failure::Internal.into());
+        }
+        let folder = self.state().folder.clone().ok_or(Failure::Internal)?;
+        let storage = self.storage.clone();
+        let created = spawn_blocking(move || folder.create(storage.as_ref(), &name));
+        let profile = created.await.map_err(|_| Failure::Internal)??;
+        Ok(self.run(profile).await?)
+    }
+
+    async fn run(self: &Arc<Self>, profile: Profile) -> Result<(), Failure> {
+        let config = profile.into_config(self.options.network());
+        let (messenger, events) = Messenger::start(config).await?;
+        let locked = messenger.is_locked();
+        let events = tokio::spawn(self.clone().pass_on(events)).abort_handle();
+        let relay = tokio::spawn(self.clone().watch_relay(messenger.clone())).abort_handle();
+        self.state().running = Some(Running {
+            messenger,
+            tasks: vec![events, relay],
+        });
+        self.set_status(Status::Ready { locked });
+        Ok(())
+    }
+
+    /// Closes everything properly. Afterwards every command fails.
+    pub(crate) async fn stop(&self) {
+        let _changing = self.changing.lock().await;
+        let running = self.state().running.take();
+        if let Some(Running { messenger, tasks }) = running {
+            if timeout(STOP_PATIENCE, messenger.stop()).await.is_err() {
+                eprintln!("the messenger did not stop in time");
+            }
+            for task in tasks {
+                task.abort();
+            }
+        }
+        self.state().folder = None;
+    }
+
+    fn messenger(&self) -> Result<Messenger, Code> {
+        let state = self.state();
+        let running = state.running.as_ref().ok_or(Code::Stopped)?;
+        Ok(running.messenger.clone())
+    }
+
+    async fn pass_on(self: Arc<Self>, mut events: Events) {
+        while let Some(event) = events.next().await {
+            let id = |contact: ProfileId| contact.to_string();
+            let event = match event {
+                Event::ContactsChanged => AppEvent::People,
+                Event::RequestsChanged => AppEvent::Requests,
+                Event::FollowedInvitesChanged => AppEvent::Followed,
+                Event::ConversationChanged { contact } => AppEvent::Conversation {
+                    contact: id(contact),
+                },
+                Event::Presence { contact, online } => AppEvent::Presence {
+                    contact: id(contact),
+                    online,
+                },
+                Event::FileProgress {
+                    contact,
+                    hash,
+                    received,
+                    size,
+                } => AppEvent::Progress {
+                    contact: id(contact),
+                    hash: hash.to_string(),
+                    received,
+                    size,
+                },
+                Event::DeviceConflict { contact } => AppEvent::DeviceConflict {
+                    contact: id(contact),
+                },
+                Event::UnreadableMessage { contact } => AppEvent::Unreadable {
+                    contact: id(contact),
+                },
+                Event::Locked => {
+                    self.set_status(Status::Ready { locked: true });
+                    continue;
+                }
+                Event::StorageFailed { reason } => {
+                    eprintln!("the storage failed: {reason}");
+                    AppEvent::StorageFailed
+                }
+                // Kinds of events that this version does not know.
+                _ => continue,
+            };
+            (self.report)(event);
+        }
+    }
+
+    /// Finds out whether anything stands between this device and the relays.
+    async fn watch_relay(self: Arc<Self>, messenger: Messenger) {
+        if self.options.relays == Relays::None {
+            return self.set_network(NetworkState::None);
+        }
+        // A locked messenger uses no network.
+        while !messenger.is_locked() {
+            if messenger.wait_for_relay(RELAY_PATIENCE).await {
+                let was_unreachable = self.network() == NetworkState::Unreachable;
+                self.set_network(NetworkState::Reachable);
+                if was_unreachable {
+                    // The pauses between attempts have grown in the meantime.
+                    let _ = messenger.retry_now().await;
+                }
+                sleep(RELAY_PAUSE).await;
+            } else if !messenger.is_locked() {
+                self.set_network(NetworkState::Unreachable);
+            }
+        }
+    }
+
+    /// Tries to reach everyone, because the user asked or the network is back.
+    pub(crate) async fn retry_now(&self) -> Result<(), Code> {
+        if self.network() == NetworkState::Unreachable {
+            self.set_network(NetworkState::Connecting);
+        }
+        self.state().last_retry = Some(Instant::now());
+        Ok(self.messenger()?.retry_now().await?)
+    }
+
+    /// The window came to the front, or a phone woke the app.
+    pub(crate) async fn came_to_front(&self) {
+        let is_recent = |last: Instant| last.elapsed() < RETRY_PAUSE;
+        if !self.state().last_retry.is_some_and(is_recent) {
+            // Before the profile is open there is nobody to reach.
+            let _ = self.retry_now().await;
+        }
+    }
+
+    /// Someone opened a link of an invite. The interface asks before it is used.
+    pub(crate) fn open_invite(&self, link: String) {
+        self.state().opened_invite = Some(link);
+        (self.report)(AppEvent::InviteOpened);
+    }
+
+    pub(crate) fn take_opened_invite(&self) -> Option<String> {
+        self.state().opened_invite.take()
+    }
+
+    pub(crate) async fn overview(&self) -> Result<Overview, Code> {
+        let messenger = self.messenger()?;
+        let mut overview = messenger.read(Overview::read).await?;
+        for person in &mut overview.people {
+            person.online = messenger.is_online(&parse_profile(&person.id)?);
+        }
+        Ok(overview)
+    }
+
+    pub(crate) async fn approve_request(&self, id: &str) -> Result<(), Code> {
+        Ok(self
+            .messenger()?
+            .approve_request(parse_profile(id)?)
+            .await?)
+    }
+
+    pub(crate) async fn decline_request(&self, id: &str) -> Result<(), Code> {
+        Ok(self
+            .messenger()?
+            .decline_request(parse_profile(id)?)
+            .await?)
+    }
+
+    pub(crate) async fn forget_followed(&self, id: &str) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        messenger.forget_followed_invite(parse_profile(id)?).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn rename_contact(&self, id: &str, name: String) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        Ok(messenger.rename_contact(parse_profile(id)?, name).await?)
+    }
+
+    pub(crate) async fn block_contact(&self, id: &str) -> Result<(), Code> {
+        Ok(self.messenger()?.block_contact(parse_profile(id)?).await?)
+    }
+
+    pub(crate) async fn unblock_contact(&self, id: &str) -> Result<(), Code> {
+        Ok(self
+            .messenger()?
+            .unblock_contact(parse_profile(id)?)
+            .await?)
+    }
+
+    pub(crate) async fn remove_contact(&self, id: &str) -> Result<(), Code> {
+        Ok(self.messenger()?.remove_contact(parse_profile(id)?).await?)
+    }
+
+    pub(crate) async fn messages(
+        &self,
+        contact: &str,
+        start: PageStartDto,
+        limit: usize,
+    ) -> Result<Vec<MessageDto>, Code> {
+        let contact = parse_profile(contact)?;
+        let read = move |store: &Store| {
+            let messages = store.messages(&contact, start.into(), limit)?.into_iter();
+            messages
+                .map(|message| MessageDto::read(store, message))
+                .collect()
+        };
+        Ok(self.messenger()?.read(read).await?)
+    }
+
+    pub(crate) async fn search(
+        &self,
+        query: String,
+        contact: Option<&str>,
+        before: Option<i64>,
+    ) -> Result<Vec<FoundDto>, Code> {
+        let contact = contact.map(parse_profile).transpose()?;
+        let before = before.map(Position::from_number);
+        let read = move |store: &Store| {
+            let found = store.search(&query, contact.as_ref(), before, FOUND_LEN)?;
+            let found = found.into_iter().map(|message| {
+                Ok(FoundDto {
+                    contact: message.contact.to_string(),
+                    message: MessageDto::read(store, message)?,
+                })
+            });
+            found.collect()
+        };
+        Ok(self.messenger()?.read(read).await?)
+    }
+
+    pub(crate) async fn send(&self, contact: &str, draft: DraftDto) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        let contact = parse_profile(contact)?;
+        let reply_to = draft.reply_to.as_ref();
+        let reply_to = reply_to.map(|to| to.parse(messenger.profile(), contact));
+        let outgoing = Draft {
+            text: draft.text,
+            files: self.paths.outgoing(&draft.files)?,
+            reply_to: reply_to.transpose()?,
+        };
+        messenger.send(contact, outgoing).await?;
+        // Only now, so that the user can try again after a failure.
+        self.paths.forget(&draft.files);
+        Ok(())
+    }
+
+    /// The owner's message with this id.
+    fn own(messenger: &Messenger, id: &str) -> Result<MessageRef, Code> {
+        Ok(MessageRef {
+            author: messenger.profile(),
+            id: parse_message(id)?,
+        })
+    }
+
+    pub(crate) async fn edit(&self, contact: &str, id: &str, text: String) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        let message = Self::own(&messenger, id)?;
+        Ok(messenger
+            .edit(parse_profile(contact)?, message, text)
+            .await?)
+    }
+
+    pub(crate) async fn remove(&self, contact: &str, id: &str) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        let message = Self::own(&messenger, id)?;
+        Ok(messenger.delete(parse_profile(contact)?, message).await?)
+    }
+
+    pub(crate) async fn react(
+        &self,
+        contact: &str,
+        message: &ReferenceDto,
+        reaction: Option<String>,
+    ) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        let contact = parse_profile(contact)?;
+        let message = message.parse(messenger.profile(), contact)?;
+        Ok(messenger.react(contact, message, reaction).await?)
+    }
+
+    pub(crate) async fn mark_read(&self, contact: &str, through: i64) -> Result<(), Code> {
+        let (contact, through) = (parse_profile(contact)?, Position::from_number(through));
+        self.messenger()?.mark_read(contact, through).await?;
+        // The number of unread messages is part of the list of people.
+        (self.report)(AppEvent::People);
+        Ok(())
+    }
+
+    /// Takes files that the user picked or dropped.
+    pub(crate) async fn pick(
+        self: &Arc<Self>,
+        paths: Vec<PathBuf>,
+    ) -> Result<Vec<PickedFile>, Code> {
+        let app = self.clone();
+        // A file may be on a slow network drive.
+        let picked = spawn_blocking(move || app.paths.pick(paths));
+        picked.await.map_err(|_| Failure::Internal)?
+    }
+
+    pub(crate) async fn files_dropped(self: &Arc<Self>, paths: Vec<PathBuf>) {
+        if let Ok(files) = self.pick(paths).await
+            && !files.is_empty()
+        {
+            (self.report)(AppEvent::FilesDropped { files });
+        }
+    }
+
+    pub(crate) fn forget_files(&self, tokens: &[String]) {
+        self.paths.forget(tokens);
+    }
+
+    pub(crate) async fn request_file(
+        &self,
+        contact: &str,
+        message: &str,
+        hash: &str,
+    ) -> Result<(), Code> {
+        let contact = parse_profile(contact)?;
+        // Only files of the contact have to be fetched.
+        let message = MessageRef {
+            author: contact,
+            id: parse_message(message)?,
+        };
+        let messenger = self.messenger()?;
+        Ok(messenger
+            .request_file(contact, message, parse_hash(hash)?)
+            .await?)
+    }
+
+    async fn stored(&self, hash: ContentHash) -> Result<PathBuf, Code> {
+        Ok(self.messenger()?.file_path(hash).await?)
+    }
+
+    /// Copies a stored file to `target`. The returned token shows it in its
+    /// folder.
+    pub(crate) async fn save_file(&self, hash: &str, target: PathBuf) -> Result<String, Code> {
+        let source = self.stored(parse_hash(hash)?).await?;
+        let copied = spawn_blocking(move || files::copy_out(&source, &target).map(|()| target));
+        let copied = copied.await.map_err(|_| Failure::Internal)?;
+        self.paths.add(copied.map_err(|_| Code::Storage)?)
+    }
+
+    pub(crate) fn saved_path(&self, token: &str) -> Result<PathBuf, Code> {
+        self.paths.get(token)
+    }
+
+    pub(crate) async fn picture(&self, hash: &str) -> Option<(&'static str, Vec<u8>)> {
+        let path = self.stored(parse_hash(hash).ok()?).await.ok()?;
+        let read = spawn_blocking(move || files::read_picture(&path));
+        read.await.ok()?.ok()?
+    }
+
+    pub(crate) async fn invites(&self) -> Result<Vec<InviteDto>, Code> {
+        let invites = self.messenger()?.invites().await?;
+        // The newest is the one that the user wants to see again.
+        Ok(invites.iter().rev().map(Into::into).collect())
+    }
+
+    pub(crate) async fn create_invite(&self, kind: InviteKindDto) -> Result<InviteDto, Code> {
+        let invite = self.messenger()?.create_invite(kind.into()).await?;
+        Ok((&invite).into())
+    }
+
+    pub(crate) async fn revoke_invite(&self, link: &str) -> Result<(), Code> {
+        let secret = Invite::parse(link)?.secret().clone();
+        self.messenger()?.revoke_invite(secret).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn read_invite(&self, text: &str) -> Result<ReadInviteDto, Code> {
+        let messenger = self.messenger()?;
+        let invite = Invite::parse(text)?;
+        let issuer = invite.issuer();
+        if issuer == messenger.profile() {
+            return Err(Code::OwnInvite);
+        }
+        let known = messenger.read(move |store| store.contact(&issuer)).await?;
+        let known = known.filter(|contact| contact.state == ContactState::Approved);
+        Ok(ReadInviteDto {
+            issuer: issuer.to_string(),
+            kind: invite.kind().into(),
+            expired: invite.is_expired(now()),
+            known_as: known.map(|contact| contact.name),
+        })
+    }
+
+    pub(crate) async fn follow_invite(&self, text: &str, name: Option<String>) -> Result<(), Code> {
+        let invite = Invite::parse(text)?;
+        Ok(self.messenger()?.follow_invite(invite, name).await?)
+    }
+
+    pub(crate) async fn settings(&self) -> Result<SettingsDto, Code> {
+        let messenger = self.messenger()?;
+        let read = |store: &Store| Ok((store.setting(NAME)?, store.incoming_file_limit()?));
+        let (name, download_limit) = messenger.read(read).await?;
+        Ok(SettingsDto {
+            id: messenger.profile().to_string(),
+            name: String::from_utf8(name.unwrap_or_default()).unwrap_or_default(),
+            download_limit,
+            version: env!("CARGO_PKG_VERSION"),
+            public_relays: self.options.relays == Relays::PublicForDevelopment,
+        })
+    }
+
+    pub(crate) async fn set_name(&self, name: String) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        if messenger.is_locked() {
+            return Err(Error::Locked.into());
+        }
+        // Checks the name before it is stored.
+        messenger.set_name(name.clone())?;
+        Ok(messenger.save_setting(NAME, name.into_bytes()).await?)
+    }
+
+    pub(crate) async fn set_download_limit(&self, bytes: u64) -> Result<(), Code> {
+        Ok(self.messenger()?.set_incoming_file_limit(bytes).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests;

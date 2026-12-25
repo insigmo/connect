@@ -1,0 +1,653 @@
+//! What the interface gets and sends. The other half of this contract is
+//! `src/backend/types.ts`.
+//!
+//! Names and texts of other people pass through unchanged. The interface shows
+//! them as text only.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use connect_core::{
+    contact_request::{ContactRequest, RequestState},
+    content_store::ContentHash,
+    identity::ProfileId,
+    invite::{Invite, InviteKind},
+};
+use connect_store::{
+    Contact, ContactState, FileState, FollowState, FollowedInvite, Message, MessageId, MessageRef,
+    MessageStatus, PageStart, Position, Store, StoreError,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Code, Failure};
+
+/// Longest part of an answered message that is shown, in characters.
+const QUOTE_LEN: usize = 200;
+
+/// Whole seconds since the Unix epoch.
+pub(crate) fn now() -> u64 {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH);
+    elapsed.map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// Lowercase hexadecimal.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        // Writing to a string cannot fail.
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// Reads exactly `N` bytes.
+pub(crate) fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    if text.len() != 2 * N || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = [0; N];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * index..2 * index + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
+pub(crate) fn parse_profile(text: &str) -> Result<ProfileId, Code> {
+    from_hex(text)
+        .and_then(|bytes| ProfileId::from_bytes(bytes).ok())
+        .ok_or(Code::UnknownContact)
+}
+
+pub(crate) fn parse_message(text: &str) -> Result<MessageId, Code> {
+    from_hex(text)
+        .map(MessageId::from_bytes)
+        .ok_or(Code::UnknownMessage)
+}
+
+pub(crate) fn parse_hash(text: &str) -> Result<ContentHash, Code> {
+    from_hex(text)
+        .map(ContentHash::from_bytes)
+        .ok_or(Code::FileUnavailable)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "phase", rename_all = "camelCase")]
+pub(crate) enum Status {
+    Starting,
+    New,
+    Ready { locked: bool },
+    Failed { code: Failure },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum NetworkState {
+    None,
+    Connecting,
+    Reachable,
+    Unreachable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub(crate) enum AppEvent {
+    Status {
+        status: Status,
+    },
+    People,
+    Requests,
+    Followed,
+    Conversation {
+        contact: String,
+    },
+    Presence {
+        contact: String,
+        online: bool,
+    },
+    Progress {
+        contact: String,
+        hash: String,
+        received: u64,
+        size: u64,
+    },
+    DeviceConflict {
+        contact: String,
+    },
+    Unreadable {
+        contact: String,
+    },
+    StorageFailed,
+    Network {
+        network: NetworkState,
+    },
+    InviteOpened,
+    FilesDropped {
+        files: Vec<PickedFile>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PickedFile {
+    pub(crate) token: String,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DeliveryDto {
+    Waiting,
+    Delivered,
+    Read,
+}
+
+impl From<MessageStatus> for DeliveryDto {
+    fn from(status: MessageStatus) -> Self {
+        match status {
+            MessageStatus::Waiting => Self::Waiting,
+            MessageStatus::Delivered => Self::Delivered,
+            MessageStatus::Read => Self::Read,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LastMessageDto {
+    mine: bool,
+    text: String,
+    file_name: Option<String>,
+    deleted: bool,
+    delivery: DeliveryDto,
+    at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersonDto {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) blocked: bool,
+    pub(crate) online: bool,
+    pub(crate) unread: u64,
+    pub(crate) added_at: u64,
+    pub(crate) last: Option<LastMessageDto>,
+}
+
+impl PersonDto {
+    /// Whether the person is online is not in the database.
+    fn read(store: &Store, contact: Contact) -> Result<Self, StoreError> {
+        let last = store
+            .messages(&contact.profile, PageStart::Newest, 1)?
+            .pop();
+        let last = last.map(|message| LastMessageDto {
+            mine: message.reference.author == store.owner(),
+            text: shortened(&message.content.text),
+            file_name: first_file(&message),
+            deleted: message.deleted,
+            delivery: message.status.into(),
+            at: message.stored_at,
+        });
+        Ok(Self {
+            id: contact.profile.to_string(),
+            name: contact.name,
+            blocked: contact.state == ContactState::Blocked,
+            online: false,
+            unread: store.unread_count(&contact.profile)?,
+            added_at: contact.added_at,
+            last,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RequestDto {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) received_at: u64,
+    pub(crate) approved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum FollowStateDto {
+    Asking,
+    Refused,
+    UnknownRelay,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FollowedDto {
+    pub(crate) id: String,
+    pub(crate) name: Option<String>,
+    pub(crate) state: FollowStateDto,
+    pub(crate) followed_at: u64,
+}
+
+impl From<FollowedInvite> for FollowedDto {
+    fn from(followed: FollowedInvite) -> Self {
+        let id = followed.invite.issuer().to_string();
+        Self {
+            // The messenger uses the start of the id until it knows a name.
+            name: Some(followed.name).filter(|name| !id.starts_with(name.as_str())),
+            state: match followed.state {
+                FollowState::Asking => FollowStateDto::Asking,
+                FollowState::Refused => FollowStateDto::Refused,
+                FollowState::UnknownRelay => FollowStateDto::UnknownRelay,
+            },
+            followed_at: followed.followed_at,
+            id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct Overview {
+    pub(crate) people: Vec<PersonDto>,
+    pub(crate) requests: Vec<RequestDto>,
+    pub(crate) followed: Vec<FollowedDto>,
+}
+
+impl Overview {
+    pub(crate) fn read(store: &Store) -> Result<Self, StoreError> {
+        let contacts = store.contacts()?;
+        let requests = store.contact_requests()?;
+        let is_open = |request: &&ContactRequest| match request.state() {
+            RequestState::Waiting => true,
+            // It becomes a contact when the person asks the next time.
+            RequestState::Approved => contacts.iter().all(|c| c.profile != request.profile()),
+            RequestState::Declined => false,
+        };
+        let requests = requests.requests().iter().filter(is_open);
+        let requests = requests.map(|request| RequestDto {
+            id: request.profile().to_string(),
+            name: request.name().to_owned(),
+            received_at: request.received_at(),
+            approved: request.state() == RequestState::Approved,
+        });
+        let requests = requests.collect();
+        let followed = store.followed_invites(now())?;
+        Ok(Self {
+            requests,
+            followed: followed.into_iter().map(Into::into).collect(),
+            people: contacts
+                .into_iter()
+                .filter(|contact| contact.state != ContactState::Request)
+                .map(|contact| PersonDto::read(store, contact))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+/// Names a message within one conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ReferenceDto {
+    pub(crate) mine: bool,
+    pub(crate) id: String,
+}
+
+impl ReferenceDto {
+    fn new(owner: ProfileId, reference: MessageRef) -> Self {
+        Self {
+            mine: reference.author == owner,
+            id: hex(reference.id.as_bytes()),
+        }
+    }
+
+    pub(crate) fn parse(&self, owner: ProfileId, contact: ProfileId) -> Result<MessageRef, Code> {
+        Ok(MessageRef {
+            author: if self.mine { owner } else { contact },
+            id: parse_message(&self.id)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum QuoteState {
+    Known,
+    Deleted,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuoteDto {
+    #[serde(flatten)]
+    reference: ReferenceDto,
+    state: QuoteState,
+    text: String,
+    file_name: Option<String>,
+    position: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum FileStateDto {
+    Present,
+    Wanted,
+    TooLarge,
+    Unavailable,
+}
+
+impl From<FileState> for FileStateDto {
+    fn from(state: FileState) -> Self {
+        match state {
+            FileState::Available => Self::Present,
+            FileState::Waiting => Self::Wanted,
+            FileState::TooLarge => Self::TooLarge,
+            FileState::Failed => Self::Unavailable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct FileDto {
+    pub(crate) hash: String,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) state: FileStateDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ReactionDto {
+    mine: bool,
+    reaction: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MessageDto {
+    #[serde(flatten)]
+    pub(crate) reference: ReferenceDto,
+    pub(crate) position: i64,
+    pub(crate) text: String,
+    pub(crate) sent_at: u64,
+    pub(crate) stored_at: u64,
+    pub(crate) edited: bool,
+    pub(crate) deleted: bool,
+    pub(crate) delivery: DeliveryDto,
+    pub(crate) reply_to: Option<QuoteDto>,
+    pub(crate) reactions: Vec<ReactionDto>,
+    pub(crate) files: Vec<FileDto>,
+}
+
+impl MessageDto {
+    pub(crate) fn read(store: &Store, message: Message) -> Result<Self, StoreError> {
+        let owner = store.owner();
+        let reply_to = match message.content.reply_to {
+            Some(reference) => Some(quote(store, &message.contact, reference)?),
+            None => None,
+        };
+        let files = message
+            .content
+            .attachments
+            .into_iter()
+            .zip(message.file_states);
+        Ok(Self {
+            reference: ReferenceDto::new(owner, message.reference),
+            position: message.position.number(),
+            text: message.content.text,
+            sent_at: message.sent_at,
+            stored_at: message.stored_at,
+            edited: message.edited,
+            deleted: message.deleted,
+            delivery: message.status.into(),
+            reply_to,
+            reactions: message
+                .reactions
+                .into_iter()
+                .map(|given| ReactionDto {
+                    mine: given.author == owner,
+                    reaction: given.reaction,
+                })
+                .collect(),
+            files: files
+                .map(|(file, state)| FileDto {
+                    hash: file.hash.to_string(),
+                    name: file.file_name,
+                    size: file.size,
+                    state: state.into(),
+                })
+                .collect(),
+        })
+    }
+}
+
+/// The start of an answered message.
+fn quote(store: &Store, contact: &ProfileId, target: MessageRef) -> Result<QuoteDto, StoreError> {
+    let reference = ReferenceDto::new(store.owner(), target);
+    Ok(match store.message(contact, target)? {
+        Some(message) => QuoteDto {
+            reference,
+            state: if message.deleted {
+                QuoteState::Deleted
+            } else {
+                QuoteState::Known
+            },
+            text: shortened(&message.content.text),
+            file_name: first_file(&message),
+            position: Some(message.position.number()),
+        },
+        None => QuoteDto {
+            reference,
+            state: QuoteState::Unknown,
+            text: String::new(),
+            file_name: None,
+            position: None,
+        },
+    })
+}
+
+fn first_file(message: &Message) -> Option<String> {
+    let first = message.content.attachments.first();
+    first.map(|file| file.file_name.clone())
+}
+
+fn shortened(text: &str) -> String {
+    text.chars().take(QUOTE_LEN).collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "from", rename_all = "camelCase")]
+pub(crate) enum PageStartDto {
+    Newest,
+    Before { position: i64 },
+    After { position: i64 },
+}
+
+impl From<PageStartDto> for PageStart {
+    fn from(start: PageStartDto) -> Self {
+        match start {
+            PageStartDto::Newest => Self::Newest,
+            PageStartDto::Before { position } => Self::Before(Position::from_number(position)),
+            PageStartDto::After { position } => Self::After(Position::from_number(position)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct FoundDto {
+    pub(crate) contact: String,
+    pub(crate) message: MessageDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DraftDto {
+    pub(crate) text: String,
+    pub(crate) files: Vec<String>,
+    pub(crate) reply_to: Option<ReferenceDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum InviteKindDto {
+    OneTime,
+    Permanent,
+}
+
+impl From<InviteKind> for InviteKindDto {
+    fn from(kind: InviteKind) -> Self {
+        match kind {
+            InviteKind::OneTime => Self::OneTime,
+            InviteKind::Permanent => Self::Permanent,
+        }
+    }
+}
+
+impl From<InviteKindDto> for InviteKind {
+    fn from(kind: InviteKindDto) -> Self {
+        match kind {
+            InviteKindDto::OneTime => Self::OneTime,
+            InviteKindDto::Permanent => Self::Permanent,
+        }
+    }
+}
+
+/// The owner's invite. Its link holds a secret, which is there to be shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InviteDto {
+    pub(crate) link: String,
+    pub(crate) kind: InviteKindDto,
+    pub(crate) expires_at: Option<u64>,
+}
+
+impl From<&Invite> for InviteDto {
+    fn from(invite: &Invite) -> Self {
+        Self {
+            link: invite.to_link(),
+            kind: invite.kind().into(),
+            expires_at: invite.expires_at(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReadInviteDto {
+    pub(crate) issuer: String,
+    pub(crate) kind: InviteKindDto,
+    pub(crate) expired: bool,
+    pub(crate) known_as: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SettingsDto {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) download_limit: u64,
+    pub(crate) version: &'static str,
+    pub(crate) public_relays: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{from_value, json, to_value};
+
+    use super::*;
+
+    #[test]
+    fn hexadecimal_text_is_read_strictly() {
+        assert_eq!(hex(&[0, 0xAB]), "00ab");
+        assert_eq!(from_hex("00ab"), Some([0, 0xAB]));
+        for bad in ["", "00a", "00abc", "0gab", "+0ab", "ёab"] {
+            assert_eq!(from_hex::<2>(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn events_and_states_have_the_shape_that_the_interface_expects() {
+        let status = |status| to_value(status).unwrap();
+        assert_eq!(status(Status::New), json!({ "phase": "new" }));
+        let ready = json!({ "phase": "ready", "locked": true });
+        assert_eq!(status(Status::Ready { locked: true }), ready);
+        let code = Failure::KeysMissing;
+        let failed = json!({ "phase": "failed", "code": "keysMissing" });
+        assert_eq!(status(Status::Failed { code }), failed);
+
+        let event = |event: AppEvent| to_value(event).unwrap();
+        assert_eq!(
+            event(AppEvent::StorageFailed),
+            json!({ "type": "storageFailed" })
+        );
+        let network = NetworkState::Unreachable;
+        let expected = json!({ "type": "network", "network": "unreachable" });
+        assert_eq!(event(AppEvent::Network { network }), expected);
+        let status = Status::New;
+        let expected = json!({ "type": "status", "status": { "phase": "new" } });
+        assert_eq!(event(AppEvent::Status { status }), expected);
+    }
+
+    #[test]
+    fn a_message_has_the_shape_that_the_interface_expects() {
+        let reference = ReferenceDto {
+            mine: true,
+            id: "01".into(),
+        };
+        let message = MessageDto {
+            reference: reference.clone(),
+            position: 7,
+            text: "text".into(),
+            sent_at: 1,
+            stored_at: 2,
+            edited: false,
+            deleted: false,
+            delivery: DeliveryDto::Waiting,
+            reply_to: Some(QuoteDto {
+                reference,
+                state: QuoteState::Known,
+                text: "quote".into(),
+                file_name: None,
+                position: Some(3),
+            }),
+            reactions: vec![ReactionDto {
+                mine: false,
+                reaction: "+".into(),
+            }],
+            files: vec![FileDto {
+                hash: "h".into(),
+                name: "n".into(),
+                size: 5,
+                state: FileStateDto::TooLarge,
+            }],
+        };
+        let expected = json!({
+            "mine": true, "id": "01", "position": 7, "text": "text", "sentAt": 1, "storedAt": 2,
+            "edited": false, "deleted": false, "delivery": "waiting",
+            "replyTo": {
+                "mine": true, "id": "01", "state": "known", "text": "quote",
+                "fileName": null, "position": 3,
+            },
+            "reactions": [{ "mine": false, "reaction": "+" }],
+            "files": [{ "hash": "h", "name": "n", "size": 5, "state": "tooLarge" }],
+        });
+        assert_eq!(to_value(message).unwrap(), expected);
+    }
+
+    #[test]
+    fn what_the_interface_sends_is_understood() {
+        let start: PageStartDto = from_value(json!({ "from": "newest" })).unwrap();
+        assert_eq!(start, PageStartDto::Newest);
+        let start = from_value(json!({ "from": "before", "position": 5 })).unwrap();
+        assert_eq!(
+            PageStart::from(start),
+            PageStart::Before(Position::from_number(5))
+        );
+
+        let draft =
+            json!({ "text": "t", "files": ["f"], "replyTo": { "mine": false, "id": "02" } });
+        let draft: DraftDto = from_value(draft).unwrap();
+        let reply_to = ReferenceDto {
+            mine: false,
+            id: "02".into(),
+        };
+        assert_eq!(draft.reply_to, Some(reply_to));
+        let kind: InviteKindDto = from_value(json!("oneTime")).unwrap();
+        assert_eq!(kind, InviteKindDto::OneTime);
+    }
+}
