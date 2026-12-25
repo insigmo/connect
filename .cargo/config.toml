@@ -1,0 +1,4 @@
+# Makes the bundled SQLCipher use AWS-LC, see crates/store/src/lib.rs. Cargo
+# reads this file only when it is started inside the repository.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLCIPHER_CRYPTO_CUSTOM=aws_lc_sqlcipher_setup -DSQLITE_EXTRA_INIT_MUTEXED=sqlcipher_extra_init"
