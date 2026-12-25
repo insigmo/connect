@@ -47,6 +47,27 @@ fn encryption_uses_the_intended_cipher_library() {
     assert_eq!(ask("cipher_hmac_algorithm"), "HMAC_SHA512");
 }
 
+/// The file was written by the unmodified `SQLCipher` 4.6.1 of Debian 13, which
+/// uses OpenSSL: `sqlcipher_export` into a new database with the raw key.
+#[test]
+fn a_file_from_standard_sqlcipher_can_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    fs::write(&path, include_bytes!("standard-sqlcipher.db")).unwrap();
+    let wrong = DatabaseKey::from_bytes(&[1; 32]);
+    let error = Store::open(&path, &wrong, profile(1)).unwrap_err();
+    assert!(matches!(error, StoreError::WrongKeyOrDamaged), "{error:?}");
+
+    let store = open(&path, 1);
+    store.check_integrity().unwrap();
+    let found = store.search("ПРОЧИТАНО", None, None, 10).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].content.text,
+        "Written by standard SQLCipher, прочитано здесь"
+    );
+}
+
 #[test]
 fn stored_data_survives_reopening() {
     let (mut alice, _) = alice_and_bob();

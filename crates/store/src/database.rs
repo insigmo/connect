@@ -16,6 +16,9 @@ use crate::{StoreError, schema};
 
 const OWNER: &str = "owner";
 
+/// The name under which `SQLCipher` knows AWS-LC.
+const CIPHER_PROVIDER: &str = "aws-lc";
+
 /// The key that encrypts the database.
 ///
 /// It is used without any strengthening, so it has to be random, never a
@@ -204,15 +207,19 @@ pub(crate) fn connect(
     let conn = Connection::open_with_flags(path, flags)?;
     conn.busy_timeout(Duration::from_secs(1))?;
 
-    // Plain SQLite ignores the key without any error, so ask first.
-    conn.query_row("PRAGMA cipher_version", [], |row| row.get::<_, String>(0))
-        .map_err(|_| StoreError::EncryptionUnavailable)?;
     // Its messages would go to the system log; callers get typed errors.
     conn.execute_batch("PRAGMA cipher_log_level = NONE")?;
     // An error of this statement could quote the key, so it is not passed on.
     conn.execute_batch(&key_statement(key))
         .map_err(|_| StoreError::EncryptionUnavailable)?;
-    Ok(conn)
+    // Plain SQLite ignores the key without any error and does not know this
+    // setting. Nothing has been written yet.
+    let provider = conn.query_row("PRAGMA cipher_provider", [], |row| row.get::<_, String>(0));
+    if provider.is_ok_and(|name| name == CIPHER_PROVIDER) {
+        Ok(conn)
+    } else {
+        Err(StoreError::EncryptionUnavailable)
+    }
 }
 
 /// Settings that last as long as the connection.

@@ -44,8 +44,12 @@
 //!   MIT, BSD-3-Clause). All may be combined with MPL-2.0 code.
 //!
 //! `SQLCipher` learns about AWS-LC through the variable `LIBSQLITE3_FLAGS`,
-//! which has to be set for the build. A build without it fails. Opening a
-//! database also fails if encryption is missing.
+//! which `.cargo/config.toml` sets for every build started inside the
+//! repository. A build without it fails. Should a program without encryption
+//! come about in another way, creating and opening a database fail with
+//! [`StoreError::EncryptionUnavailable`] before anything is written.
+//!
+//! The file format is that of standard `SQLCipher` 4 with a raw key.
 //!
 //! # Files
 //!

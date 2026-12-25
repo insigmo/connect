@@ -11,8 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# Must match the SQLCipher that rusqlite bundles; its build script checks that.
-aws-lc-sqlcipher = { version = "0.1.3", features = ["prebuilt-nasm"] }
+# Every cryptographic operation goes through this crate, so read its changes
+# before an update. It must match the SQLCipher that rusqlite bundles.
+aws-lc-sqlcipher = { version = "=0.1.3", features = ["prebuilt-nasm"] }
 blake3 = "1.8.9"
 connect-core = { path = "../core" }
 getrandom = "0.4.4"
