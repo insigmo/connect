@@ -3,6 +3,11 @@
 //! A [`ProfileKey`] identifies a person and moves with them to a new phone. A
 //! [`NodeId`] identifies one device and never leaves it. A [`DeviceRecord`],
 //! signed by the profile key, says which device the profile is on now.
+//!
+//! An [`InviteAddress`] is a second address, used only with strangers. An
+//! [`InviteAddressProof`], also signed by the profile key, says whose it is. The
+//! two addresses have different types, so that one is not given out in place of
+//! the other.
 
 use std::{cmp::Ordering, fmt};
 
@@ -89,6 +94,13 @@ public_key_type! {
     /// Public key of one device, created at installation. The secret half is
     /// owned by the network layer and never passes through this crate.
     NodeId
+}
+
+public_key_type! {
+    /// Public key at which a profile talks to strangers, before either side has
+    /// approved the other. It has a key pair of its own and says nothing about
+    /// the [`NodeId`] of the device behind it.
+    InviteAddress
 }
 
 impl ProfileId {
@@ -307,5 +319,81 @@ impl DeviceRecord {
 impl fmt::Debug for DeviceRecord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("DeviceRecord").field(self.0.body()).finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct InviteAddressBody {
+    profile: ProfileId,
+    address: InviteAddress,
+}
+
+impl SignedBody for InviteAddressBody {
+    const DOMAIN: &'static str = "connect/invite-address";
+    const VERSION: u8 = 1;
+    const MAX_LEN: usize = 160;
+
+    fn signer(&self) -> ProfileId {
+        self.profile
+    }
+}
+
+/// A profile's signed statement "this invite address is mine".
+///
+/// It is not a [`DeviceRecord`] and cannot be turned into one: it has no
+/// generation, replaces nothing and does not name a device. A profile may sign
+/// it for several addresses, and all of them stay valid.
+///
+/// A value of this type always carries a valid signature. Anyone who received
+/// one can show it to others, so it proves something about a peer only if that
+/// peer also proves to hold the key of [`address`](Self::address).
+#[derive(Clone, PartialEq, Eq)]
+pub struct InviteAddressProof(Signed<InviteAddressBody>);
+
+impl InviteAddressProof {
+    /// Signs the statement.
+    #[must_use]
+    pub fn issue(key: &ProfileKey, address: InviteAddress) -> Self {
+        let body = InviteAddressBody {
+            profile: key.public(),
+            address,
+        };
+        Self(Signed::sign(key, body))
+    }
+
+    /// Bytes to send or store.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        self.0.encode()
+    }
+
+    /// Reads and verifies a statement from untrusted bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError`] for oversized, malformed or unsupported input
+    /// and for a signature that does not match.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        Signed::decode(bytes).map(Self)
+    }
+
+    /// The profile that signed the statement.
+    #[must_use]
+    pub fn profile(&self) -> ProfileId {
+        self.0.body().profile
+    }
+
+    /// The address that belongs to the profile.
+    #[must_use]
+    pub fn address(&self) -> InviteAddress {
+        self.0.body().address
+    }
+}
+
+impl fmt::Debug for InviteAddressProof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("InviteAddressProof")
+            .field(self.0.body())
+            .finish()
     }
 }

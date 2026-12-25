@@ -41,6 +41,24 @@ pub enum Relays {
     PublicForDevelopment,
 }
 
+impl Relays {
+    pub(crate) fn into_mode(self) -> RelayMode {
+        match self {
+            Self::None => RelayMode::Disabled,
+            Self::Urls(urls) => RelayMode::custom(urls),
+            Self::PublicForDevelopment => RelayMode::Default,
+        }
+    }
+}
+
+/// Without IP transports iroh opens no UDP socket, and it neither looks for this
+/// device's IP addresses nor has any to offer to a peer.
+pub(crate) fn relay_only(builder: Builder) -> Builder {
+    builder
+        .clear_ip_transports()
+        .portmapper_config(PortmapperConfig::Disabled)
+}
+
 /// Which paths a connection may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paths {
@@ -87,7 +105,10 @@ pub enum BindError {
     /// The device record names another device than the key does.
     #[error("the device record was issued for another device")]
     WrongRecord,
-    /// [`Paths::RelayOnly`] was combined with no relays.
+    /// The invite address proof names another address than the key does.
+    #[error("the proof was issued for another invite address")]
+    WrongProof,
+    /// [`Paths::RelayOnly`] or an invite endpoint was combined with no relays.
     #[error("relay-only paths need at least one relay")]
     NoRelays,
     /// The network could not be set up, for example because a port is taken.
@@ -205,11 +226,7 @@ impl Endpoint {
         if record.node() != node {
             return Err(BindError::WrongRecord);
         }
-        let relay_mode = match config.relays {
-            Relays::None => RelayMode::Disabled,
-            Relays::Urls(urls) => RelayMode::custom(urls),
-            Relays::PublicForDevelopment => RelayMode::Default,
-        };
+        let relay_mode = config.relays.into_mode();
         let has_relays = !relay_mode.relay_map().is_empty();
 
         let mut builder = iroh::Endpoint::builder(presets::Minimal)
@@ -221,9 +238,7 @@ impl Endpoint {
             if !has_relays {
                 return Err(BindError::NoRelays);
             }
-            builder = builder
-                .clear_ip_transports()
-                .portmapper_config(PortmapperConfig::Disabled);
+            builder = relay_only(builder);
         } else if !config.bind.is_empty() {
             if config.bind.iter().all(|addr| addr.ip().is_loopback()) {
                 builder = builder.portmapper_config(PortmapperConfig::Disabled);

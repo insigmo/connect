@@ -2,7 +2,10 @@
 
 use connect_core::{
     DecodeError,
-    identity::{DeviceRecord, NodeId, ProfileId, ProfileKey, RecordDecision, SuccessorError},
+    identity::{
+        DeviceRecord, InviteAddress, InviteAddressProof, NodeId, ProfileId, ProfileKey,
+        RecordDecision, SuccessorError,
+    },
 };
 use proptest::prelude::*;
 
@@ -163,6 +166,51 @@ fn successor_replaces_its_predecessor() {
     assert_eq!(
         last.successor(&key(1), node(3), 200),
         Err(SuccessorError::GenerationExhausted)
+    );
+}
+
+fn invite_address(seed: u8) -> InviteAddress {
+    InviteAddress::from_bytes(*key(seed).public().as_bytes()).unwrap()
+}
+
+#[test]
+fn invite_address_proof_round_trips_and_rejects_any_change() {
+    let proof = InviteAddressProof::issue(&key(1), invite_address(2));
+    let bytes = proof.encode();
+    let decoded = InviteAddressProof::decode(&bytes).unwrap();
+    assert_eq!(decoded, proof);
+    assert_eq!(decoded.profile(), key(1).public());
+    assert_eq!(decoded.address(), invite_address(2));
+
+    for index in 0..bytes.len() {
+        assert!(InviteAddressProof::decode(&bytes[..index]).is_err());
+        let mut tampered = bytes.clone();
+        tampered[index] ^= 1;
+        assert!(InviteAddressProof::decode(&tampered).is_err(), "{index}");
+    }
+    assert!(InviteAddressProof::decode(&[&bytes[..], &[0][..]].concat()).is_err());
+}
+
+#[test]
+fn device_record_and_invite_address_proof_do_not_replace_each_other() {
+    let record = DeviceRecord::issue(&key(1), node(2), 0, 0).encode();
+    let proof = InviteAddressProof::issue(&key(1), invite_address(2)).encode();
+    assert!(InviteAddressProof::decode(&record).is_err());
+    assert!(DeviceRecord::decode(&proof).is_err());
+
+    // Even rebuilt into the layout of the other object, the signature is
+    // worthless. Generation and time are one zero byte each, after the keys.
+    let (keys, signature) = proof.split_at(65);
+    let as_record = [keys, &[0, 0][..], signature].concat();
+    assert_eq!(as_record.len(), record.len());
+    assert_eq!(
+        DeviceRecord::decode(&as_record),
+        Err(DecodeError::BadSignature)
+    );
+    let as_proof = [&record[..65], &record[67..]].concat();
+    assert_eq!(
+        InviteAddressProof::decode(&as_proof),
+        Err(DecodeError::BadSignature)
     );
 }
 

@@ -3,6 +3,9 @@
 //! An [`Invite`] is a bearer token: whoever reads the link can present its
 //! secret. The signature shows who issued it, not who may use it. The issuer
 //! keeps an [`InviteBook`] and decides there whether a secret is still good.
+//!
+//! An invite may be read by anyone, so it names the issuer's [`InviteAddress`]
+//! and never a device or an IP address.
 
 use std::fmt;
 
@@ -14,14 +17,14 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::{
     DecodeError, RandomError, envelope,
     envelope::{Signed, SignedBody},
-    identity::{NodeId, ProfileId, ProfileKey},
+    identity::{InviteAddress, ProfileId, ProfileKey},
 };
 
 /// How long a one-time invite lives: 24 hours, in seconds.
 pub const ONE_TIME_LIFETIME_SECS: u64 = 24 * 60 * 60;
 
-/// Longest address hint, in bytes.
-pub const MAX_ADDRESS_HINT_LEN: usize = 255;
+/// Longest relay hint, in bytes.
+pub const MAX_RELAY_HINT_LEN: usize = 255;
 
 /// Longest invite text or link that [`Invite::parse`] looks at, in bytes.
 pub const MAX_INVITE_TEXT_LEN: usize = 640;
@@ -76,8 +79,8 @@ pub enum InviteKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct InviteBody {
     issuer: ProfileId,
-    node: NodeId,
-    address_hint: Option<String>,
+    address: InviteAddress,
+    relay_hint: Option<String>,
     secret: InviteSecret,
     kind: InviteKind,
     expires_at: Option<u64>,
@@ -85,7 +88,8 @@ struct InviteBody {
 
 impl SignedBody for InviteBody {
     const DOMAIN: &'static str = "connect/invite";
-    const VERSION: u8 = 1;
+    // Version 1 named the device instead of the invite address.
+    const VERSION: u8 = 2;
     const MAX_LEN: usize = 465;
 
     fn signer(&self) -> ProfileId {
@@ -93,21 +97,21 @@ impl SignedBody for InviteBody {
     }
 
     fn is_well_formed(&self) -> bool {
-        self.address_hint.as_deref().is_none_or(hint_is_valid)
+        self.relay_hint.as_deref().is_none_or(hint_is_valid)
             && (self.kind == InviteKind::Permanent || self.expires_at.is_some())
     }
 }
 
 fn hint_is_valid(hint: &str) -> bool {
-    !hint.is_empty() && hint.len() <= MAX_ADDRESS_HINT_LEN && !hint.chars().any(char::is_control)
+    !hint.is_empty() && hint.len() <= MAX_RELAY_HINT_LEN && !hint.chars().any(char::is_control)
 }
 
 /// Why an invite could not be created.
 #[derive(Debug, thiserror::Error)]
 pub enum CreateInviteError {
     /// The hint is empty, too long or contains control characters.
-    #[error("address hint must be 1 to {MAX_ADDRESS_HINT_LEN} bytes without control characters")]
-    InvalidAddressHint,
+    #[error("relay hint must be 1 to {MAX_RELAY_HINT_LEN} bytes without control characters")]
+    InvalidRelayHint,
     /// No secure random bytes were available.
     #[error(transparent)]
     Random(#[from] RandomError),
@@ -115,8 +119,9 @@ pub enum CreateInviteError {
 
 /// Everything a new contact needs to reach the issuer and be let in.
 ///
-/// The signature of a value of this type is always valid. The node id and hint
-/// are what the issuer knew at the time and may be out of date.
+/// The signature of a value of this type is always valid, so the issuer did name
+/// this address. The address and hint are what the issuer used at the time and
+/// may be out of date.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Invite(Signed<InviteBody>);
 
@@ -131,12 +136,12 @@ impl Invite {
     /// source.
     pub fn one_time(
         key: &ProfileKey,
-        node: NodeId,
-        address_hint: Option<String>,
+        address: InviteAddress,
+        relay_hint: Option<String>,
         now: u64,
     ) -> Result<Self, CreateInviteError> {
         let expires_at = Some(now.saturating_add(ONE_TIME_LIFETIME_SECS));
-        Self::create(key, node, address_hint, InviteKind::OneTime, expires_at)
+        Self::create(key, address, relay_hint, InviteKind::OneTime, expires_at)
     }
 
     /// Creates an invite for repeated use, valid until revoked and, if
@@ -149,27 +154,27 @@ impl Invite {
     /// source.
     pub fn permanent(
         key: &ProfileKey,
-        node: NodeId,
-        address_hint: Option<String>,
+        address: InviteAddress,
+        relay_hint: Option<String>,
         expires_at: Option<u64>,
     ) -> Result<Self, CreateInviteError> {
-        Self::create(key, node, address_hint, InviteKind::Permanent, expires_at)
+        Self::create(key, address, relay_hint, InviteKind::Permanent, expires_at)
     }
 
     fn create(
         key: &ProfileKey,
-        node: NodeId,
-        address_hint: Option<String>,
+        address: InviteAddress,
+        relay_hint: Option<String>,
         kind: InviteKind,
         expires_at: Option<u64>,
     ) -> Result<Self, CreateInviteError> {
-        if !address_hint.as_deref().is_none_or(hint_is_valid) {
-            return Err(CreateInviteError::InvalidAddressHint);
+        if !relay_hint.as_deref().is_none_or(hint_is_valid) {
+            return Err(CreateInviteError::InvalidRelayHint);
         }
         let body = InviteBody {
             issuer: key.public(),
-            node,
-            address_hint,
+            address,
+            relay_hint,
             secret: InviteSecret(*crate::random_bytes()?),
             kind,
             expires_at,
@@ -230,17 +235,18 @@ impl Invite {
         self.0.body().issuer
     }
 
-    /// The issuer's device when the invite was made.
+    /// Where the issuer receives strangers.
     #[must_use]
-    pub fn node(&self) -> NodeId {
-        self.0.body().node
+    pub fn address(&self) -> InviteAddress {
+        self.0.body().address
     }
 
-    /// Where to try first. Free text chosen by the issuer: validate it before
-    /// connecting anywhere.
+    /// The relay at which the issuer can be reached. Free text chosen by the
+    /// issuer: whoever runs that relay sees the IP address of everyone who
+    /// connects to it, so use it only if it is trusted for another reason.
     #[must_use]
-    pub fn address_hint(&self) -> Option<&str> {
-        self.0.body().address_hint.as_deref()
+    pub fn relay_hint(&self) -> Option<&str> {
+        self.0.body().relay_hint.as_deref()
     }
 
     /// The secret to present to the issuer.
@@ -314,6 +320,7 @@ enum InviteState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct BookEntry {
     secret: InviteSecret,
+    address: InviteAddress,
     kind: InviteKind,
     expires_at: Option<u64>,
     state: InviteState,
@@ -331,7 +338,8 @@ pub struct InviteBook {
     entries: Vec<BookEntry>,
 }
 
-const BOOK_VERSION: u8 = 1;
+// Version 1 did not store the address of an invite.
+const BOOK_VERSION: u8 = 2;
 
 impl InviteBook {
     /// An empty book for invites issued by `issuer`.
@@ -341,6 +349,12 @@ impl InviteBook {
             issuer,
             entries: Vec::new(),
         }
+    }
+
+    /// The profile whose invites are in the book.
+    #[must_use]
+    pub fn issuer(&self) -> ProfileId {
+        self.issuer
     }
 
     /// Makes an invite acceptable.
@@ -358,6 +372,7 @@ impl InviteBook {
         }
         self.entries.push(BookEntry {
             secret: invite.secret().clone(),
+            address: invite.address(),
             kind: invite.kind(),
             expires_at: invite.expires_at(),
             state: InviteState::Active,
@@ -406,6 +421,20 @@ impl InviteBook {
             entry.state = InviteState::Revoked;
         }
         true
+    }
+
+    /// Revokes every invite that names another address than `current`, and
+    /// returns how many were still active. Call it after the invite address has
+    /// changed: nobody can reach the issuer with those invites any more.
+    pub fn revoke_other_addresses(&mut self, current: InviteAddress) -> usize {
+        let mut revoked = 0;
+        for entry in &mut self.entries {
+            if entry.address != current && entry.state == InviteState::Active {
+                entry.state = InviteState::Revoked;
+                revoked += 1;
+            }
+        }
+        revoked
     }
 
     /// Drops invites that are past their time, so the book does not grow

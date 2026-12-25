@@ -26,17 +26,24 @@
 //!
 //! Devices that are allowed to connect directly tell each other their IP
 //! addresses as soon as they are connected, before the caller has seen the
-//! profile. To hide them from a stranger, use [`Paths::RelayOnly`]. Relay
-//! operators see the IP address, the time and the traffic volume, not the
-//! contents.
+//! profile. Relay operators see the IP address, the time and the traffic volume,
+//! not the contents.
+//!
+//! So a stranger must not learn the [`NodeId`](connect_core::identity::NodeId)
+//! of a device. Strangers meet at an [`InviteEndpoint`] instead, which has a key
+//! of its own and uses only relays. See its documentation for what each side
+//! learns and when.
 //!
 //! This crate publishes nothing: the caller passes a [`PeerAddress`] around.
 
 mod address;
 mod connection;
 mod endpoint;
+mod invite_endpoint;
 mod key;
 
+#[cfg(test)]
+mod invite_tests;
 #[cfg(test)]
 mod tests;
 
@@ -47,9 +54,17 @@ pub use connection::{
     PathKind,
 };
 pub use endpoint::{BindError, Config, ConnectError, Endpoint, Incoming, Paths, Relays};
+pub use invite_endpoint::{
+    Answer, ContactError, IncomingRequest, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS,
+    ReceivedRequest,
+};
 pub use iroh::RelayUrl;
-pub use key::DeviceKey;
+pub use key::{DeviceKey, InviteKey};
 
 /// Protocol name sent in the TLS handshake. The number changes with every
 /// incompatible change, so that different versions refuse each other cleanly.
 pub const ALPN: &[u8] = b"connect/1";
+
+/// Protocol name of contact requests, which are made only at an
+/// [`InviteEndpoint`]. Its number changes independently of [`ALPN`].
+pub const INVITE_ALPN: &[u8] = b"connect-invite/1";

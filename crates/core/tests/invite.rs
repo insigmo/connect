@@ -2,10 +2,10 @@
 
 use connect_core::{
     DecodeError,
-    identity::{NodeId, ProfileKey},
+    identity::{InviteAddress, ProfileKey},
     invite::{
         CreateInviteError, Invite, InviteBook, InviteKind, InviteRefusal, InviteSecret,
-        MAX_ADDRESS_HINT_LEN, MAX_INVITE_TEXT_LEN, ONE_TIME_LIFETIME_SECS, RegisterError,
+        MAX_INVITE_TEXT_LEN, MAX_RELAY_HINT_LEN, ONE_TIME_LIFETIME_SECS, RegisterError,
     },
 };
 use proptest::prelude::*;
@@ -16,16 +16,22 @@ fn key(seed: u8) -> ProfileKey {
     ProfileKey::from_secret_bytes(&[seed; 32])
 }
 
-fn node() -> NodeId {
-    NodeId::from_bytes(*key(200).public().as_bytes()).unwrap()
+fn address() -> InviteAddress {
+    InviteAddress::from_bytes(*key(200).public().as_bytes()).unwrap()
 }
 
 fn one_time() -> Invite {
-    Invite::one_time(&key(1), node(), Some("192.0.2.1:4433".into()), NOW).unwrap()
+    Invite::one_time(
+        &key(1),
+        address(),
+        Some("https://relay.example".into()),
+        NOW,
+    )
+    .unwrap()
 }
 
 fn permanent() -> Invite {
-    Invite::permanent(&key(1), node(), None, None).unwrap()
+    Invite::permanent(&key(1), address(), None, None).unwrap()
 }
 
 fn book_with(invites: &[&Invite]) -> InviteBook {
@@ -54,8 +60,8 @@ fn invite_round_trips_as_text_and_link() {
     }
     let decoded = Invite::parse(&one_time().to_link()).unwrap();
     assert_eq!(decoded.issuer(), key(1).public());
-    assert_eq!(decoded.node(), node());
-    assert_eq!(decoded.address_hint(), Some("192.0.2.1:4433"));
+    assert_eq!(decoded.address(), address());
+    assert_eq!(decoded.relay_hint(), Some("https://relay.example"));
     assert_eq!(decoded.kind(), InviteKind::OneTime);
 }
 
@@ -109,19 +115,19 @@ fn foreign_and_oversized_text_is_rejected() {
 }
 
 #[test]
-fn address_hint_is_limited() {
-    let longest = "h".repeat(MAX_ADDRESS_HINT_LEN);
-    let invite = Invite::permanent(&key(1), node(), Some(longest), Some(u64::MAX)).unwrap();
+fn relay_hint_is_limited() {
+    let longest = "h".repeat(MAX_RELAY_HINT_LEN);
+    let invite = Invite::permanent(&key(1), address(), Some(longest), Some(u64::MAX)).unwrap();
     assert_eq!(Invite::parse(&invite.to_link()).unwrap(), invite);
 
     for bad in [
         String::new(),
-        "h".repeat(MAX_ADDRESS_HINT_LEN + 1),
+        "h".repeat(MAX_RELAY_HINT_LEN + 1),
         "a\nb".into(),
     ] {
         assert!(matches!(
-            Invite::one_time(&key(1), node(), Some(bad), NOW),
-            Err(CreateInviteError::InvalidAddressHint)
+            Invite::one_time(&key(1), address(), Some(bad), NOW),
+            Err(CreateInviteError::InvalidRelayHint)
         ));
     }
 }
@@ -185,7 +191,7 @@ fn permanent_invite_works_until_revoked() {
 
 #[test]
 fn permanent_invite_can_have_an_end() {
-    let invite = Invite::permanent(&key(1), node(), None, Some(NOW)).unwrap();
+    let invite = Invite::permanent(&key(1), address(), None, Some(NOW)).unwrap();
     let mut book = book_with(&[&invite]);
     assert!(book.accept(invite.secret(), NOW - 1).is_ok());
     assert_eq!(
@@ -205,8 +211,32 @@ fn unknown_secrets_and_foreign_invites_are_refused() {
     assert!(!book.revoke(&almost));
     assert_eq!(book.accept(invite.secret(), NOW), Ok(InviteKind::OneTime));
 
-    let foreign = Invite::one_time(&key(9), node(), None, NOW).unwrap();
+    let foreign = Invite::one_time(&key(9), address(), None, NOW).unwrap();
     assert_eq!(book.register(&foreign), Err(RegisterError::WrongIssuer));
+}
+
+#[test]
+fn a_changed_address_revokes_the_invites_that_name_the_old_one() {
+    let new = InviteAddress::from_bytes(*key(201).public().as_bytes()).unwrap();
+    let (old_invite, used) = (permanent(), one_time());
+    let new_invite = Invite::permanent(&key(1), new, None, None).unwrap();
+    let mut book = book_with(&[&old_invite, &used, &new_invite]);
+    book.accept(used.secret(), NOW).unwrap();
+
+    assert_eq!(book.revoke_other_addresses(new), 1);
+    assert_eq!(book.revoke_other_addresses(new), 0);
+    assert_eq!(
+        book.accept(old_invite.secret(), NOW),
+        Err(InviteRefusal::Revoked)
+    );
+    assert!(book.accept(new_invite.secret(), NOW).is_ok());
+}
+
+#[test]
+fn invites_of_the_first_format_are_reported_as_unsupported() {
+    // Base64 of a first byte 1.
+    let old = format!("AQ{}", &one_time().to_text()[2..]);
+    assert_eq!(Invite::parse(&old), Err(DecodeError::UnsupportedVersion(1)));
 }
 
 #[test]
@@ -239,13 +269,13 @@ fn damaged_book_is_an_error() {
 
 proptest! {
     #[test]
-    fn arbitrary_text_never_panics(text in "(connect://invite/)?(AQ)?\\PC{0,80}") {
+    fn arbitrary_text_never_panics(text in "(connect://invite/)?(Ag)?\\PC{0,80}") {
         prop_assert!(Invite::parse(&text).is_err());
     }
 
     #[test]
     fn arbitrary_book_bytes_never_panic(mut bytes in prop::collection::vec(any::<u8>(), 1..200)) {
-        bytes[0] = 1;
+        bytes[0] = 2;
         let _ = InviteBook::from_bytes(&bytes);
     }
 }

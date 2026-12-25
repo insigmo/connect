@@ -23,7 +23,7 @@ pub(crate) const DATAGRAM_BUFFER: usize = 256 * 1024;
 /// Messages a peer may have in flight at the same time.
 const MAX_MESSAGE_STREAMS: u32 = 16;
 
-const CLOSE_DONE: VarInt = VarInt::from_u32(0);
+pub(crate) const CLOSE_DONE: VarInt = VarInt::from_u32(0);
 pub(crate) const CLOSE_REFUSED: VarInt = VarInt::from_u32(1);
 const STOP_TOO_LARGE: VarInt = VarInt::from_u32(1);
 
@@ -374,33 +374,63 @@ pub(crate) async fn write_frame(
     stream: &mut SendStream,
     payload: &[u8],
 ) -> Result<(), MessageError> {
+    write_part(stream, payload).await?;
+    stream.finish().map_err(|_| MessageError::Incomplete)
+}
+
+/// Writes the length and the payload and leaves the stream open for more.
+pub(crate) async fn write_part(
+    stream: &mut SendStream,
+    payload: &[u8],
+) -> Result<(), MessageError> {
     let len = u32::try_from(payload.len()).map_err(|_| MessageError::TooLarge {
         max: MAX_MESSAGE_LEN,
     })?;
     stream.write_all(&len.to_be_bytes()).await?;
-    stream.write_all(payload).await?;
-    stream.finish().map_err(|_| MessageError::Incomplete)
+    Ok(stream.write_all(payload).await?)
 }
 
+/// Reads what [`write_frame`] wrote, including the end of the stream.
 pub(crate) async fn read_frame(
     stream: &mut RecvStream,
     max: usize,
 ) -> Result<Vec<u8>, MessageError> {
-    let mut header = [0; 4];
-    match stream.read_exact(&mut header).await {
-        Ok(()) => {}
-        Err(ReadExactError::ReadError(error)) => return Err(error.into()),
-        Err(ReadExactError::FinishedEarly(_)) => return Err(MessageError::Incomplete),
+    let len = read_len(stream, max).await?;
+    match stream.read_to_end(len).await {
+        Ok(payload) if payload.len() == len => Ok(payload),
+        Ok(_) | Err(ReadToEndError::TooLong) => Err(MessageError::Incomplete),
+        Err(ReadToEndError::Read(error)) => Err(error.into()),
     }
+}
+
+/// Reads one payload and does not wait for the end of the stream.
+pub(crate) async fn read_part(
+    stream: &mut RecvStream,
+    max: usize,
+) -> Result<Vec<u8>, MessageError> {
+    let mut payload = vec![0; read_len(stream, max).await?];
+    read_exact(stream, &mut payload).await?;
+    Ok(payload)
+}
+
+async fn read_exact(stream: &mut RecvStream, buffer: &mut [u8]) -> Result<(), MessageError> {
+    stream
+        .read_exact(buffer)
+        .await
+        .map_err(|error| match error {
+            ReadExactError::ReadError(error) => error.into(),
+            ReadExactError::FinishedEarly(_) => MessageError::Incomplete,
+        })
+}
+
+async fn read_len(stream: &mut RecvStream, max: usize) -> Result<usize, MessageError> {
+    let mut header = [0; 4];
+    read_exact(stream, &mut header).await?;
     let len = usize::try_from(u32::from_be_bytes(header)).unwrap_or(usize::MAX);
     if len > max {
         // Fails only if the stream has already ended, which is just as good.
         let _ = stream.stop(STOP_TOO_LARGE);
         return Err(MessageError::TooLarge { max });
     }
-    match stream.read_to_end(len).await {
-        Ok(payload) if payload.len() == len => Ok(payload),
-        Ok(_) | Err(ReadToEndError::TooLong) => Err(MessageError::Incomplete),
-        Err(ReadToEndError::Read(error)) => Err(error.into()),
-    }
+    Ok(len)
 }

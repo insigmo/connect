@@ -1,10 +1,11 @@
-//! Core of the Connect messenger: identity, invites, content storage and
-//! group history.
+//! Core of the Connect messenger: identity, invites, contact requests, content
+//! storage and group history.
 //!
 //! This crate does no networking, has no user interface and does not encrypt
 //! anything it stores. Callers supply the current time as whole seconds since
 //! the Unix epoch, so every time check is only as good as the device clock.
 
+pub mod contact_request;
 pub mod content_store;
 pub mod group_log;
 pub mod identity;
