@@ -17,7 +17,7 @@ use connect_core::{
 };
 use iroh::{
     EndpointAddr, EndpointId, RelayMode, TransportAddr,
-    endpoint::{Builder, presets},
+    endpoint::{Builder, QuicTransportConfig, presets},
     test_utils::run_relay_server,
     tls::CaTlsConfig,
 };
@@ -166,12 +166,19 @@ async fn attempt(joiner: &Person, invite: &Invite, inviter: &mut Person, now: u6
 
 /// A peer that follows no rules. Unlike ours it has IP addresses and is willing
 /// to make direct connections.
+///
+/// It sends every packet by itself, as macOS does, so that a test which floods a
+/// queue of iroh fails on every system.
 async fn raw_peer(relay: &RelayUrl, alpn: &[u8]) -> iroh::Endpoint {
+    let config = QuicTransportConfig::builder()
+        .enable_segmentation_offload(false)
+        .build();
     let builder = iroh::Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::custom([relay.clone()]))
         .clear_ip_transports()
         .bind_addr(loopback())
         .unwrap()
+        .transport_config(config)
         .alpns(vec![alpn.to_vec()]);
     let peer = trust_test_relay(builder).bind().await.unwrap();
     timeout(SOON, peer.online()).await.unwrap();
@@ -708,11 +715,19 @@ async fn silent_strangers_are_dropped_and_do_not_block_others() {
 async fn the_number_of_strangers_at_once_is_limited() {
     let (_, relay, _server) = run_relay_server().await.unwrap();
     let inviter = Person::new("Inviter", std::slice::from_ref(&relay)).await;
-    let peer = raw_peer(&relay, INVITE_ALPN).await;
     let to = address_of(&inviter.endpoint, &relay);
+    // Real strangers have a device each. One device must not stand for more than
+    // a few: iroh queues only 16 packets from one device to another before they
+    // are connected and drops the rest, and all dials repeat theirs in step.
+    let mut starting = tokio::task::JoinSet::new();
+    for _ in 0..5 {
+        let relay = relay.clone();
+        starting.spawn(async move { raw_peer(&relay, INVITE_ALPN).await });
+    }
+    let peers = starting.join_all().await;
     let mut dialing = tokio::task::JoinSet::new();
-    for _ in 0..33 {
-        let (peer, to) = (peer.clone(), to.clone());
+    for number in 0..33 {
+        let (peer, to) = (peers[number % peers.len()].clone(), to.clone());
         dialing.spawn(async move { peer.connect(to, INVITE_ALPN).await.map(drop) });
     }
     let mut held = Vec::new();
@@ -730,7 +745,11 @@ async fn the_number_of_strangers_at_once_is_limited() {
     assert!(timeout(SOON, inviter.endpoint.receive()).await.is_ok());
     drop(held);
     dialing.shutdown().await;
-    peer.close().await;
+    let mut closing = tokio::task::JoinSet::new();
+    for peer in peers {
+        closing.spawn(async move { peer.close().await });
+    }
+    closing.join_all().await;
     inviter.close().await;
 }
 
