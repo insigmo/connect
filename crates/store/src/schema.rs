@@ -1,0 +1,144 @@
+//! Tables and their versions.
+//!
+//! The version is `SQLite`'s `user_version`. A released step never changes: new
+//! needs get a new step.
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+use crate::{StoreError, search};
+
+type Migration = fn(&Transaction<'_>) -> Result<(), StoreError>;
+
+/// Step `n` takes a database from version `n` to `n + 1`.
+const MIGRATIONS: &[Migration] = &[|tx| Ok(tx.execute_batch(VERSION_1)?), search::create_index];
+
+/// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
+///
+/// A message without a position has not arrived yet: an edit, deletion or
+/// reaction overtook it.
+const VERSION_1: &str = "
+CREATE TABLE meta (
+    name TEXT PRIMARY KEY,
+    value BLOB NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE contacts (
+    id INTEGER PRIMARY KEY,
+    profile BLOB NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    state INTEGER NOT NULL,
+    device_record BLOB NOT NULL,
+    added_at INTEGER NOT NULL,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    contact INTEGER NOT NULL REFERENCES contacts ON DELETE CASCADE,
+    outgoing INTEGER NOT NULL,
+    message_id BLOB NOT NULL,
+    position INTEGER UNIQUE,
+    text TEXT NOT NULL DEFAULT '',
+    reply_outgoing INTEGER,
+    reply_id BLOB,
+    sent_at INTEGER NOT NULL DEFAULT 0,
+    stored_at INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    status INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (contact, outgoing, message_id)
+) STRICT;
+CREATE INDEX messages_by_position ON messages (contact, position);
+CREATE INDEX unread_messages ON messages (contact, position)
+    WHERE outgoing = 0 AND status < 2;
+
+CREATE TABLE attachments (
+    message INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    hash BLOB NOT NULL,
+    file_name TEXT NOT NULL,
+    PRIMARY KEY (message, number)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE reactions (
+    message INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+    outgoing INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    reaction TEXT,
+    PRIMARY KEY (message, outgoing)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE outbox (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact INTEGER NOT NULL REFERENCES contacts ON DELETE CASCADE,
+    event_id BLOB NOT NULL,
+    event BLOB NOT NULL,
+    message INTEGER REFERENCES messages ON DELETE CASCADE,
+    is_message INTEGER NOT NULL,
+    UNIQUE (contact, event_id)
+) STRICT;
+CREATE INDEX outbox_by_contact ON outbox (contact, number);
+CREATE INDEX outbox_by_message ON outbox (message);
+
+CREATE TABLE group_entries (
+    id INTEGER PRIMARY KEY,
+    group_id BLOB NOT NULL,
+    author BLOB NOT NULL,
+    sequence INTEGER NOT NULL,
+    hash BLOB NOT NULL,
+    entry BLOB NOT NULL,
+    UNIQUE (group_id, author, sequence, hash)
+) STRICT;
+
+CREATE TABLE group_starts (
+    group_id BLOB NOT NULL,
+    author BLOB NOT NULL,
+    sequence INTEGER NOT NULL,
+    PRIMARY KEY (group_id, author)
+) STRICT, WITHOUT ROWID;
+";
+
+fn version(conn: &Connection) -> Result<i64, StoreError> {
+    Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
+
+/// Refuses a database that this version of the crate does not know. Writes
+/// nothing.
+pub(crate) fn check_version(conn: &Connection) -> Result<(), StoreError> {
+    let supported = version_after(MIGRATIONS.len());
+    match version(conn)? {
+        // A database gets its final name only after its tables exist.
+        ..=0 => Err(StoreError::Damaged),
+        found if found > supported => Err(StoreError::NewerVersion { found, supported }),
+        _ => Ok(()),
+    }
+}
+
+/// Brings the database to the newest version.
+pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
+    run(conn, MIGRATIONS)
+}
+
+/// Runs the missing steps, each in its own transaction.
+fn run(conn: &mut Connection, migrations: &[Migration]) -> Result<(), StoreError> {
+    let current = version(conn)?;
+    for (index, migration) in migrations.iter().enumerate() {
+        let target = version_after(index + 1);
+        if target <= current {
+            continue;
+        }
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        migration(&tx)?;
+        tx.pragma_update(None, "user_version", target)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+fn version_after(steps: usize) -> i64 {
+    i64::try_from(steps).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests;
