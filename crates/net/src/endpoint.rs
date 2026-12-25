@@ -290,6 +290,13 @@ impl Endpoint {
         !self.relays.is_empty() && timeout(limit, self.inner.online()).await.is_ok()
     }
 
+    /// To be called when the device may have another network or other addresses.
+    /// Computers notice that by themselves, Android tells only its apps. A call
+    /// without a change does no harm.
+    pub async fn network_changed(&self) {
+        self.inner.network_change().await;
+    }
+
     /// What is known about the relays now. Useful after
     /// [`wait_for_relay`](Self::wait_for_relay) failed, to tell the user why.
     #[must_use]

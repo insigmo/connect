@@ -195,3 +195,19 @@ async fn a_new_device_replaces_the_known_one() {
     let known = phone.messenger.read(move |store| store.contact(&bob_id));
     assert_eq!(known.await.unwrap().unwrap().device, moved.record());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reported_change_of_the_network_does_no_harm() {
+    let (relay, _server) = relay().await;
+    let (alice, bob) = alice_and_bob(&relay).await;
+    assert!(alice.messenger.path(&alice.id()).is_none());
+    for round in 1..=3 {
+        alice.messenger.retry_now().await.unwrap();
+        bob.messenger.retry_now().await.unwrap();
+        alice.say(bob.id(), "still here").await;
+        until("the message and a path", async || {
+            bob.texts(alice.id()).await.len() == round && alice.messenger.path(&bob.id()).is_some()
+        })
+        .await;
+    }
+}

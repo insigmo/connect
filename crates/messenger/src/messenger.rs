@@ -15,7 +15,7 @@ use connect_core::{
     },
     invite::{Invite, InviteKind, InviteSecret},
 };
-use connect_net::{DeviceKey, Endpoint, InviteEndpoint, InviteKey, RelayState, Relays};
+use connect_net::{DeviceKey, Endpoint, InviteEndpoint, InviteKey, PathInfo, RelayState, Relays};
 use connect_store::{
     Attachment, ContactState, MessageContent, MessageId, MessageRef, Position, Store, StoreError,
 };
@@ -241,6 +241,13 @@ impl Messenger {
     #[must_use]
     pub fn is_online(&self, contact: &ProfileId) -> bool {
         self.context.peers.current(contact).is_some()
+    }
+
+    /// How packets reach this contact now. `None` without a connection, and for a
+    /// moment while no path is selected.
+    #[must_use]
+    pub fn path(&self, contact: &ProfileId) -> Option<PathInfo> {
+        self.context.peers.current(contact)?.conn.path()
     }
 
     /// Waits up to `limit` until this device is connected to a relay, and
@@ -703,6 +710,13 @@ impl Messenger {
     /// Returns [`Error`] if the messenger is stopped or locked or the database
     /// fails.
     pub async fn retry_now(&self) -> Result<(), Error> {
+        if let Some(network) = &self.context.network {
+            // First, so that nobody is called through a network that is gone.
+            network.endpoint.network_changed().await;
+            if let Some(invites) = &network.invites {
+                invites.network_changed().await;
+            }
+        }
         let contacts = self
             .write(|store| {
                 store.retry_all_now()?;

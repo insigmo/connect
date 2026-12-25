@@ -292,6 +292,11 @@ impl InviteEndpoint {
         address.relay_urls().next().map(ToString::to_string)
     }
 
+    /// See [`Endpoint::network_changed`](crate::Endpoint::network_changed).
+    pub async fn network_changed(&self) {
+        self.inner.network_change().await;
+    }
+
     /// Waits until strangers can reach this endpoint. Returns `false` if that did
     /// not happen within `limit`.
     pub async fn wait_for_relay(&self, limit: Duration) -> bool {
