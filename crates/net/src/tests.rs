@@ -22,7 +22,7 @@ use tokio::time::timeout;
 use crate::{
     ALPN, BindError, CloseReason, Config, ConnectError, Connection, DatagramError, DeviceKey,
     Endpoint, InvalidAddress, MAX_ADDRESS_TEXT_LEN, MAX_MESSAGE_LEN, MessageError, PathKind, Paths,
-    PeerAddress, RelayUrl, Relays, connection::write_frame, key,
+    PeerAddress, RelayState, RelayUrl, Relays, connection::write_frame, key,
 };
 
 const SOON: Duration = Duration::from_secs(10);
@@ -440,6 +440,44 @@ async fn closing_is_seen_by_everyone_waiting() {
     let ((), incoming) = tokio::join!(b.close(), b.accept());
     assert!(incoming.is_none());
     a.close().await;
+}
+
+#[tokio::test]
+async fn a_false_relay_is_told_from_a_silent_one() {
+    let (_, url, _relay) = run_relay_server().await.unwrap();
+    // The certificate of this relay comes from no known authority, as that of a
+    // filter which answers in the name of the relay.
+    let key = DeviceKey::generate();
+    let record = record_for(key.node_id());
+    let endpoint = Endpoint::bind(key, &record, config(Relays::Urls(vec![url.clone()])))
+        .await
+        .unwrap();
+    timeout(SOON, async {
+        while endpoint.relay_state() == RelayState::NoAnswer {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(endpoint.relay_state(), RelayState::NotGenuine);
+    endpoint.close().await;
+
+    let unused = std::net::TcpListener::bind(loopback()).unwrap();
+    let nobody = format!("https://{}", unused.local_addr().unwrap());
+    drop(unused);
+    let silent = Relays::Urls(vec![nobody.parse().unwrap()]);
+    let (endpoint, _) = start(config(silent)).await;
+    assert!(!endpoint.wait_for_relay(Duration::from_millis(500)).await);
+    assert_eq!(endpoint.relay_state(), RelayState::NoAnswer);
+    endpoint.close().await;
+
+    let (endpoint, _) = start(config(Relays::Urls(vec![url]))).await;
+    assert!(endpoint.wait_for_relay(SOON).await);
+    assert_eq!(endpoint.relay_state(), RelayState::Connected);
+    endpoint.close().await;
+    let (endpoint, _) = start_direct().await;
+    assert_eq!(endpoint.relay_state(), RelayState::NotConfigured);
+    endpoint.close().await;
 }
 
 #[tokio::test]

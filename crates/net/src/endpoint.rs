@@ -7,8 +7,8 @@ use connect_core::{
 use iroh::{
     RelayMode, RelayUrl,
     endpoint::{
-        Builder, ConnectError as IrohConnectError, ConnectingError, ConnectionError,
-        PortmapperConfig, QuicTransportConfig, VarInt, presets,
+        Builder, ConnectError as IrohConnectError, ConnectOptions, ConnectingError,
+        ConnectionError, PortmapperConfig, QuicTransportConfig, VarInt, presets,
     },
 };
 use tokio::{
@@ -20,6 +20,8 @@ use crate::{
     ALPN, CloseReason, Connection, DeviceKey, MessageError, PeerAddress,
     connection::{self, CLOSE_REFUSED, read_frame, write_frame},
     key,
+    media::{CallAwareFactory, Shared},
+    relay::{Refusals, RelayState, watched_check},
 };
 
 /// Incoming connections that may be in the handshake at the same time.
@@ -194,6 +196,7 @@ pub struct Endpoint {
     node: NodeId,
     record: Arc<[u8]>,
     has_relays: bool,
+    refusals: Arc<Refusals>,
     connect_timeout: Duration,
     handshakes: Arc<Semaphore>,
 }
@@ -229,11 +232,13 @@ impl Endpoint {
         let relay_mode = config.relays.into_mode();
         let has_relays = !relay_mode.relay_map().is_empty();
 
+        let refusals = Arc::new(Refusals::default());
         let mut builder = iroh::Endpoint::builder(presets::Minimal)
             .secret_key(key.into_inner())
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode)
-            .transport_config(transport_config());
+            .ca_tls_config(watched_check(&refusals))
+            .transport_config(transport_config(&Arc::default()));
         if config.paths == Paths::RelayOnly {
             if !has_relays {
                 return Err(BindError::NoRelays);
@@ -260,6 +265,7 @@ impl Endpoint {
             node,
             record: record.encode().into(),
             has_relays,
+            refusals,
             connect_timeout: config.connect_timeout,
             handshakes: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
         })
@@ -284,6 +290,19 @@ impl Endpoint {
         self.has_relays && timeout(limit, self.inner.online()).await.is_ok()
     }
 
+    /// What is known about the relays now. Useful after
+    /// [`wait_for_relay`](Self::wait_for_relay) failed, to tell the user why.
+    #[must_use]
+    pub fn relay_state(&self) -> RelayState {
+        if !self.has_relays {
+            RelayState::NotConfigured
+        } else if self.inner.addr().relay_urls().next().is_some() {
+            RelayState::Connected
+        } else {
+            self.refusals.state()
+        }
+    }
+
     /// Connects to a device and exchanges device records with it.
     ///
     /// Success proves the peer's device and profile, not that the profile is a
@@ -296,11 +315,18 @@ impl Endpoint {
     /// not present a valid record of its own.
     pub async fn connect(&self, address: &PeerAddress) -> Result<Connection, ConnectError> {
         let deadline = Instant::now() + self.connect_timeout;
-        let connecting = self.inner.connect(address.to_iroh(), ALPN);
+        let media = Arc::default();
+        let options = ConnectOptions::new().with_transport_config(transport_config(&media));
+        let connecting = async {
+            let connecting = self
+                .inner
+                .connect_with_opts(address.to_iroh(), ALPN, options);
+            Ok::<_, IrohConnectError>(connecting.await?.await?)
+        };
         let conn = timeout_at(deadline, connecting)
             .await
             .map_err(|_| ConnectError::Timeout)??;
-        self.authenticate(conn, deadline, Role::Dialer).await
+        self.authenticate(conn, media, deadline, Role::Dialer).await
     }
 
     /// Waits for the next incoming connection. Returns `None` once the endpoint
@@ -329,6 +355,7 @@ impl Endpoint {
     async fn authenticate(
         &self,
         conn: iroh::endpoint::Connection,
+        media: Arc<Shared>,
         deadline: Instant,
         role: Role,
     ) -> Result<Connection, ConnectError> {
@@ -336,7 +363,7 @@ impl Endpoint {
             .await
             .unwrap_or(Err(ConnectError::Timeout));
         match result {
-            Ok(record) => Ok(Connection::new(conn, record)),
+            Ok(record) => Ok(Connection::new(conn, record, media)),
             Err(error) => {
                 conn.close(CLOSE_REFUSED, b"");
                 Err(error)
@@ -375,12 +402,17 @@ impl Incoming {
     /// its own in time.
     pub async fn accept(self) -> Result<Connection, ConnectError> {
         let deadline = Instant::now() + self.endpoint.connect_timeout;
-        let accepting = self.inner.accept()?;
+        let media = Arc::default();
+        let config = (self.endpoint.inner)
+            .create_server_config_builder(vec![ALPN.to_vec()])
+            .set_transport_config(transport_config(&media))
+            .build();
+        let accepting = self.inner.accept_with(Arc::new(config))?;
         let conn = timeout_at(deadline, accepting)
             .await
             .map_err(|_| ConnectError::Timeout)??;
         self.endpoint
-            .authenticate(conn, deadline, Role::Listener)
+            .authenticate(conn, media, deadline, Role::Listener)
             .await
     }
 }
@@ -433,8 +465,11 @@ fn check_record(
 
 /// Limits what a peer can make this device hold in memory. Message streams are
 /// allowed only after authentication, see [`Connection::new`].
-fn transport_config() -> QuicTransportConfig {
+///
+/// Each connection has its own configuration, because `media` belongs to it.
+fn transport_config(media: &Arc<Shared>) -> QuicTransportConfig {
     QuicTransportConfig::builder()
+        .congestion_controller_factory(Arc::new(CallAwareFactory(media.clone())))
         .max_concurrent_bidi_streams(VarInt::from_u32(1))
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         .receive_window(VarInt::from_u32(connection::RECEIVE_WINDOW))

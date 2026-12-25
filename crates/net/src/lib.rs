@@ -41,6 +41,8 @@ mod connection;
 mod endpoint;
 mod invite_endpoint;
 mod key;
+mod media;
+mod relay;
 
 #[cfg(test)]
 mod invite_tests;
@@ -60,6 +62,8 @@ pub use invite_endpoint::{
 };
 pub use iroh::RelayUrl;
 pub use key::{DeviceKey, InviteKey};
+pub use media::{GRANT_LIFETIME, MAX_GRANT, MediaControl};
+pub use relay::RelayState;
 
 /// Protocol name sent in the TLS handshake. The number changes with every
 /// incompatible change, so that different versions refuse each other cleanly.

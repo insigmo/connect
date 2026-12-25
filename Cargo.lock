@@ -518,6 +518,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "connect-call"
+version = "0.1.0"
+dependencies = [
+ "connect-call",
+ "connect-core",
+ "connect-media",
+ "connect-net",
+ "iroh-relay",
+ "socket2",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
 name = "connect-core"
 version = "0.1.0"
 dependencies = [
@@ -551,7 +565,9 @@ dependencies = [
  "bytes",
  "connect-core",
  "iroh",
+ "noq-proto",
  "postcard",
+ "rustls",
  "serde",
  "thiserror 2.0.24",
  "tokio",
@@ -563,6 +579,7 @@ name = "connect-probe"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "connect-call",
  "connect-core",
  "connect-net",
  "postcard",

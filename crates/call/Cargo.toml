@@ -1,0 +1,29 @@
+[package]
+name = "connect-call"
+description = "Runs the media of a call over a connection between two devices"
+version.workspace = true
+edition.workspace = true
+# iroh needs a newer compiler than the core crate.
+rust-version = "1.91"
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Imitated camera, microphone, codecs and screen, for measurements and tests.
+synthetic = []
+
+[dependencies]
+connect-media = { path = "../media" }
+connect-net = { path = "../net" }
+thiserror = "2.0.24"
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+connect-call = { path = ".", features = ["synthetic"] }
+connect-core = { path = "../core" }
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"] }
+socket2 = "0.6"
+tokio = { workspace = true, features = ["rt-multi-thread"] }

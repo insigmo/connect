@@ -1,4 +1,4 @@
-use std::{fmt, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use connect_core::identity::{DeviceRecord, NodeId, ProfileId};
@@ -9,6 +9,8 @@ use iroh::{
         SendDatagramError, SendStream, TransportErrorCode, VarInt, WriteError,
     },
 };
+
+use crate::media::{MediaControl, Shared};
 
 /// Largest message, in bytes.
 pub const MAX_MESSAGE_LEN: usize = 256 * 1024;
@@ -204,12 +206,21 @@ impl fmt::Debug for PathInfo {
 pub struct Connection {
     pub(crate) inner: iroh::endpoint::Connection,
     record: DeviceRecord,
+    media: Arc<Shared>,
 }
 
 impl Connection {
-    pub(crate) fn new(inner: iroh::endpoint::Connection, record: DeviceRecord) -> Self {
+    pub(crate) fn new(
+        inner: iroh::endpoint::Connection,
+        record: DeviceRecord,
+        media: Arc<Shared>,
+    ) -> Self {
         inner.set_max_concurrent_uni_streams(VarInt::from_u32(MAX_MESSAGE_STREAMS));
-        Self { inner, record }
+        Self {
+            inner,
+            record,
+            media,
+        }
     }
 
     /// The person on the other side. The caller decides whether this is a known
@@ -303,6 +314,34 @@ impl Connection {
     #[must_use]
     pub fn datagram_queue_space(&self) -> usize {
         self.inner.datagram_send_buffer_space()
+    }
+
+    /// Bytes of datagrams that wait for permission to be sent, from congestion
+    /// control or pacing.
+    #[must_use]
+    pub fn datagram_queue_len(&self) -> usize {
+        // A few bytes of bookkeeping are never reported as free.
+        const BOOKKEEPING: usize = 64;
+        let used = DATAGRAM_BUFFER.saturating_sub(self.datagram_queue_space());
+        if used <= BOOKKEEPING { 0 } else { used }
+    }
+
+    /// Datagrams that have left this device so far, over all paths. Those that
+    /// were queued but dropped again are missing here.
+    #[must_use]
+    pub fn datagrams_sent(&self) -> u64 {
+        self.inner.stats().frame_tx.datagram
+    }
+
+    /// Hands the control over the sending rate to a call. Without it, ordinary
+    /// congestion control applies, which slows down at every loss and so ruins a
+    /// call on a radio link.
+    ///
+    /// Returns `None` while an earlier [`MediaControl`] of this connection
+    /// exists.
+    #[must_use]
+    pub fn start_media(&self) -> Option<MediaControl> {
+        MediaControl::new(&self.media)
     }
 
     /// The path in use now. `None` for a moment while no path is selected, and

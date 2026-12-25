@@ -22,7 +22,7 @@ use crate::{
 const MAX_AUDIO_QUEUE: usize = 10;
 /// Video is sent this much faster than the target rate, so that a large frame
 /// does not delay the following ones. Much faster would overflow short queues.
-const PACE: f64 = 1.25;
+pub const PACE: f64 = 1.25;
 /// Video waiting longer than that is outdated.
 const MAX_BACKLOG: f64 = 1.2;
 /// The encoder should skip a picture while more than this is waiting.
@@ -290,6 +290,20 @@ impl Session {
         self.config.direct_ceiling = direct;
         self.config.relay_ceiling = relay;
         self.rate.set_ceiling(self.ceiling());
+    }
+
+    /// Routers on the way asked this side to send less (ECN). Call it when the
+    /// connection reports such marks; they are not visible in the datagrams.
+    pub fn congestion_marked(&mut self, now: Duration) {
+        let now = self.advance(now);
+        self.rate.marked(now, self.rtt());
+    }
+
+    /// Rate the link is believed to carry, in bits per second. For moments the
+    /// session sends up to [`PACE`] times as much.
+    #[must_use]
+    pub fn target_bitrate(&self) -> f64 {
+        self.rate.target()
     }
 
     /// Sets the largest datagram that fits, limited to [`MIN_DATAGRAM`] and

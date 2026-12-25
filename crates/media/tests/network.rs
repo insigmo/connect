@@ -158,7 +158,7 @@ fn a_download_does_not_silence_the_call() {
         println!(
             "TCP, {queue} ms queue: call {:.2}, download {:.2} Mbit/s\n  {audio:.3?}\n  {video:.2?}",
             world.links[0].throughput(0, from, to) / 1e6,
-            world.links[0].tcp_throughput(from, to) / 1e6,
+            world.tcp_throughput(from, to) / 1e6,
         );
         assert!(audio.delivered >= SPEECH_DELIVERED, "{audio:?}");
         // Behind a long queue TCP takes most of the link, but not all of it.
