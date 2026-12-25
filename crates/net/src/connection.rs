@@ -1,0 +1,406 @@
+use std::{fmt, time::Duration};
+
+use bytes::Bytes;
+use connect_core::identity::{DeviceRecord, NodeId, ProfileId};
+use iroh::{
+    TransportAddr,
+    endpoint::{
+        ConnectionError, Path, PathId, ReadError, ReadExactError, ReadToEndError, RecvStream,
+        SendDatagramError, SendStream, TransportErrorCode, VarInt, WriteError,
+    },
+};
+
+/// Largest message, in bytes.
+pub const MAX_MESSAGE_LEN: usize = 256 * 1024;
+
+/// Unread stream data accepted from a peer, over all of its streams.
+pub(crate) const RECEIVE_WINDOW: u32 = 2 * 1024 * 1024;
+
+/// Queued datagrams in each direction, in bytes: about a quarter of a second at
+/// 8 Mbit/s. Older media is not worth sending.
+pub(crate) const DATAGRAM_BUFFER: usize = 256 * 1024;
+
+/// Messages a peer may have in flight at the same time.
+const MAX_MESSAGE_STREAMS: u32 = 16;
+
+const CLOSE_DONE: VarInt = VarInt::from_u32(0);
+pub(crate) const CLOSE_REFUSED: VarInt = VarInt::from_u32(1);
+const STOP_TOO_LARGE: VarInt = VarInt::from_u32(1);
+
+/// TLS alert "no application protocol".
+const TLS_NO_PROTOCOL: u8 = 120;
+
+/// Why a connection ended.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum CloseReason {
+    /// This side closed it.
+    #[error("closed by this device")]
+    Local,
+    /// The peer closed it.
+    #[error("closed by the peer")]
+    ByPeer,
+    /// The peer did not accept this device's handshake.
+    #[error("the peer refused the handshake")]
+    Refused,
+    /// The peer speaks another version of the protocol.
+    #[error("the peer uses an incompatible protocol version")]
+    IncompatibleVersion,
+    /// Nothing was heard from the peer for too long.
+    #[error("the peer stopped responding")]
+    TimedOut,
+    /// A failure in the transport itself.
+    #[error("transport failure: {0}")]
+    Transport(String),
+}
+
+impl From<ConnectionError> for CloseReason {
+    fn from(error: ConnectionError) -> Self {
+        let no_protocol = TransportErrorCode::crypto(TLS_NO_PROTOCOL);
+        match error {
+            ConnectionError::LocallyClosed => Self::Local,
+            ConnectionError::ApplicationClosed(close) if close.error_code == CLOSE_REFUSED => {
+                Self::Refused
+            }
+            ConnectionError::ApplicationClosed(_) => Self::ByPeer,
+            ConnectionError::TimedOut => Self::TimedOut,
+            ConnectionError::ConnectionClosed(close) if close.error_code == no_protocol => {
+                Self::IncompatibleVersion
+            }
+            ConnectionError::TransportError(error) if error.code == no_protocol => {
+                Self::IncompatibleVersion
+            }
+            other => Self::Transport(other.to_string()),
+        }
+    }
+}
+
+/// Why a message was not sent or received.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum MessageError {
+    /// The message is longer than allowed.
+    #[error("message is larger than the allowed {max} bytes")]
+    TooLarge {
+        /// The limit that was exceeded.
+        max: usize,
+    },
+    /// The other side gave up before the whole message was transferred, or sent
+    /// something that is not a message. The connection still works.
+    #[error("message was not transferred completely")]
+    Incomplete,
+    /// The connection has ended.
+    #[error("connection ended: {0}")]
+    Closed(#[from] CloseReason),
+}
+
+impl From<ConnectionError> for MessageError {
+    fn from(error: ConnectionError) -> Self {
+        Self::Closed(error.into())
+    }
+}
+
+impl From<ReadError> for MessageError {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::ConnectionLost(error) => error.into(),
+            _ => Self::Incomplete,
+        }
+    }
+}
+
+impl From<WriteError> for MessageError {
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::ConnectionLost(error) => error.into(),
+            _ => Self::Incomplete,
+        }
+    }
+}
+
+/// Why a datagram was not queued.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DatagramError {
+    /// It does not fit the current path; see [`Connection::max_datagram_len`].
+    #[error("datagram does not fit the current path")]
+    TooLarge,
+    /// The peer does not take datagrams.
+    #[error("the peer does not accept datagrams")]
+    Unsupported,
+    /// The connection has ended.
+    #[error("connection ended: {0}")]
+    Closed(#[from] CloseReason),
+}
+
+impl From<SendDatagramError> for DatagramError {
+    fn from(error: SendDatagramError) -> Self {
+        match error {
+            SendDatagramError::TooLarge => Self::TooLarge,
+            SendDatagramError::ConnectionLost(error) => Self::Closed(error.into()),
+            SendDatagramError::UnsupportedByPeer | SendDatagramError::Disabled => Self::Unsupported,
+        }
+    }
+}
+
+/// How packets travel to the peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PathKind {
+    /// Straight to the peer's IP address.
+    Direct,
+    /// Through a relay server.
+    Relay,
+}
+
+/// The path in use at one moment.
+///
+/// `Debug` output leaves out the address.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PathInfo {
+    /// Direct or relayed.
+    pub kind: PathKind,
+    /// Smoothed estimate of the round-trip time.
+    pub rtt: Duration,
+    remote: String,
+}
+
+impl PathInfo {
+    /// The peer's IP address and port, or the relay's URL.
+    #[must_use]
+    pub fn remote(&self) -> &str {
+        &self.remote
+    }
+}
+
+impl From<&Path<'_>> for PathInfo {
+    fn from(path: &Path<'_>) -> Self {
+        let (kind, remote) = match path.remote_addr() {
+            TransportAddr::Ip(addr) => (PathKind::Direct, addr.to_string()),
+            TransportAddr::Relay(url) => (PathKind::Relay, url.to_string()),
+            // Other transports exist only if a caller installs one.
+            other => (PathKind::Relay, format!("{other:?}")),
+        };
+        Self {
+            kind,
+            rtt: path.rtt(),
+            remote,
+        }
+    }
+}
+
+impl fmt::Debug for PathInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PathInfo")
+            .field("kind", &self.kind)
+            .field("rtt", &self.rtt)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A connection to a device whose id and profile are proven.
+///
+/// Clones share the connection. It closes when the last clone is dropped.
+#[derive(Clone)]
+pub struct Connection {
+    pub(crate) inner: iroh::endpoint::Connection,
+    record: DeviceRecord,
+}
+
+impl Connection {
+    pub(crate) fn new(inner: iroh::endpoint::Connection, record: DeviceRecord) -> Self {
+        inner.set_max_concurrent_uni_streams(VarInt::from_u32(MAX_MESSAGE_STREAMS));
+        Self { inner, record }
+    }
+
+    /// The person on the other side. The caller decides whether this is a known
+    /// contact; until then treat the peer as a stranger.
+    #[must_use]
+    pub fn profile(&self) -> ProfileId {
+        self.record.profile()
+    }
+
+    /// The device on the other side.
+    #[must_use]
+    pub fn node_id(&self) -> NodeId {
+        self.record.node()
+    }
+
+    /// The record the peer presented. It is genuine but may be outdated: compare
+    /// it with the stored one using [`DeviceRecord::evaluate`].
+    #[must_use]
+    pub fn record(&self) -> &DeviceRecord {
+        &self.record
+    }
+
+    /// Sends one message reliably, at most [`MAX_MESSAGE_LEN`] bytes.
+    ///
+    /// Returns when the message is queued, which is no proof of delivery:
+    /// closing the connection right after discards it. Waits while the peer has
+    /// too many unread messages. If the call is cancelled, the peer drops the
+    /// partial message.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MessageError`] if the message is too large, the peer rejected
+    /// it or the connection has ended.
+    pub async fn send_message(&self, message: &[u8]) -> Result<(), MessageError> {
+        if message.len() > MAX_MESSAGE_LEN {
+            return Err(MessageError::TooLarge {
+                max: MAX_MESSAGE_LEN,
+            });
+        }
+        let mut stream = self.inner.open_uni().await?;
+        write_frame(&mut stream, message).await
+    }
+
+    /// Waits for the next message. Messages arrive in the order in which the
+    /// peer began to send them.
+    ///
+    /// Call it from one loop that is not cancelled: cancelling can lose the
+    /// message being received. There is no time limit, so a peer can delay its
+    /// own later messages by not finishing one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MessageError`]. Only [`MessageError::Closed`] is final; after
+    /// the others the next message can still be received.
+    pub async fn recv_message(&self) -> Result<Vec<u8>, MessageError> {
+        let mut stream = self.inner.accept_uni().await?;
+        read_frame(&mut stream, MAX_MESSAGE_LEN).await
+    }
+
+    /// Queues a datagram, which may be lost, delayed or reordered on the way.
+    ///
+    /// When the queue is full, the oldest datagrams in it are dropped. Check
+    /// [`datagram_queue_space`](Self::datagram_queue_space) to avoid that.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DatagramError`] if it is too large for the path or the
+    /// connection has ended.
+    pub fn send_datagram(&self, data: impl Into<Bytes>) -> Result<(), DatagramError> {
+        Ok(self.inner.send_datagram(data.into())?)
+    }
+
+    /// Waits for the next datagram. When the caller is too slow, the oldest ones
+    /// are dropped. Can be cancelled without loss.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CloseReason`] once the connection has ended.
+    pub async fn recv_datagram(&self) -> Result<Bytes, CloseReason> {
+        Ok(self.inner.read_datagram().await?)
+    }
+
+    /// Largest datagram that fits now. It changes together with the path.
+    /// `None` if the peer does not take datagrams.
+    #[must_use]
+    pub fn max_datagram_len(&self) -> Option<usize> {
+        self.inner.max_datagram_size()
+    }
+
+    /// Bytes that can be queued for sending before old datagrams are dropped.
+    #[must_use]
+    pub fn datagram_queue_space(&self) -> usize {
+        self.inner.datagram_send_buffer_space()
+    }
+
+    /// The path in use now. `None` for a moment while no path is selected, and
+    /// after the connection has ended.
+    #[must_use]
+    pub fn path(&self) -> Option<PathInfo> {
+        let paths = self.inner.paths();
+        let selected = paths.iter().find(Path::is_selected);
+        selected.as_ref().map(PathInfo::from)
+    }
+
+    /// Follows changes of the path in use, starting with the current one.
+    #[must_use]
+    pub fn path_changes(&self) -> PathChanges<'_> {
+        PathChanges {
+            conn: self,
+            last: None,
+        }
+    }
+
+    /// Waits until the connection has ended.
+    pub async fn closed(&self) -> CloseReason {
+        self.inner.closed().await.into()
+    }
+
+    /// Closes the connection at once. Data not yet delivered is discarded.
+    pub fn close(&self) {
+        self.inner.close(CLOSE_DONE, b"");
+    }
+}
+
+impl fmt::Debug for Connection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Connection")
+            .field("profile", &self.profile())
+            .field("node", &self.node_id())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Reports when a connection moves to another path. See
+/// [`Connection::path_changes`].
+#[derive(Debug)]
+pub struct PathChanges<'a> {
+    conn: &'a Connection,
+    last: Option<PathId>,
+}
+
+impl PathChanges<'_> {
+    /// Waits until the path in use differs from the last one returned. Returns
+    /// `None` once the connection has ended.
+    ///
+    /// Nothing is queued: a slow caller gets the latest path and may miss short
+    /// ones in between. Can be cancelled without losing a change.
+    pub async fn next(&mut self) -> Option<PathInfo> {
+        let last = self.last;
+        let mut stream = self.conn.inner.paths_stream();
+        let path = stream
+            .wait_any(|path| path.is_selected() && Some(path.id()) != last)
+            .await?;
+        self.last = Some(path.id());
+        Some(PathInfo::from(&path))
+    }
+}
+
+/// Writes the length, the payload and the end of the stream. The length lets the
+/// reader tell a cancelled write from a complete one.
+pub(crate) async fn write_frame(
+    stream: &mut SendStream,
+    payload: &[u8],
+) -> Result<(), MessageError> {
+    let len = u32::try_from(payload.len()).map_err(|_| MessageError::TooLarge {
+        max: MAX_MESSAGE_LEN,
+    })?;
+    stream.write_all(&len.to_be_bytes()).await?;
+    stream.write_all(payload).await?;
+    stream.finish().map_err(|_| MessageError::Incomplete)
+}
+
+pub(crate) async fn read_frame(
+    stream: &mut RecvStream,
+    max: usize,
+) -> Result<Vec<u8>, MessageError> {
+    let mut header = [0; 4];
+    match stream.read_exact(&mut header).await {
+        Ok(()) => {}
+        Err(ReadExactError::ReadError(error)) => return Err(error.into()),
+        Err(ReadExactError::FinishedEarly(_)) => return Err(MessageError::Incomplete),
+    }
+    let len = usize::try_from(u32::from_be_bytes(header)).unwrap_or(usize::MAX);
+    if len > max {
+        // Fails only if the stream has already ended, which is just as good.
+        let _ = stream.stop(STOP_TOO_LARGE);
+        return Err(MessageError::TooLarge { max });
+    }
+    match stream.read_to_end(len).await {
+        Ok(payload) if payload.len() == len => Ok(payload),
+        Ok(_) | Err(ReadToEndError::TooLong) => Err(MessageError::Incomplete),
+        Err(ReadToEndError::Read(error)) => Err(error.into()),
+    }
+}

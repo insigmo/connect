@@ -1,0 +1,27 @@
+[package]
+name = "connect-net"
+description = "Authenticated peer-to-peer connections for Connect"
+version.workspace = true
+edition.workspace = true
+# iroh needs a newer compiler than the core crate.
+rust-version = "1.91"
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+bytes = "1.11"
+connect-core = { path = "../core" }
+iroh = { workspace = true, features = ["fast-apple-datapath", "portmapper", "tls-ring-ml-kem"] }
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.24"
+tokio = { workspace = true, features = ["sync", "time"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+iroh = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

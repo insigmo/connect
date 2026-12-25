@@ -1,0 +1,430 @@
+use std::{fmt, net::SocketAddr, sync::Arc, time::Duration};
+
+use connect_core::{
+    DecodeError,
+    identity::{DeviceRecord, NodeId},
+};
+use iroh::{
+    RelayMode, RelayUrl,
+    endpoint::{
+        Builder, ConnectError as IrohConnectError, ConnectingError, ConnectionError,
+        PortmapperConfig, QuicTransportConfig, VarInt, presets,
+    },
+};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::{Instant, timeout, timeout_at},
+};
+
+use crate::{
+    ALPN, CloseReason, Connection, DeviceKey, MessageError, PeerAddress,
+    connection::{self, CLOSE_REFUSED, read_frame, write_frame},
+    key,
+};
+
+/// Incoming connections that may be in the handshake at the same time.
+const MAX_PENDING_HANDSHAKES: usize = 64;
+
+/// Above the size of any device record of the format this crate speaks.
+const MAX_RECORD_LEN: usize = 256;
+
+/// Which relay servers to use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Relays {
+    /// No relay. Only devices that can reach each other directly will connect.
+    None,
+    /// These relay servers.
+    Urls(Vec<RelayUrl>),
+    /// The public servers run by the authors of iroh, for **development only**.
+    /// They limit traffic, promise no availability, and their operator sees the
+    /// IP addresses of users.
+    PublicForDevelopment,
+}
+
+/// Which paths a connection may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paths {
+    /// Direct when possible, otherwise through a relay. The peer learns this
+    /// device's IP addresses.
+    DirectOrRelay,
+    /// Only through a relay. The peer does not learn an IP address.
+    RelayOnly,
+}
+
+/// Settings of an [`Endpoint`].
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Which relay servers to use.
+    pub relays: Relays,
+    /// Which paths a connection may take.
+    pub paths: Paths,
+    /// Local addresses to listen on, at most one IPv4 and one IPv6. Empty means
+    /// every network interface. If all are loopback addresses, the router is not
+    /// asked for a port mapping.
+    pub bind: Vec<SocketAddr>,
+    /// Time limit for one connection attempt in either direction, including the
+    /// exchange of device records.
+    pub connect_timeout: Duration,
+}
+
+impl Config {
+    /// Every network interface, direct or relayed paths, 15 seconds to connect.
+    #[must_use]
+    pub fn new(relays: Relays) -> Self {
+        Self {
+            relays,
+            paths: Paths::DirectOrRelay,
+            bind: Vec::new(),
+            connect_timeout: Duration::from_secs(15),
+        }
+    }
+}
+
+/// Why an [`Endpoint`] could not start.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum BindError {
+    /// The device record names another device than the key does.
+    #[error("the device record was issued for another device")]
+    WrongRecord,
+    /// [`Paths::RelayOnly`] was combined with no relays.
+    #[error("relay-only paths need at least one relay")]
+    NoRelays,
+    /// The network could not be set up, for example because a port is taken.
+    #[error("cannot open the network endpoint: {0}")]
+    Network(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+/// Why no authenticated connection was made.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ConnectError {
+    /// The attempt took longer than [`Config::connect_timeout`].
+    #[error("the device did not answer in time")]
+    Timeout,
+    /// No attempt could be made, for example because no address is known.
+    #[error("cannot reach the device: {0}")]
+    Unreachable(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The connection ended before both sides were authenticated.
+    #[error("connection ended during the handshake: {0}")]
+    Closed(#[source] CloseReason),
+    /// The peer sent an oversized or incomplete handshake message.
+    #[error("bad handshake message: {0}")]
+    BadMessage(#[source] MessageError),
+    /// The peer's device record is malformed or its signature does not match.
+    #[error("bad device record: {0}")]
+    BadRecord(#[from] DecodeError),
+    /// The peer presented a valid record of another device. It may be replaying
+    /// a record that it received from its owner.
+    #[error("the device record belongs to another device")]
+    WrongNode,
+}
+
+impl From<MessageError> for ConnectError {
+    fn from(error: MessageError) -> Self {
+        match error {
+            MessageError::Closed(reason) => reason.into(),
+            other => Self::BadMessage(other),
+        }
+    }
+}
+
+impl From<CloseReason> for ConnectError {
+    fn from(reason: CloseReason) -> Self {
+        match reason {
+            CloseReason::TimedOut => Self::Timeout,
+            other => Self::Closed(other),
+        }
+    }
+}
+
+impl From<ConnectionError> for ConnectError {
+    fn from(error: ConnectionError) -> Self {
+        CloseReason::from(error).into()
+    }
+}
+
+impl From<ConnectingError> for ConnectError {
+    fn from(error: ConnectingError) -> Self {
+        match error {
+            ConnectingError::ConnectionError { source, .. } => source.into(),
+            other => Self::Unreachable(Box::new(other)),
+        }
+    }
+}
+
+impl From<IrohConnectError> for ConnectError {
+    fn from(error: IrohConnectError) -> Self {
+        match error {
+            IrohConnectError::Connecting { source, .. } => source.into(),
+            IrohConnectError::Connection { source, .. } => source.into(),
+            other => Self::Unreachable(Box::new(other)),
+        }
+    }
+}
+
+/// This device on the network. Clones share the same endpoint.
+///
+/// Call [`close`](Self::close) before dropping the last clone. Otherwise peers
+/// notice only after a timeout that the device is gone.
+#[derive(Clone)]
+pub struct Endpoint {
+    inner: iroh::Endpoint,
+    node: NodeId,
+    record: Arc<[u8]>,
+    has_relays: bool,
+    connect_timeout: Duration,
+    handshakes: Arc<Semaphore>,
+}
+
+impl Endpoint {
+    /// Opens the network endpoint of the device that owns `key`.
+    ///
+    /// `record` is shown to every peer that completes the encrypted handshake.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BindError`] if the record is for another device, the settings
+    /// contradict each other or the network cannot be set up.
+    pub async fn bind(
+        key: DeviceKey,
+        record: &DeviceRecord,
+        config: Config,
+    ) -> Result<Self, BindError> {
+        Self::bind_with(key, record, config, |builder| builder).await
+    }
+
+    /// `adjust` lets tests trust the certificate of a local relay.
+    pub(crate) async fn bind_with(
+        key: DeviceKey,
+        record: &DeviceRecord,
+        config: Config,
+        adjust: impl FnOnce(Builder) -> Builder,
+    ) -> Result<Self, BindError> {
+        let node = key.node_id();
+        if record.node() != node {
+            return Err(BindError::WrongRecord);
+        }
+        let relay_mode = match config.relays {
+            Relays::None => RelayMode::Disabled,
+            Relays::Urls(urls) => RelayMode::custom(urls),
+            Relays::PublicForDevelopment => RelayMode::Default,
+        };
+        let has_relays = !relay_mode.relay_map().is_empty();
+
+        let mut builder = iroh::Endpoint::builder(presets::Minimal)
+            .secret_key(key.into_inner())
+            .alpns(vec![ALPN.to_vec()])
+            .relay_mode(relay_mode)
+            .transport_config(transport_config());
+        if config.paths == Paths::RelayOnly {
+            if !has_relays {
+                return Err(BindError::NoRelays);
+            }
+            builder = builder
+                .clear_ip_transports()
+                .portmapper_config(PortmapperConfig::Disabled);
+        } else if !config.bind.is_empty() {
+            if config.bind.iter().all(|addr| addr.ip().is_loopback()) {
+                builder = builder.portmapper_config(PortmapperConfig::Disabled);
+            }
+            builder = builder.clear_ip_transports();
+            for addr in config.bind {
+                builder = builder
+                    .bind_addr(addr)
+                    .map_err(|error| BindError::Network(Box::new(error)))?;
+            }
+        }
+        let inner = adjust(builder)
+            .bind()
+            .await
+            .map_err(|error| BindError::Network(Box::new(error)))?;
+
+        Ok(Self {
+            inner,
+            node,
+            record: record.encode().into(),
+            has_relays,
+            connect_timeout: config.connect_timeout,
+            handshakes: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
+        })
+    }
+
+    /// This device's id.
+    #[must_use]
+    pub fn node_id(&self) -> NodeId {
+        self.node
+    }
+
+    /// Where this device can be reached now. It changes with the network, and it
+    /// names no relay until [`wait_for_relay`](Self::wait_for_relay) succeeds.
+    #[must_use]
+    pub fn address(&self) -> PeerAddress {
+        PeerAddress::from_iroh(self.node, &self.inner.addr())
+    }
+
+    /// Waits until the device can be reached through a relay. Returns `false` if
+    /// that did not happen within `limit`, and at once if no relays are set.
+    pub async fn wait_for_relay(&self, limit: Duration) -> bool {
+        self.has_relays && timeout(limit, self.inner.online()).await.is_ok()
+    }
+
+    /// Connects to a device and exchanges device records with it.
+    ///
+    /// Success proves the peer's device and profile, not that the profile is a
+    /// known contact. That decision is the caller's; see the crate
+    /// documentation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConnectError`] if the device cannot be reached in time or does
+    /// not present a valid record of its own.
+    pub async fn connect(&self, address: &PeerAddress) -> Result<Connection, ConnectError> {
+        let deadline = Instant::now() + self.connect_timeout;
+        let connecting = self.inner.connect(address.to_iroh(), ALPN);
+        let conn = timeout_at(deadline, connecting)
+            .await
+            .map_err(|_| ConnectError::Timeout)??;
+        self.authenticate(conn, deadline, Role::Dialer).await
+    }
+
+    /// Waits for the next incoming connection. Returns `None` once the endpoint
+    /// is closed.
+    ///
+    /// Finish each one with [`Incoming::accept`] in its own task, so that a slow
+    /// peer does not hold up the others. While 64 of them are unfinished, this
+    /// method waits and further attempts stay in a bounded queue. It can be
+    /// cancelled without losing a connection.
+    pub async fn accept(&self) -> Option<Incoming> {
+        let permit = self.handshakes.clone().acquire_owned().await.ok()?;
+        let inner = self.inner.accept().await?;
+        Some(Incoming {
+            inner,
+            endpoint: self.clone(),
+            _permit: permit,
+        })
+    }
+
+    /// Closes all connections, tells the peers, and stops the endpoint. Takes a
+    /// few seconds at most when a peer does not respond.
+    pub async fn close(&self) {
+        self.inner.close().await;
+    }
+
+    async fn authenticate(
+        &self,
+        conn: iroh::endpoint::Connection,
+        deadline: Instant,
+        role: Role,
+    ) -> Result<Connection, ConnectError> {
+        let result = timeout_at(deadline, exchange_records(&conn, &self.record, role))
+            .await
+            .unwrap_or(Err(ConnectError::Timeout));
+        match result {
+            Ok(record) => Ok(Connection::new(conn, record)),
+            Err(error) => {
+                conn.close(CLOSE_REFUSED, b"");
+                Err(error)
+            }
+        }
+    }
+}
+
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("node", &self.node)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An incoming connection whose sender is not known yet. Dropping it refuses the
+/// connection.
+pub struct Incoming {
+    inner: iroh::endpoint::Incoming,
+    endpoint: Endpoint,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Incoming {
+    /// Completes the handshake and exchanges device records.
+    ///
+    /// The peer's record is checked before this device's own record is sent.
+    /// Success proves the peer's device and profile, not that the profile is a
+    /// known contact. That decision is the caller's; see the crate
+    /// documentation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConnectError`] if the peer does not present a valid record of
+    /// its own in time.
+    pub async fn accept(self) -> Result<Connection, ConnectError> {
+        let deadline = Instant::now() + self.endpoint.connect_timeout;
+        let accepting = self.inner.accept()?;
+        let conn = timeout_at(deadline, accepting)
+            .await
+            .map_err(|_| ConnectError::Timeout)??;
+        self.endpoint
+            .authenticate(conn, deadline, Role::Listener)
+            .await
+    }
+}
+
+impl fmt::Debug for Incoming {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Incoming").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Role {
+    Dialer,
+    Listener,
+}
+
+/// The dialer opens a stream and sends its record. The listener checks it and
+/// answers with its own on the same stream.
+async fn exchange_records(
+    conn: &iroh::endpoint::Connection,
+    own_record: &[u8],
+    role: Role,
+) -> Result<DeviceRecord, ConnectError> {
+    match role {
+        Role::Dialer => {
+            let (mut send, mut recv) = conn.open_bi().await?;
+            write_frame(&mut send, own_record).await?;
+            check_record(conn, &read_frame(&mut recv, MAX_RECORD_LEN).await?)
+        }
+        Role::Listener => {
+            let (mut send, mut recv) = conn.accept_bi().await?;
+            let record = check_record(conn, &read_frame(&mut recv, MAX_RECORD_LEN).await?)?;
+            write_frame(&mut send, own_record).await?;
+            Ok(record)
+        }
+    }
+}
+
+fn check_record(
+    conn: &iroh::endpoint::Connection,
+    bytes: &[u8],
+) -> Result<DeviceRecord, ConnectError> {
+    let record = DeviceRecord::decode(bytes)?;
+    if key::node_id(conn.remote_id()) == Some(record.node()) {
+        Ok(record)
+    } else {
+        Err(ConnectError::WrongNode)
+    }
+}
+
+/// Limits what a peer can make this device hold in memory. Message streams are
+/// allowed only after authentication, see [`Connection::new`].
+fn transport_config() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(VarInt::from_u32(1))
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .receive_window(VarInt::from_u32(connection::RECEIVE_WINDOW))
+        .send_window(u64::from(connection::RECEIVE_WINDOW))
+        .datagram_receive_buffer_size(Some(connection::DATAGRAM_BUFFER))
+        .datagram_send_buffer_size(connection::DATAGRAM_BUFFER)
+        .build()
+}

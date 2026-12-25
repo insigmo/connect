@@ -1,0 +1,560 @@
+//! Everything here runs on loopback and needs no internet. The tests live inside
+//! the crate because hostile peers speak the wire format directly and the local
+//! relay has a self-signed certificate.
+
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    time::{Duration, Instant},
+};
+
+use connect_core::{
+    DecodeError,
+    identity::{DeviceRecord, NodeId, ProfileKey},
+};
+use iroh::{
+    RelayMode,
+    endpoint::{SendStream, presets},
+    test_utils::run_relay_server,
+    tls::CaTlsConfig,
+};
+use tokio::time::timeout;
+
+use crate::{
+    ALPN, BindError, CloseReason, Config, ConnectError, Connection, DatagramError, DeviceKey,
+    Endpoint, InvalidAddress, MAX_ADDRESS_TEXT_LEN, MAX_MESSAGE_LEN, MessageError, PathKind, Paths,
+    PeerAddress, RelayUrl, Relays, connection::write_frame, key,
+};
+
+const SOON: Duration = Duration::from_secs(10);
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(1);
+
+fn loopback() -> SocketAddr {
+    (Ipv4Addr::LOCALHOST, 0).into()
+}
+
+fn config(relays: Relays) -> Config {
+    Config {
+        bind: vec![loopback()],
+        connect_timeout: SOON,
+        ..Config::new(relays)
+    }
+}
+
+fn record_for(node: NodeId) -> DeviceRecord {
+    DeviceRecord::issue(&ProfileKey::generate().unwrap(), node, 1, 0)
+}
+
+async fn start(config: Config) -> (Endpoint, DeviceRecord) {
+    let key = DeviceKey::generate();
+    let record = record_for(key.node_id());
+    let endpoint = Endpoint::bind_with(key, &record, config, |builder| {
+        builder.ca_tls_config(CaTlsConfig::insecure_skip_verify())
+    })
+    .await
+    .unwrap();
+    (endpoint, record)
+}
+
+async fn start_direct() -> (Endpoint, DeviceRecord) {
+    start(config(Relays::None)).await
+}
+
+async fn accept(endpoint: &Endpoint) -> Result<Connection, ConnectError> {
+    endpoint.accept().await.unwrap().accept().await
+}
+
+async fn connect_pair(dialer: &Endpoint, listener: &Endpoint) -> (Connection, Connection) {
+    let address = listener.address();
+    let (at_dialer, at_listener) = tokio::join!(dialer.connect(&address), accept(listener));
+    (at_dialer.unwrap(), at_listener.unwrap())
+}
+
+/// An endpoint without our handshake, to play a hostile peer.
+async fn raw_peer(alpn: &[u8]) -> iroh::Endpoint {
+    iroh::Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .clear_ip_transports()
+        .bind_addr(loopback())
+        .unwrap()
+        .alpns(vec![alpn.to_vec()])
+        .bind()
+        .await
+        .unwrap()
+}
+
+fn raw_node(peer: &iroh::Endpoint) -> NodeId {
+    key::node_id(peer.id()).unwrap()
+}
+
+/// How a listener with a one second limit answers a dialer that sends `bytes`
+/// as its handshake and then, if `finish`, ends the stream.
+async fn answer_to(bytes: impl AsyncFnOnce(NodeId, &mut SendStream), finish: bool) -> ConnectError {
+    let (listener, _) = start(Config {
+        connect_timeout: HANDSHAKE_LIMIT,
+        ..config(Relays::None)
+    })
+    .await;
+    let peer = raw_peer(ALPN).await;
+    let address = listener.address().to_iroh();
+    let hostile = async {
+        let conn = peer.connect(address, ALPN).await.unwrap();
+        let (mut send, recv) = conn.open_bi().await.unwrap();
+        bytes(raw_node(&peer), &mut send).await;
+        if finish {
+            send.finish().unwrap();
+        }
+        let closed = timeout(SOON, conn.closed()).await.unwrap();
+        assert_eq!(CloseReason::from(closed), CloseReason::Refused);
+        drop((send, recv));
+    };
+    let started = Instant::now();
+    let (error, ()) = tokio::join!(async { accept(&listener).await.unwrap_err() }, hostile);
+    assert!(started.elapsed() < HANDSHAKE_LIMIT * 3);
+    listener.close().await;
+    peer.close().await;
+    error
+}
+
+#[tokio::test]
+async fn both_sides_learn_the_verified_profile_over_a_direct_path() {
+    let (a, record_a) = start_direct().await;
+    let (b, record_b) = start_direct().await;
+    let (at_a, at_b) = connect_pair(&a, &b).await;
+
+    assert_eq!(at_a.record(), &record_b);
+    assert_eq!(at_b.record(), &record_a);
+    assert_eq!(at_a.profile(), record_b.profile());
+    assert_eq!(at_b.node_id(), a.node_id());
+    for conn in [&at_a, &at_b] {
+        let path = timeout(SOON, conn.path_changes().next()).await;
+        assert_eq!(path.unwrap().unwrap().kind, PathKind::Direct);
+        let path = conn.path().unwrap();
+        assert_eq!(path.kind, PathKind::Direct);
+        assert!(path.rtt > Duration::ZERO && path.rtt < Duration::from_secs(1));
+        assert!(path.remote().starts_with("127.0.0.1:"));
+        assert!(!format!("{path:?}").contains("127.0.0.1"));
+    }
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn messages_arrive_complete_and_in_order() {
+    let (a, _) = start_direct().await;
+    let (b, _) = start_direct().await;
+    let (at_a, at_b) = connect_pair(&a, &b).await;
+
+    let mut messages: Vec<Vec<u8>> = (0..100u8).map(|n| vec![n; 10]).collect();
+    messages.push(Vec::new());
+    messages.push(vec![7; MAX_MESSAGE_LEN]);
+    let send = async {
+        for message in &messages {
+            at_a.send_message(message).await.unwrap();
+        }
+    };
+    let receive = async {
+        for message in &messages {
+            assert_eq!(&at_b.recv_message().await.unwrap(), message);
+        }
+    };
+    timeout(SOON, async { tokio::join!(send, receive) })
+        .await
+        .unwrap();
+
+    at_b.send_message(b"back").await.unwrap();
+    assert_eq!(at_a.recv_message().await.unwrap(), b"back");
+    assert_eq!(
+        at_a.send_message(&vec![0; MAX_MESSAGE_LEN + 1]).await,
+        Err(MessageError::TooLarge {
+            max: MAX_MESSAGE_LEN
+        })
+    );
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn a_bad_message_does_not_break_the_connection() {
+    let (a, _) = start_direct().await;
+    let (b, _) = start_direct().await;
+    let (at_a, at_b) = connect_pair(&a, &b).await;
+
+    let mut stream = at_a.inner.open_uni().await.unwrap();
+    stream.write_all(&u32::MAX.to_be_bytes()).await.unwrap();
+    assert_eq!(
+        at_b.recv_message().await,
+        Err(MessageError::TooLarge {
+            max: MAX_MESSAGE_LEN
+        })
+    );
+
+    // A cancelled send looks like this: the length, part of the data, the end.
+    let mut stream = at_a.inner.open_uni().await.unwrap();
+    stream.write_all(&[0, 0, 0, 9, 1, 2]).await.unwrap();
+    drop(stream);
+    assert_eq!(at_b.recv_message().await, Err(MessageError::Incomplete));
+
+    let mut stream = at_a.inner.open_uni().await.unwrap();
+    stream.write_all(&[0, 0, 0, 1, 1, 2, 3]).await.unwrap();
+    stream.finish().unwrap();
+    assert_eq!(at_b.recv_message().await, Err(MessageError::Incomplete));
+
+    at_a.send_message(b"still works").await.unwrap();
+    assert_eq!(at_b.recv_message().await.unwrap(), b"still works");
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn datagrams_arrive() {
+    let (a, _) = start_direct().await;
+    let (b, _) = start_direct().await;
+    let (at_a, at_b) = connect_pair(&a, &b).await;
+
+    // Any one of them may be lost, so keep sending until one arrives.
+    let send = async {
+        loop {
+            at_a.send_datagram(&b"media"[..]).unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let received = timeout(SOON, async {
+        tokio::select! {
+            datagram = at_b.recv_datagram() => datagram.unwrap(),
+            () = send => unreachable!(),
+        }
+    });
+    assert_eq!(received.await.unwrap(), &b"media"[..]);
+
+    let max = at_a.max_datagram_len().unwrap();
+    assert!(max >= 1000, "too small for media: {max}");
+    assert_eq!(
+        at_a.send_datagram(vec![0; 65_000]),
+        Err(DatagramError::TooLarge)
+    );
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn listener_refuses_a_record_of_another_device() {
+    let error = answer_to(
+        async |_, stream| {
+            let stolen = record_for(DeviceKey::generate().node_id());
+            write_frame(stream, &stolen.encode()).await.unwrap();
+        },
+        false,
+    )
+    .await;
+    assert!(matches!(error, ConnectError::WrongNode), "{error:?}");
+}
+
+#[tokio::test]
+async fn dialer_refuses_a_record_of_another_device() {
+    let (dialer, _) = start_direct().await;
+    let peer = raw_peer(ALPN).await;
+    let address = PeerAddress::from_iroh(raw_node(&peer), &peer.addr());
+    let hostile = async {
+        let conn = peer.accept().await.unwrap().await.unwrap();
+        let (mut send, _recv) = conn.accept_bi().await.unwrap();
+        let stolen = record_for(DeviceKey::generate().node_id());
+        write_frame(&mut send, &stolen.encode()).await.unwrap();
+        CloseReason::from(conn.closed().await)
+    };
+    let (result, closed) = tokio::join!(dialer.connect(&address), hostile);
+    let error = result.unwrap_err();
+    assert!(matches!(error, ConnectError::WrongNode), "{error:?}");
+    assert_eq!(closed, CloseReason::Refused);
+    dialer.close().await;
+    peer.close().await;
+}
+
+#[tokio::test]
+async fn oversized_handshake_is_refused() {
+    let error = answer_to(
+        async |_, stream| write_frame(stream, &[0; 10_000]).await.unwrap(),
+        false,
+    )
+    .await;
+    assert!(
+        matches!(
+            error,
+            ConnectError::BadMessage(MessageError::TooLarge { max: 256 })
+        ),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn malformed_handshakes_are_refused() {
+    let garbage = answer_to(
+        async |_, stream| write_frame(stream, &[1; 100]).await.unwrap(),
+        false,
+    )
+    .await;
+    assert!(
+        matches!(garbage, ConnectError::BadRecord(DecodeError::Malformed)),
+        "{garbage:?}"
+    );
+
+    let forged = answer_to(
+        async |node, stream| {
+            let mut record = record_for(node).encode();
+            *record.last_mut().unwrap() ^= 1;
+            write_frame(stream, &record).await.unwrap();
+        },
+        false,
+    )
+    .await;
+    assert!(
+        matches!(forged, ConnectError::BadRecord(DecodeError::BadSignature)),
+        "{forged:?}"
+    );
+
+    let cut_short = answer_to(
+        async |node, stream| {
+            let record = record_for(node).encode();
+            let len = u32::try_from(record.len()).unwrap();
+            stream.write_all(&len.to_be_bytes()).await.unwrap();
+            stream.write_all(&record[..20]).await.unwrap();
+        },
+        true,
+    )
+    .await;
+    assert!(
+        matches!(
+            cut_short,
+            ConnectError::BadMessage(MessageError::Incomplete)
+        ),
+        "{cut_short:?}"
+    );
+}
+
+#[tokio::test]
+async fn silent_peers_are_refused_in_time() {
+    let nothing = answer_to(async |_, _| {}, false).await;
+    assert!(matches!(nothing, ConnectError::Timeout), "{nothing:?}");
+
+    let stalled = answer_to(
+        async |_, stream| stream.write_all(&[0, 0, 0]).await.unwrap(),
+        false,
+    )
+    .await;
+    assert!(matches!(stalled, ConnectError::Timeout), "{stalled:?}");
+}
+
+#[tokio::test]
+async fn a_silent_peer_can_neither_block_others_nor_send_messages() {
+    let (listener, _) = start_direct().await;
+    let (dialer, _) = start_direct().await;
+    let peer = raw_peer(ALPN).await;
+    let address = listener.address().to_iroh();
+    let connecting = tokio::spawn({
+        let peer = peer.clone();
+        async move { peer.connect(address, ALPN).await.unwrap() }
+    });
+    let incoming = tokio::spawn(listener.accept().await.unwrap().accept());
+    let silent = connecting.await.unwrap();
+    assert!(
+        timeout(Duration::from_millis(200), silent.open_uni())
+            .await
+            .is_err()
+    );
+
+    connect_pair(&dialer, &listener).await;
+    assert!(!incoming.is_finished());
+    for endpoint in [listener, dialer] {
+        endpoint.close().await;
+    }
+    assert!(incoming.await.unwrap().is_err());
+    peer.close().await;
+}
+
+#[tokio::test]
+async fn another_protocol_version_is_reported_as_such() {
+    let (dialer, _) = start_direct().await;
+    let peer = raw_peer(b"connect/999").await;
+    let address = PeerAddress::from_iroh(raw_node(&peer), &peer.addr());
+    let (result, _) = tokio::join!(dialer.connect(&address), async {
+        peer.accept().await.unwrap().await.map(drop)
+    });
+    let error = result.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ConnectError::Closed(CloseReason::IncompatibleVersion)
+        ),
+        "{error:?}"
+    );
+    dialer.close().await;
+    peer.close().await;
+}
+
+#[tokio::test]
+async fn an_absent_device_is_reported_in_time() {
+    let (dialer, _) = start(Config {
+        connect_timeout: HANDSHAKE_LIMIT,
+        ..config(Relays::None)
+    })
+    .await;
+    let absent = DeviceKey::generate().node_id();
+    let unused = std::net::UdpSocket::bind(loopback()).unwrap();
+    let address = PeerAddress::new(absent, vec![], vec![unused.local_addr().unwrap()]);
+    let started = Instant::now();
+    let error = dialer.connect(&address).await.unwrap_err();
+    assert!(matches!(error, ConnectError::Timeout), "{error:?}");
+    assert!(started.elapsed() < HANDSHAKE_LIMIT * 2);
+
+    let unknown = DeviceKey::generate().node_id();
+    let nowhere = PeerAddress::new(unknown, vec![], vec![]);
+    let error = dialer.connect(&nowhere).await.unwrap_err();
+    assert!(matches!(error, ConnectError::Unreachable(_)), "{error:?}");
+    dialer.close().await;
+}
+
+#[tokio::test]
+async fn closing_is_seen_by_everyone_waiting() {
+    let (a, _) = start_direct().await;
+    let (b, _) = start_direct().await;
+    let (at_a, at_b) = connect_pair(&a, &b).await;
+    let mut changes = at_b.path_changes();
+    changes.next().await.unwrap();
+
+    at_a.close();
+    assert_eq!(at_a.closed().await, CloseReason::Local);
+    assert_eq!(
+        timeout(SOON, at_b.closed()).await.unwrap(),
+        CloseReason::ByPeer
+    );
+    assert!(changes.next().await.is_none());
+    assert_eq!(at_b.recv_datagram().await, Err(CloseReason::ByPeer));
+    assert_eq!(
+        at_b.recv_message().await,
+        Err(MessageError::Closed(CloseReason::ByPeer))
+    );
+    assert_eq!(
+        at_b.send_message(b"late").await,
+        Err(MessageError::Closed(CloseReason::ByPeer))
+    );
+
+    let ((), incoming) = tokio::join!(b.close(), b.accept());
+    assert!(incoming.is_none());
+    a.close().await;
+}
+
+#[tokio::test]
+async fn relay_only_traffic_is_reported_as_relayed() {
+    let (_, url, _relay) = run_relay_server().await.unwrap();
+    let relay_only = || Config {
+        paths: Paths::RelayOnly,
+        ..config(Relays::Urls(vec![url.clone()]))
+    };
+    let (a, _) = start(relay_only()).await;
+    let (b, _) = start(relay_only()).await;
+    assert!(a.wait_for_relay(SOON).await && b.wait_for_relay(SOON).await);
+    assert_eq!(b.address().relays(), std::slice::from_ref(&url));
+    assert!(b.address().direct().is_empty());
+
+    let (at_a, at_b) = connect_pair(&a, &b).await;
+    at_a.send_message(b"through the relay").await.unwrap();
+    assert_eq!(at_b.recv_message().await.unwrap(), b"through the relay");
+    // Long enough for a direct path to appear if one were possible.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for conn in [&at_a, &at_b] {
+        let path = conn.path().unwrap();
+        assert_eq!(path.kind, PathKind::Relay);
+        assert_eq!(path.remote(), url.to_string());
+    }
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn a_relayed_connection_becomes_direct_without_reconnecting() {
+    let (_, url, _relay) = run_relay_server().await.unwrap();
+    let (a, _) = start(config(Relays::Urls(vec![url.clone()]))).await;
+    let (b, _) = start(config(Relays::Urls(vec![url]))).await;
+    assert!(a.wait_for_relay(SOON).await && b.wait_for_relay(SOON).await);
+
+    // The dialer knows only the relay, so the connection has to start there.
+    let address = b.address().without_direct();
+    let (dialed, accepted) = tokio::join!(a.connect(&address), accept(&b));
+    let (at_a, at_b) = (dialed.unwrap(), accepted.unwrap());
+
+    let mut changes = at_a.path_changes();
+    let first = changes.next().await.unwrap();
+    assert_eq!(first.kind, PathKind::Relay);
+    let direct = timeout(SOON, async {
+        loop {
+            let path = changes.next().await.unwrap();
+            if path.kind == PathKind::Direct {
+                break;
+            }
+        }
+    });
+    direct.await.expect("no direct path was found");
+
+    at_a.send_message(b"same connection").await.unwrap();
+    assert_eq!(at_b.recv_message().await.unwrap(), b"same connection");
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn contradictory_settings_are_refused() {
+    let foreign = record_for(DeviceKey::generate().node_id());
+    let result = Endpoint::bind(DeviceKey::generate(), &foreign, config(Relays::None)).await;
+    assert!(matches!(result, Err(BindError::WrongRecord)));
+
+    for relays in [Relays::None, Relays::Urls(vec![])] {
+        let key = DeviceKey::generate();
+        let record = record_for(key.node_id());
+        let config = Config {
+            paths: Paths::RelayOnly,
+            ..config(relays)
+        };
+        let result = Endpoint::bind(key, &record, config).await;
+        assert!(matches!(result, Err(BindError::NoRelays)));
+    }
+}
+
+#[test]
+fn device_key_survives_storage_and_stays_out_of_debug_output() {
+    let key = DeviceKey::from_secret_bytes(&[0xAB; 32]);
+    let copy = DeviceKey::from_secret_bytes(&key.secret_bytes());
+    assert_eq!(copy.node_id(), key.node_id());
+
+    let text = format!("{key:?} {key:#?}").to_lowercase();
+    assert!(text.contains(&key.node_id().to_string()));
+    assert!(!text.contains("abab") && !text.contains("171, 171"));
+}
+
+#[test]
+fn address_text_round_trips_and_bad_text_is_refused() {
+    let url: RelayUrl = "https://relay.example".parse().unwrap();
+    let address = PeerAddress::new(
+        DeviceKey::generate().node_id(),
+        vec![url],
+        vec![
+            "192.0.2.7:4433".parse().unwrap(),
+            "[2001:db8::1]:4433".parse().unwrap(),
+        ],
+    );
+    let text = address.to_string();
+    assert_eq!(text.parse(), Ok(address.clone()));
+    assert!(!format!("{address:?}").contains("192.0.2.7"));
+    assert!(address.clone().without_direct().direct().is_empty());
+
+    let too_long = "A".repeat(MAX_ADDRESS_TEXT_LEN + 1);
+    let trailing = format!("{text}AAAA");
+    for bad in [
+        "",
+        "AAAA",
+        "?",
+        &text[..text.len() - 4],
+        &trailing,
+        &too_long,
+    ] {
+        assert_eq!(bad.parse::<PeerAddress>(), Err(InvalidAddress), "{bad}");
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "connect-probe"
+description = "Measures a peer-to-peer connection between two devices"
+version.workspace = true
+edition.workspace = true
+# iroh needs a newer compiler than the core crate.
+rust-version = "1.91"
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+connect-core = { path = "../core" }
+connect-net = { path = "../net" }
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0.24"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }

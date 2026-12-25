@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core"]
+members = ["crates/core", "crates/net", "crates/probe"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,6 +8,11 @@ edition = "2024"
 rust-version = "1.89"
 license = "MPL-2.0"
 publish = false
+
+[workspace.dependencies]
+# Pinned exactly, so that measurements do not change by themselves.
+iroh = { version = "=1.7.0", default-features = false }
+tokio = "1.44"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
