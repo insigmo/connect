@@ -4,7 +4,7 @@ use std::{fs, path::Path, sync::Arc};
 
 use connect_backup::{BackupSecret, LocalFolder, Phrase, Repository};
 use connect_core::identity::{DeviceRecord, ProfileId};
-use connect_net::RelayUrl;
+use connect_net::{DeviceKey, RelayUrl};
 use connect_store::{FileState, Store};
 use tempfile::TempDir;
 
@@ -47,7 +47,9 @@ async fn replacement(disk: &TempDir, device: u8, relay: &RelayUrl) -> Phone {
     assert_eq!(restored.lost_files, 0);
     drop(restored);
     let found = find(disk, &secret()).unwrap();
-    let record = found.issue_record(device_key(device).node_id()).unwrap();
+    let record = found
+        .issue_record(device_key(device, relay).node_id())
+        .unwrap();
     let (seed, generation, name) = (1, record.generation(), "Alice");
     let calls = Some(CallSupport::default());
     let parts = (seed, device, generation, name);
@@ -102,7 +104,8 @@ async fn a_lost_phone_is_replaced() {
     assert_eq!(after[0], before[0]);
     let hash = after[0].content.attachments[0].hash;
     let path = new.messenger.file_path(hash).await.unwrap();
-    assert!(fs::read(path).unwrap() == photo);
+    let is_same = fs::read(path).unwrap() == photo;
+    assert!(is_same);
 
     // The contact learns about the new phone and gets what was in the queue.
     until("the waiting message", async || {
@@ -127,7 +130,7 @@ async fn only_the_changes_are_written_again() {
     let (relay, _server) = relay().await;
     let (phone, bob) = alice_and_bob(&relay).await;
     bob.stop().await;
-    phone.send_file(bob.id(), &[7; 1_000_000]).await;
+    phone.send_file(bob.id(), &vec![7; 1_000_000]).await;
     let disk = tempfile::tempdir().unwrap();
     let first = back_up(&phone, &disk).await.unwrap();
     assert!(first.written_bytes > 1_000_000);
@@ -137,7 +140,7 @@ async fn only_the_changes_are_written_again() {
     assert!(second.written_bytes > 0 && second.written_bytes < 100_000);
 
     // The same file in another message takes no more room.
-    phone.send_file(bob.id(), &[7; 1_000_000]).await;
+    phone.send_file(bob.id(), &vec![7; 1_000_000]).await;
     let third = back_up(&phone, &disk).await.unwrap();
     assert!(third.written_bytes < 100_000);
     let dir = tempfile::tempdir().unwrap();
@@ -169,7 +172,7 @@ async fn a_phone_that_was_replaced_leaves_the_backup_alone() {
     assert_eq!(found.len(), 1);
     // The next replacement is newer than this one.
     let next = find(&disk, &secret()).unwrap();
-    let next = next.issue_record(device_key(10).node_id()).unwrap();
+    let next = next.issue_record(device_key(10, &relay).node_id()).unwrap();
     assert!(next.generation() > new.generation);
 }
 
@@ -187,7 +190,7 @@ async fn a_backup_says_nothing_about_the_device() {
     let folder = Arc::new(LocalFolder::open(disk.path()).unwrap());
     let repository = Repository::open(folder, &secret()).unwrap();
     let content = repository.latest().unwrap().content;
-    let device = device_key(phone.device);
+    let device = device_key(phone.device, &relay);
     let node = *device.node_id().as_bytes();
     let mut pieces = Vec::new();
     for blob in &content.conversations {
@@ -196,15 +199,15 @@ async fn a_backup_says_nothing_about_the_device() {
     let contains = |bytes: &[u8]| pieces.windows(bytes.len()).any(|part| part == bytes);
     assert!(!contains(&node) && !contains(device.secret_bytes().as_slice()));
     // The search would have found it: the contact's device has to be there.
-    assert!(contains(device_key(2).node_id().as_bytes()));
+    assert!(contains(device_key(2, &relay).node_id().as_bytes()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn damage_is_reported_and_files_can_be_given_up() {
     let (relay, _server) = relay().await;
     let (phone, bob) = alice_and_bob(&relay).await;
-    let mine = phone.send_file(bob.id(), &[1; 300_000]).await;
-    bob.send_file(phone.id(), &[2; 300_000]).await;
+    let mine = phone.send_file(bob.id(), &vec![1; 300_000]).await;
+    bob.send_file(phone.id(), &vec![2; 300_000]).await;
     until("both files", async || {
         let messages = phone.conversation(bob.id()).await;
         let is_there = |message: &StoredMessage| message.file_states == [FileState::Available];
@@ -262,11 +265,11 @@ async fn progress_reaches_the_end_and_bad_files_stay_out() {
     let (relay, _server) = relay().await;
     let (phone, bob) = alice_and_bob(&relay).await;
     bob.stop().await;
-    let bad = phone.send_file(bob.id(), &[1; 50_000]).await;
-    phone.send_file(bob.id(), &[2; 50_000]).await;
+    let bad = phone.send_file(bob.id(), &vec![1; 50_000]).await;
+    phone.send_file(bob.id(), &vec![2; 50_000]).await;
     let uses = phone.messenger.read(Store::file_uses).await.unwrap();
     let hash = uses.iter().find(|used| used.message == bad).unwrap().hash;
-    fs::write(phone.object(&hash), [9; 50_000]).unwrap();
+    fs::write(phone.object(&hash), vec![9; 50_000]).unwrap();
 
     let disk = tempfile::tempdir().unwrap();
     let folder = Arc::new(LocalFolder::create(disk.path()).unwrap());
@@ -288,7 +291,7 @@ async fn progress_reaches_the_end_and_bad_files_stay_out() {
 #[test]
 fn a_restored_record_is_newer_than_what_the_backup_knows() {
     let key = super::profile_key(1);
-    let node = device_key(9).node_id();
+    let node = DeviceKey::from_secret_bytes(&[9; 32]).node_id();
     let generation = |known, backed_up_at, now| {
         let issued = DeviceRecord::issue_after_restore(&key, node, known, backed_up_at, now);
         issued.map(|record| record.generation())

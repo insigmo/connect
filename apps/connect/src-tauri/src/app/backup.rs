@@ -324,10 +324,10 @@ impl App {
             )
         };
         let restored = spawn_blocking(restore).await;
-        let (profile, lost) = restored.map_err(|_| Failure::Internal)??;
+        let (profile, missing_files) = restored.map_err(|_| Failure::Internal)??;
         self.pending(|pending| *pending = Pending::default());
         self.run(profile).await?;
-        Ok(lost)
+        Ok(missing_files)
     }
 }
 
