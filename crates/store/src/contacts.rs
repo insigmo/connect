@@ -19,7 +19,7 @@ use crate::{
 pub const MAX_CONTACT_NAME_LEN: usize = 256;
 
 const CONTACT_REQUESTS: &str = "contact_requests";
-const SUPERSEDING_RECORD: &str = "superseding_record";
+pub(crate) const SUPERSEDING_RECORD: &str = "superseding_record";
 
 /// What a contact may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

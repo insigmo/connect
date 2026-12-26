@@ -66,6 +66,7 @@ use aws_lc_sqlcipher as _;
 
 mod calls;
 mod contacts;
+mod copy;
 mod database;
 mod error;
 mod event;

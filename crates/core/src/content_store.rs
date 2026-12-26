@@ -673,7 +673,11 @@ fn delete_file(path: &Path) -> io::Result<()> {
 
 /// Repeats `operation` while Windows says that another process is using the
 /// file, for 450 ms in total.
-fn retry_while_busy(mut operation: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+///
+/// # Errors
+///
+/// Returns the last error of `operation`.
+pub fn retry_while_busy(mut operation: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     const ACCESS_DENIED: i32 = 5;
     const SHARING_VIOLATION: i32 = 32;
 
