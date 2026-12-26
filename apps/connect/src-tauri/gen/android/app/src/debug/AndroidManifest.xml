@@ -12,5 +12,10 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/test_files" />
         </provider>
+        <!-- e2e/phone-call.mjs drives calls with it. Only `adb shell` has this permission. -->
+        <receiver
+            android:exported="true"
+            android:name=".CallTrialReceiver"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

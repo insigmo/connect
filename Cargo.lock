@@ -942,14 +942,17 @@ name = "connect-app"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "connect-call",
  "connect-core",
  "connect-messenger",
  "connect-net",
  "connect-store",
  "getrandom 0.4.4",
  "iroh-relay",
+ "jni 0.22.5",
  "keyring-core",
  "opener",
+ "opus",
  "serde",
  "serde_json",
  "tauri",
@@ -4293,6 +4296,25 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "opus"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33718946cc77d4032911d4efe03a66dbcbfbd2bb16c3da06aaeadcc637c32216"
+dependencies = [
+ "opusic-sys",
+]
+
+[[package]]
+name = "opusic-sys"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
+dependencies = [
+ "cmake",
+ "pkg-config",
+]
 
 [[package]]
 name = "ordered-stream"

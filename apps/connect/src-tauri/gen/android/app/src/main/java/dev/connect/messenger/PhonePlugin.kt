@@ -23,6 +23,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.Executors
+import org.json.JSONArray
 
 @InvokeArg
 class SecretArgs {
@@ -42,6 +43,13 @@ class CopyArgs {
 @InvokeArg
 class TextArgs {
   lateinit var text: String
+}
+
+@InvokeArg
+class CallArgs {
+  var id: Long = 0
+  lateinit var name: String
+  var video: Boolean = false
 }
 
 @InvokeArg
@@ -144,6 +152,30 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       }
     )
     invoke.resolve()
+  }
+
+  /** Shows a call that the Rust side has begun. */
+  @Command
+  fun showCall(invoke: Invoke) {
+    val args = invoke.parseArgs(CallArgs::class.java)
+    main.post {
+      try {
+        CallService.open(activity, args.id, args.name, args.video)
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject(error.javaClass.simpleName)
+      }
+    }
+  }
+
+  /** What the chips of this phone can do with video. */
+  @Command
+  fun videoCodecs(invoke: Invoke) = later(invoke) {
+    val labels = { isEncoder: Boolean -> JSONArray(DeviceCodecs.formats(isEncoder).map { it.label }) }
+    JSObject().apply {
+      put("encode", labels(true))
+      put("decode", labels(false))
+    }
   }
 
   /** Tells the channel when the phone has another network or other addresses. */

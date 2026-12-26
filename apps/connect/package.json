@@ -13,7 +13,8 @@
     "tauri": "tauri",
     "screens": "node e2e/screens.mjs",
     "e2e": "node e2e/two-profiles.mjs",
-    "e2e:phone": "node e2e/phone.mjs"
+    "e2e:phone": "node e2e/phone.mjs",
+    "e2e:phone-call": "node e2e/phone-call.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",

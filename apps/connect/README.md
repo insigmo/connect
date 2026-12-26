@@ -61,13 +61,14 @@ with new profiles against a relay on this computer, on Windows only; see the top
 ## Android
 
 A development build for phones with a 64-bit ARM processor and Android 8 or later. Needs the SDK with the platform 36 and
-the build tools 36.0.0, the NDK 28.2, a JDK from 17 to 27 and `rustup target add aarch64-linux-android`. In `apps/connect`,
-with PowerShell:
+the build tools 36.0.0, the NDK 28.2, a JDK from 17 to 27 and `rustup target add aarch64-linux-android`. The sound codec Opus
+is built from its source, which needs CMake and, on Windows, also Ninja. In `apps/connect`, with PowerShell:
 
 ```
 $env:JAVA_HOME = '<folder of the JDK>'
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:NDK_HOME = "$env:ANDROID_HOME\ndk\28.2.13676358"
+$env:ANDROID_NDK_HOME = $env:NDK_HOME
 npm run tauri -- android build --debug --target aarch64 --apk
 adb install --user 0 -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 ```
@@ -84,11 +85,39 @@ which do not contain the code for it either.
 `npm run e2e:phone -- --serial <serial>` does what two people would do, on a phone and on this computer. It deletes the
 profile of the app on the phone; see the top of `e2e/phone.mjs`.
 
+### Calls
+
+There is no signalling yet, so nobody can call anybody from the interface. A development build can be told by `adb` to begin a
+call with the example program `phone_peer` of `crates/call`, which sends back what it gets. From the root and then in
+`apps/connect`, with `ffprobe` in the path and the phone on its home screen in the same network:
+
+```
+cargo build -p connect-call --example phone_peer
+cargo build -p connect-app --example local_relay
+npm run e2e:phone-call -- --serial <serial>
+```
+
+It presses the buttons of the call screen, takes pictures of it and prints times, bitrates and formats. `--only mirror` runs
+one of the steps; their names are in `e2e/phone-call.mjs`.
+
+| Part | Where |
+|---|---|
+| What the signalling uses: `Phone::open_call`, `CallScreen` | `src-tauri/src/calls.rs` |
+| Opus, and which format a picture has | `src-tauri/src/calls/sound.rs`, `picture.rs` |
+| Functions that the Kotlin side calls | `src-tauri/src/calls/bridge.rs`, `CallCore.kt` |
+| State of a call, its threads | `CallEngine.kt`, `CallService.kt` |
+| Camera, drawing, video encoder | `CameraFeed.kt`, `Painter.kt`, `VideoEncoder.kt` |
+| Video decoder | `PeerPicture.kt` |
+| Microphone, loudspeaker, headsets | `CallSound.kt`, `SoundRoutes.kt` |
+| The screen | `CallActivity.kt`, `res/layout/activity_call.xml` |
+
+The unit tests of the Kotlin side run in `src-tauri/gen/android` with `gradlew :app:testDebugUnitTest`, after a build.
+
 ### What is in `src-tauri/gen/android`
 
 `tauri android init` has created this project once, and it is in git because it is no longer what Tauri would create:
-the manifest, the rules against backups, the icon and the classes `MainActivity`, `PhonePlugin` and `KeyVault` are written
-by hand. Running `init` again would overwrite some of them. Not in git, by the `.gitignore` files in it: what every build
+the manifest, the rules against backups, the icon, the call screen and all classes in `dev/connect/messenger` are written by
+hand. Running `init` again would overwrite some of them. Not in git, by the `.gitignore` files in it: what every build
 writes again (`generated`, `tauri.settings.gradle`, `tauri.build.gradle.kts`, `tauri.properties`, `assets`, `jniLibs`),
 paths of one computer (`local.properties`) and keys for signing.
 
@@ -99,12 +128,21 @@ paths of one computer (`local.properties`) and keys for signing.
   from the transfer to another phone.
 - **Files.** Android names a picked file by an address that is valid only for a while. The app copies the file to its cache
   until the message is sent. It needs no permission for storage.
-- **Permissions.** Internet, the state of the network, and the camera at the first scan.
+- **Permissions.** Internet, the state of the network, the camera at the first scan or video call, and the microphone at the
+  first call. Without the microphone a call goes on, and the user only listens.
 - **`targetSdk` is 36.** From 37 on, Android blocks connections in the local network until the user allows them. That
   question needs a text of its own in the interface.
 - **Back.** The button or gesture closes a dialog, then the page, then returns to the list of people, then leaves the app
   without ending it.
-- **In the background** nothing keeps the app running. Android stops it soon, and messages arrive after the return.
+- **In the background** only a call keeps the app running. Otherwise Android stops it soon, and messages arrive after the
+  return. During a call the sound goes on, but the camera rests until the call screen is back.
+- **Video codecs** are those of the phone, reached through `MediaCodec`: H.265 only if a chip does it, otherwise H.264.
+- **Opus** comes with the app. Android has an encoder for it only since version 10, cannot change its bitrate during a call
+  and has no way to conceal a lost frame.
+- **The picture is turned before it is encoded**, so the other side always gets it upright and needs no angle.
+- **The call screen is an activity of its own** above the web page, and the call lives in a service. The back button hides the
+  app instead of returning to the chat: the notification of a call is not visible without a permission that we do not ask for,
+  so nothing else would lead back to the call.
 
 ## iPhone
 

@@ -19,6 +19,8 @@
 //! release would separate users from their profiles.
 
 mod app;
+#[cfg(any(test, target_os = "android"))]
+mod calls;
 mod commands;
 mod dto;
 mod error;
@@ -127,6 +129,8 @@ pub fn run() {
             let is_configured = options.is_ok();
             // With unusable options the app only says so.
             let options = options.unwrap_or_else(|_| fallback_options());
+            #[cfg(all(target_os = "android", debug_assertions))]
+            calls::trial::prepare(&handle, options.relays.clone());
             let events = handle.clone();
             let app = App::new(options, folder, storage, move |event: AppEvent| {
                 // It fails only while the app is closing.

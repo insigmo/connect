@@ -3,4 +3,13 @@
     <!-- `bg` of styles.css, seen behind the bars of the system. -->
     <color name="background">#F7F5F1</color>
     <color name="ic_launcher_background">#15171A</color>
+    <!-- As in styles.css. -->
+    <color name="call_ink">#15171A</color>
+    <color name="call_muted">#59554C</color>
+    <color name="call_raised">#ECE7DD</color>
+    <color name="call_line">#D8D2C5</color>
+    <color name="call_edge">#7A756A</color>
+    <color name="call_accent">#F2A33A</color>
+    <color name="call_answer">#1C7345</color>
+    <color name="call_hang_up">#C2301F</color>
 </resources>

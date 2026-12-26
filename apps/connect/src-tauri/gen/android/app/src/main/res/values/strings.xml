@@ -1,4 +1,32 @@
 <resources>
     <string name="app_name">Connect</string>
     <string name="share_invite">Отправить приглашение</string>
+
+    <!-- The call screen -->
+    <string name="call_channel">Текущий звонок</string>
+    <string name="call_calling">Звоним…</string>
+    <string name="call_ringing">Ждём ответа…</string>
+    <string name="call_incoming">Входящий звонок</string>
+    <string name="call_incoming_video">Входящий видеозвонок</string>
+    <string name="call_connecting">Соединяемся…</string>
+    <string name="call_direct">Напрямую</string>
+    <string name="call_server">Через сервер, зашифровано</string>
+    <string name="call_delay">Задержка %1$d мс</string>
+    <string name="call_picture_and_delay">%1$dp, задержка %2$d мс</string>
+    <string name="call_own">Ваше видео</string>
+    <string name="call_mute">Без звука</string>
+    <string name="call_camera">Без видео</string>
+    <string name="call_switch">Повернуть</string>
+    <string name="call_speaker">Динамик</string>
+    <string name="call_end">Завершить</string>
+    <string name="call_answer">Ответить</string>
+    <string name="call_decline">Отклонить</string>
+    <string name="call_over">Звонок завершён</string>
+    <string name="call_declined">Звонок отклонён</string>
+    <string name="call_busy">Занято</string>
+    <string name="call_no_answer">Не отвечает</string>
+    <string name="call_unreachable">Не удалось соединиться</string>
+    <string name="call_lost">Связь прервалась</string>
+    <string name="state_on">Включено</string>
+    <string name="state_off">Выключено</string>
 </resources>

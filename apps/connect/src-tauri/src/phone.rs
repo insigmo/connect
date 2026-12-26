@@ -23,6 +23,7 @@ use tauri::{
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
+    calls::{Party, VideoCodec},
     dto::{bytes_from_hex, hex},
     error::{Code, Failure},
     secrets::{SecretStorage, Unavailable},
@@ -75,6 +76,13 @@ pub(crate) struct CopiedIn {
     pub(crate) size: u64,
 }
 
+/// What this phone can do with video.
+#[derive(Debug, Deserialize)]
+pub(crate) struct VideoCodecs {
+    pub(crate) encode: Vec<VideoCodec>,
+    pub(crate) decode: Vec<VideoCodec>,
+}
+
 /// The plugin answers with an empty object if there is nothing to say.
 #[derive(Deserialize)]
 struct Done {}
@@ -114,6 +122,33 @@ impl Phone {
     /// Gives the bars of the system the colours of the interface.
     pub(crate) async fn set_theme(&self, theme: &str) -> Result<(), Code> {
         self.tell("setTheme", theme).await
+    }
+
+    /// Shows the call with this number above everything else.
+    pub(crate) async fn show_call(&self, id: i64, party: &Party) -> Result<(), Code> {
+        #[derive(Serialize)]
+        struct Shown<'a> {
+            id: i64,
+            name: &'a str,
+            video: bool,
+        }
+        let shown = Shown {
+            id,
+            name: &party.name,
+            video: party.video,
+        };
+        let done = self
+            .0
+            .run_mobile_plugin_async::<Option<Done>>("showCall", shown);
+        done.await.map(drop).map_err(|_| Failure::Internal.into())
+    }
+
+    /// The formats of video that the chips of this phone handle, the best one
+    /// first. For the agreement with the other device before a call.
+    #[allow(dead_code, reason = "until the signalling exists, only trials use it")]
+    pub(crate) async fn video_codecs(&self) -> Result<VideoCodecs, Code> {
+        let codecs = self.0.run_mobile_plugin_async("videoCodecs", ());
+        codecs.await.map_err(|_| Failure::Internal.into())
     }
 
     async fn tell(&self, command: &str, text: &str) -> Result<(), Code> {

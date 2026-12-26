@@ -1,0 +1,333 @@
+//! What the threads of the call screen call. The other half is `CallCore.kt`,
+//! and the numbers mean the same on both sides.
+//!
+//! Every function gets the number of a call. If that call is no longer the one on
+//! the screen, it does nothing and says so. Sound and pictures are read and
+//! written in place, in buffers that the caller keeps for the time of the call.
+
+#![allow(
+    unsafe_code,
+    reason = "exported functions and buffers that belong to Java"
+)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "Java has no unsigned numbers; all of these are small"
+)]
+
+use std::{slice, sync::Arc, time::Duration};
+
+use connect_call::media::PathKind;
+use jni::{
+    Env, EnvUnowned,
+    errors::{Error, Result, ThrowRuntimeExAndDefault},
+    objects::{JByteBuffer, JClass, JLongArray},
+    sys::{jboolean, jint, jlong},
+};
+
+use super::{Action, Ending, ScreenEvent, Slot, Stage, VideoCodec, find, sound::FRAME};
+
+/// The call is no longer on the screen.
+const GONE: jint = -1;
+const NOTHING: jint = 0;
+
+/// Runs `work` for the call `id`. A failure becomes an exception in Java.
+fn with_slot<'a>(
+    mut env: EnvUnowned<'a>,
+    id: jlong,
+    work: impl FnOnce(&mut Env<'a>, Arc<Slot>) -> Result<jint>,
+) -> jint {
+    env.with_env(|env| find(id).map_or(Ok(GONE), |slot| work(env, slot)))
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The memory of a direct buffer.
+///
+/// # Safety
+///
+/// Nobody else may use the memory during `'b`. The Kotlin side keeps every
+/// buffer to one thread, which waits for the function that uses this.
+unsafe fn memory<'b>(env: &Env, buffer: &'b JByteBuffer) -> Result<&'b mut [u8]> {
+    let start = env.get_direct_buffer_address(buffer)?;
+    let len = env.get_direct_buffer_capacity(buffer)?;
+    // SAFETY: Java gives a valid address and the length for a direct buffer, and
+    // it stays valid while the caller's reference to the buffer exists.
+    Ok(unsafe { slice::from_raw_parts_mut(start, len) })
+}
+
+/// The 20 ms of sound in a direct buffer.
+///
+/// # Safety
+///
+/// See [`memory`].
+unsafe fn samples<'b>(env: &Env, buffer: &'b JByteBuffer) -> Result<&'b mut [i16]> {
+    // SAFETY: as demanded from the caller.
+    let bytes = unsafe { memory(env, buffer)? };
+    // SAFETY: every pattern of bits is a valid number.
+    let (_, samples, _) = unsafe { bytes.align_to_mut::<i16>() };
+    samples
+        .get_mut(..FRAME)
+        .ok_or(Error::NullPtr("20 ms of sound"))
+}
+
+fn age(micros: jlong) -> Duration {
+    Duration::from_micros(micros.max(0).unsigned_abs())
+}
+
+fn codec_number(codec: VideoCodec) -> i64 {
+    match codec {
+        VideoCodec::H265 => 1,
+        VideoCodec::H264 => 2,
+    }
+}
+
+fn stage_number(stage: Stage) -> i64 {
+    match stage {
+        Stage::Calling => 0,
+        Stage::Ringing => 1,
+        Stage::Incoming => 2,
+        Stage::Active => 3,
+        Stage::Ended(Ending::HungUp) => 10,
+        Stage::Ended(Ending::Declined) => 11,
+        Stage::Ended(Ending::Busy) => 12,
+        Stage::Ended(Ending::NoAnswer) => 13,
+        Stage::Ended(Ending::Unreachable) => 14,
+        Stage::Ended(Ending::Lost) => 15,
+    }
+}
+
+/// Waits a moment for something to act on. Returns its kind and puts the details
+/// into `details`, which has room for four numbers.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_nextEvent(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    details: JLongArray,
+) -> jint {
+    with_slot(env, id, |env, slot| {
+        let (kind, numbers) = match slot.runtime.block_on(slot.next_event()) {
+            ScreenEvent::Nothing => (NOTHING, [0; 4]),
+            ScreenEvent::Stage(stage) => (1, [stage_number(stage), 0, 0, 0]),
+            ScreenEvent::Connected(codec) => (2, [codec_number(codec), 0, 0, 0]),
+            ScreenEvent::Encoder(None) => (3, [0; 4]),
+            ScreenEvent::Encoder(Some(video)) => (
+                3,
+                [
+                    video.bitrate.into(),
+                    video.step.height().into(),
+                    video.step.frame_rate().into(),
+                    video.max_keyframe_len as i64,
+                ],
+            ),
+            ScreenEvent::Keyframe => (4, [0; 4]),
+            ScreenEvent::PeerVideo(on) => (5, [on.into(), 0, 0, 0]),
+        };
+        details.set_region(env, 0, &numbers)?;
+        Ok(kind)
+    })
+}
+
+/// The user pressed something: 1 answers, 2 hangs up.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_act(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    action: jint,
+) -> jint {
+    with_slot(env, id, |_, slot| {
+        slot.act(if action == 1 {
+            Action::Answer
+        } else {
+            Action::HangUp
+        });
+        Ok(NOTHING)
+    })
+}
+
+/// 20 ms of sound that was recorded `age_us` ago, or silence without `buffer`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_sendSound(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    buffer: JByteBuffer,
+    age_us: jlong,
+) -> jint {
+    with_slot(env, id, |env, slot| {
+        let samples = if buffer.is_null() {
+            None
+        } else {
+            // SAFETY: only the recording thread, which waits here, uses it.
+            Some(unsafe { samples(env, &buffer)? })
+        };
+        slot.send_sound(samples, age(age_us));
+        Ok(NOTHING)
+    })
+}
+
+/// Puts the next 20 ms to play into `buffer`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_playSound(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    buffer: JByteBuffer,
+) -> jint {
+    with_slot(env, id, |env, slot| {
+        // SAFETY: only the playing thread, which waits here, uses it.
+        slot.play_sound(unsafe { samples(env, &buffer)? });
+        Ok(NOTHING)
+    })
+}
+
+/// Tells how long it takes until sound that was given to Android is heard.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_setOutputDelay(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    delay_us: jlong,
+) -> jint {
+    with_slot(env, id, |_, slot| {
+        if let Some(call) = slot.call() {
+            call.set_audio_output_delay(age(delay_us));
+        }
+        Ok(NOTHING)
+    })
+}
+
+/// Turns the video of this side on or off.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_setVideoOn(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    on: jboolean,
+) -> jint {
+    with_slot(env, id, |_, slot| {
+        if let Some(call) = slot.call() {
+            call.set_video_enabled(on);
+        }
+        Ok(NOTHING)
+    })
+}
+
+/// 1 if the next picture of the camera should be encoded.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_videoReady(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+) -> jint {
+    with_slot(env, id, |_, slot| {
+        Ok(slot.call().is_some_and(|call| call.video_ready()).into())
+    })
+}
+
+/// An encoded picture at the start of `buffer`, captured `age_us` ago.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_sendPicture(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    buffer: JByteBuffer,
+    len: jint,
+    keyframe: jboolean,
+    age_us: jlong,
+) -> jint {
+    with_slot(env, id, |env, slot| {
+        // SAFETY: the encoder has given this buffer to the thread that waits
+        // here, and gets it back afterwards.
+        let memory = unsafe { memory(env, &buffer)? };
+        let frame = memory
+            .get(..len as usize)
+            .ok_or(Error::NullPtr("the whole picture"))?;
+        slot.send_picture(age(age_us), keyframe, frame);
+        Ok(NOTHING)
+    })
+}
+
+/// Waits a moment for a picture. Returns its length, and in `details` whether it
+/// is a keyframe, its format or 0, and the microseconds since this phone captured
+/// it or -1.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_nextPicture(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    details: JLongArray,
+) -> jint {
+    with_slot(env, id, |env, slot| {
+        let Some(next) = slot.runtime.block_on(slot.next_picture()) else {
+            return Ok(NOTHING);
+        };
+        let numbers = [
+            next.keyframe.into(),
+            next.codec.map_or(0, codec_number),
+            next.age.map_or(-1, |age| age.as_micros() as i64),
+        ];
+        details.set_region(env, 0, &numbers)?;
+        Ok(next.len as jint)
+    })
+}
+
+/// Copies the picture that was announced into `buffer`. Returns its length, or 0
+/// if it did not fit. Without a buffer the picture is dropped.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_takePicture(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    buffer: JByteBuffer,
+) -> jint {
+    with_slot(env, id, |env, slot| {
+        if buffer.is_null() {
+            slot.take_picture(&mut []);
+            return Ok(NOTHING);
+        }
+        // SAFETY: the decoder has given this buffer to the thread that waits
+        // here.
+        let memory = unsafe { memory(env, &buffer)? };
+        Ok(slot.take_picture(memory).unwrap_or(0) as jint)
+    })
+}
+
+/// The decoder failed and begins anew, for which it needs a keyframe.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_pictureLost(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+) -> jint {
+    with_slot(env, id, |_, slot| {
+        if let Some(call) = slot.call() {
+            call.request_keyframe();
+        }
+        Ok(NOTHING)
+    })
+}
+
+/// Puts numbers for the screen into `details`: the path (1 direct, 2 through a
+/// server, 0 unknown) and the round trip in milliseconds or -1.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_connect_messenger_CallCore_stats(
+    env: EnvUnowned,
+    _class: JClass,
+    id: jlong,
+    details: JLongArray,
+) -> jint {
+    with_slot(env, id, |env, slot| {
+        let stats = slot.stats();
+        let path = match stats.path {
+            Some(PathKind::Direct) => 1,
+            Some(PathKind::Relay) => 2,
+            None => 0,
+        };
+        let round_trip = stats.rtt.map_or(-1, |rtt| rtt.as_millis() as i64);
+        details.set_region(env, 0, &[path, round_trip])?;
+        Ok(NOTHING)
+    })
+}
