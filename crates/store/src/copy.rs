@@ -48,8 +48,15 @@ const TABLES: &[Table] = &[
     table("attachments", "message, number", Some("message")),
     table("reactions", "message, outgoing", Some("message")),
     table("outbox", "number", Some("number")),
+    table("groups", "id", None),
+    table("group_chains", "id", None),
     table("group_entries", "id", Some("id")),
-    table("group_starts", "group_id, author", None),
+    table("group_messages", "id", Some("id")),
+    table("group_attachments", "message, number", Some("message")),
+    table("group_edits", "group_number, target, author", None),
+    table("group_reactions", "group_number, target, author", None),
+    table("group_receipts", "chain, member", None),
+    table("group_people", "profile", None),
     table("followed_invites", "issuer", None),
 ];
 const META: &str = "meta";
@@ -100,7 +107,7 @@ impl ToSql for Cell {
 
 impl Store {
     /// Passes the content of the database to `take`, piece by piece: contacts,
-    /// conversations, the delivery queue, invites, requests, group entries and
+    /// conversations, the delivery queue, invites, requests, groups and
     /// settings. The same content always gives the same pieces.
     ///
     /// Left out is what belongs to this device: the record that

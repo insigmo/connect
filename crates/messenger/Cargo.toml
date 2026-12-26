@@ -1,6 +1,6 @@
 [package]
 name = "connect-messenger"
-description = "The 1:1 messenger of Connect without a user interface"
+description = "The messenger of Connect without a user interface"
 version.workspace = true
 edition.workspace = true
 # As for the network crate.

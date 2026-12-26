@@ -15,15 +15,19 @@ use std::{
 
 use connect_core::{
     content_store::{self, ContentHash, ContentStore, OwnerId},
+    group_log::{EntryHash, GroupId},
     identity::ProfileId,
 };
-use connect_store::{FileState, FileUse, MessageRef, Store, StoreError};
+use connect_store::{FileState, FileUse, GroupFileUse, MessageId, MessageRef, Store, StoreError};
 
 use crate::Error;
 
 /// Owners with this beginning are messages. Others, such as sticker sets, are
 /// left alone.
 const OWNER_PREFIX: &str = "msg:";
+const GROUP_OWNER_PREFIX: &str = "grp:";
+/// A message to a group that is being written. None of them outlives a start.
+const NEW_OWNER_PREFIX: &str = "new:";
 const PARTIAL_SUFFIX: &str = ".part";
 
 /// The name under which a message uses its files.
@@ -34,6 +38,29 @@ pub(crate) fn owner_id(contact: &ProfileId, message: MessageRef) -> OwnerId {
         let _ = write!(name, "{byte:02x}");
     }
     OwnerId::new(name).expect("103 bytes are within the limit")
+}
+
+/// The same for a message in a group. A part of the two names is enough to tell them
+/// apart.
+pub(crate) fn group_owner_id(group: &GroupId, message: &EntryHash) -> OwnerId {
+    let group = short_hex(group.as_bytes());
+    let message = short_hex(message.as_bytes());
+    OwnerId::new(format!("{GROUP_OWNER_PREFIX}{group}:{message}"))
+        .expect("101 bytes are within the limit")
+}
+
+pub(crate) fn new_message_owner_id() -> Result<OwnerId, StoreError> {
+    let random = short_hex(MessageId::generate()?.as_bytes());
+    Ok(OwnerId::new(format!("{NEW_OWNER_PREFIX}{random}")).expect("36 bytes are within the limit"))
+}
+
+/// Up to 24 bytes as text.
+fn short_hex(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    for byte in bytes.iter().take(24) {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
 }
 
 /// Messages and the files they use.
@@ -55,6 +82,18 @@ pub(crate) fn used_by(
 /// that would reveal what other conversations contain.
 pub(crate) fn partial_path(downloads: &Path, contact: &ProfileId, hash: &ContentHash) -> PathBuf {
     downloads.join(partial_name(contact, hash))
+}
+
+/// The same for a group. What one member has sent can be continued with another one, but
+/// never with a file from somewhere else.
+pub(crate) fn group_partial_path(downloads: &Path, group: &GroupId, hash: &ContentHash) -> PathBuf {
+    downloads.join(group_partial_name(group, hash))
+}
+
+fn group_partial_name(group: &GroupId, hash: &ContentHash) -> String {
+    let mut group = short_hex(group.as_bytes());
+    group.truncate(31);
+    format!("g{group}-{hash}{PARTIAL_SUFFIX}")
 }
 
 fn partial_name(contact: &ProfileId, hash: &ContentHash) -> String {
@@ -82,47 +121,95 @@ pub(crate) fn release(
     }
 }
 
+/// The use of a file by a message, in a conversation with a contact or in a group.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Use {
+    Contact(FileUse),
+    Group(GroupFileUse),
+}
+
+impl Use {
+    pub(crate) fn all(store: &Store) -> Result<Vec<Self>, StoreError> {
+        let contacts = store.file_uses()?.into_iter().map(Self::Contact);
+        let groups = store.group_file_uses()?.into_iter().map(Self::Group);
+        Ok(contacts.chain(groups).collect())
+    }
+
+    pub(crate) fn hash(&self) -> ContentHash {
+        match self {
+            Self::Contact(used) => used.hash,
+            Self::Group(used) => used.hash,
+        }
+    }
+
+    pub(crate) fn state(&self) -> FileState {
+        match self {
+            Self::Contact(used) => used.state,
+            Self::Group(used) => used.state,
+        }
+    }
+
+    /// The name under which the content store knows it.
+    pub(crate) fn owner(&self) -> OwnerId {
+        match self {
+            Self::Contact(used) => owner_id(&used.contact, used.message),
+            Self::Group(used) => group_owner_id(&used.group, &used.message),
+        }
+    }
+
+    fn partial_name(&self) -> String {
+        match self {
+            Self::Contact(used) => partial_name(&used.contact, &used.hash),
+            Self::Group(used) => group_partial_name(&used.group, &used.hash),
+        }
+    }
+
+    /// Records that the file is gone.
+    pub(crate) fn lost(&self, store: &mut Store) -> Result<(), StoreError> {
+        match self {
+            Self::Contact(used) => store.file_lost(&used.contact, used.message, &used.hash)?,
+            Self::Group(used) => store.group_file_lost(&used.group, &used.message, &used.hash)?,
+        };
+        Ok(())
+    }
+}
+
 /// Repairs what a crash left behind and creates the folder for downloads.
 pub(crate) fn reconcile(
     store: &mut Store,
     files: &mut ContentStore,
     downloads: &Path,
 ) -> Result<(), Error> {
-    let uses = store.file_uses()?;
+    let uses = Use::all(store)?;
     let expected: HashSet<(ContentHash, OwnerId)> = uses
         .iter()
-        .filter(|used| used.state == FileState::Available)
-        .map(|used| (used.hash, owner_id(&used.contact, used.message)))
+        .filter(|used| used.state() == FileState::Available)
+        .map(|used| (used.hash(), used.owner()))
         .collect();
+    let prefixes = [OWNER_PREFIX, GROUP_OWNER_PREFIX, NEW_OWNER_PREFIX];
+    let is_message = |owner: &OwnerId| prefixes.iter().any(|p| owner.as_str().starts_with(p));
     let recorded: HashSet<(ContentHash, OwnerId)> = files
         .references()
-        .filter(|(_, owner)| owner.as_str().starts_with(OWNER_PREFIX))
+        .filter(|(_, owner)| is_message(owner))
         .map(|(hash, owner)| (*hash, owner.clone()))
         .collect();
 
     for (hash, owner) in recorded.difference(&expected) {
         files.release(hash, owner)?;
     }
-    for FileUse {
-        contact,
-        message,
-        hash,
-        state,
-    } in &uses
-    {
-        let is_present =
-            files.contains(hash) && recorded.contains(&(*hash, owner_id(contact, *message)));
-        if *state == FileState::Available && !is_present {
-            store.file_lost(contact, *message, hash)?;
+    for used in &uses {
+        let hash = used.hash();
+        let is_present = files.contains(&hash) && recorded.contains(&(hash, used.owner()));
+        if used.state() == FileState::Available && !is_present {
+            used.lost(store)?;
         }
     }
 
     fs::create_dir_all(downloads)?;
-    let wanted: HashSet<String> = store
-        .file_uses()?
+    let wanted: HashSet<String> = Use::all(store)?
         .iter()
-        .filter(|wanted| wanted.state == FileState::Waiting)
-        .map(|wanted| partial_name(&wanted.contact, &wanted.hash))
+        .filter(|wanted| wanted.state() == FileState::Waiting)
+        .map(Use::partial_name)
         .collect();
     remove_partials(downloads, |name| !wanted.contains(name))
 }

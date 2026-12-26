@@ -9,7 +9,7 @@ use std::{
 
 use connect_core::{
     content_store::ContentStore,
-    identity::{DeviceRecord, ProfileId, ProfileKey},
+    identity::{DeviceRecord, InviteAddressProof, ProfileId, ProfileKey},
 };
 use connect_net::{
     Endpoint, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS, PeerAddress, RelayUrl,
@@ -18,7 +18,8 @@ use connect_store::{ContactState, Store};
 use tokio::sync::{Notify, Semaphore, watch};
 
 use crate::{
-    Error, Event, calls::Calls, events::Reporter, moving::Moves, peers::Peers, worker::Worker,
+    Error, Event, calls::Calls, events::Reporter, groups::Groups, moving::Moves, peers::Peers,
+    worker::Worker,
 };
 
 /// Connection attempts at the same time.
@@ -35,6 +36,8 @@ pub(crate) struct Context {
     /// It may change while the messenger runs.
     pub(crate) name: RwLock<String>,
     pub(crate) record: DeviceRecord,
+    /// The owner's word that the invite address of this device is theirs.
+    pub(crate) invite_proof: InviteAddressProof,
     /// The configured relays, as far as they are known by name.
     pub(crate) relays: Vec<RelayUrl>,
     /// Time that a peer has for one step.
@@ -47,6 +50,7 @@ pub(crate) struct Context {
     pub(crate) reporter: Arc<Reporter>,
     pub(crate) peers: Arc<Peers>,
     pub(crate) calls: Calls,
+    pub(crate) groups: Groups,
     pub(crate) dials: Semaphore,
     /// Someone may have become due in the delivery queue.
     pub(crate) deliveries: Notify,

@@ -14,9 +14,9 @@ use connect_core::{
     content_store::{self, ContentHash, ContentStore, OwnerId},
     identity::ProfileId,
 };
-use connect_store::{DatabaseKey, FileState, FileUse, Store, StoreError};
+use connect_store::{DatabaseKey, FileState, Store, StoreError};
 
-use crate::{Error, files::owner_id};
+use crate::{Error, files::Use};
 
 /// A part of the database, see [`Store::export`].
 pub(crate) struct Piece {
@@ -56,9 +56,9 @@ impl Snapshot {
         if let Some(error) = failure {
             return Err(error.into());
         }
-        let uses = store.file_uses()?;
-        let present = uses.iter().filter(|u| u.state == FileState::Available);
-        let mut files: Vec<_> = present.map(|used| used.hash).collect();
+        let uses = Use::all(store)?;
+        let present = uses.iter().filter(|u| u.state() == FileState::Available);
+        let mut files: Vec<_> = present.map(Use::hash).collect();
         files.sort_unstable();
         files.dedup();
         Ok(Self { pieces, files })
@@ -98,7 +98,7 @@ pub struct Destination {
 pub(crate) struct Assembly {
     store: Store,
     files: ContentStore,
-    uses: HashMap<ContentHash, Vec<FileUse>>,
+    uses: HashMap<ContentHash, Vec<Use>>,
 }
 
 impl Assembly {
@@ -115,9 +115,9 @@ impl Assembly {
         } = destination;
         let store = Store::import(database, database_key, owner, pieces)?;
         let mut uses: HashMap<_, Vec<_>> = HashMap::new();
-        for used in store.file_uses()? {
-            if used.state == FileState::Available {
-                uses.entry(used.hash).or_default().push(used);
+        for used in Use::all(&store)? {
+            if used.state() == FileState::Available {
+                uses.entry(used.hash()).or_default().push(used);
             }
         }
         let files = ContentStore::open(files)?;
@@ -179,7 +179,7 @@ impl Assembly {
         add: impl FnOnce(&mut ContentStore, &OwnerId) -> Result<(), content_store::StoreError>,
     ) -> Result<(), content_store::StoreError> {
         let uses = self.uses.get(&hash).into_iter().flatten();
-        let mut owners = uses.map(|used| owner_id(&used.contact, used.message));
+        let mut owners = uses.map(Use::owner);
         let Some(first) = owners.next() else {
             return Ok(());
         };
@@ -193,7 +193,7 @@ impl Assembly {
     /// Records that a file cannot be had. The user can ask the contact for it.
     pub(crate) fn give_up(&mut self, hash: &ContentHash) -> Result<(), StoreError> {
         for used in self.uses.get(hash).into_iter().flatten() {
-            self.store.file_lost(&used.contact, used.message, hash)?;
+            used.lost(&mut self.store)?;
         }
         Ok(())
     }

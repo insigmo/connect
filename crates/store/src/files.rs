@@ -7,6 +7,7 @@ use crate::{
     MessageId, MessageRef, Store, StoreError,
     contacts::find_contact,
     database::{array_from_db, meta, set_meta},
+    groups,
 };
 
 /// Largest file that is fetched without asking the user, unless they chose
@@ -284,6 +285,7 @@ impl Store {
             "UPDATE attachments SET state = 1 WHERE state = 2 AND size <= ?1",
             [size_to_db(limit)],
         )?;
+        groups::raise_file_limit(&tx, limit)?;
         tx.commit()?;
         Ok(())
     }
@@ -345,7 +347,7 @@ fn is_shared(conn: &Connection, contact_id: i64, hash: &ContentHash) -> Result<b
         .exists(params![contact_id, hash.as_bytes()])?)
 }
 
-fn incoming_file_limit(conn: &Connection) -> Result<u64, StoreError> {
+pub(crate) fn incoming_file_limit(conn: &Connection) -> Result<u64, StoreError> {
     match meta(conn, INCOMING_FILE_LIMIT)? {
         Some(bytes) => Ok(u64::from_be_bytes(array_from_db(&bytes)?)),
         None => Ok(DEFAULT_INCOMING_FILE_LIMIT),

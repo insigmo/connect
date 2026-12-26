@@ -16,11 +16,12 @@ const MIGRATIONS: &[Migration] = &[
     |tx| Ok(tx.execute_batch(VERSION_3)?),
     |tx| Ok(tx.execute_batch(VERSION_4)?),
     |tx| Ok(tx.execute_batch(VERSION_5)?),
+    |tx| Ok(tx.execute_batch(VERSION_6)?),
 ];
 
 /// Version of the tables that this crate makes. It reads the pieces of an
 /// [`export`](crate::Store::export) up to this one.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
 ///
@@ -148,6 +149,121 @@ CREATE TABLE open_call (
 /// `uninformed` is 1 while the contact may not know the owner's present device.
 const VERSION_5: &str = "
 ALTER TABLE contacts ADD COLUMN uninformed INTEGER NOT NULL DEFAULT 0;
+";
+
+/// The two tables of version 1 were never used.
+///
+/// `kind` is 0 for changes of a group and 1 for messages, `state` of a group that of
+/// `Stage`. An entry without `payload` was deleted by its author with the entry
+/// `erased_by`. A text that is missing in `group_edits` means that the message was deleted.
+/// `void` is 1 for a message written after the author was removed.
+const VERSION_6: &str = "
+DROP TABLE group_entries;
+DROP TABLE group_starts;
+
+CREATE TABLE groups (
+    id INTEGER PRIMARY KEY,
+    group_id BLOB NOT NULL UNIQUE,
+    creator BLOB NOT NULL,
+    nonce BLOB NOT NULL,
+    state INTEGER NOT NULL,
+    added_at INTEGER NOT NULL,
+    read_position INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE TABLE group_chains (
+    id INTEGER PRIMARY KEY,
+    group_number INTEGER NOT NULL REFERENCES groups ON DELETE CASCADE,
+    author BLOB NOT NULL,
+    period INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    kind INTEGER NOT NULL,
+    next INTEGER NOT NULL DEFAULT 0,
+    last BLOB,
+    split BLOB,
+    UNIQUE (group_number, author, period, generation, kind)
+) STRICT;
+
+CREATE TABLE group_entries (
+    id INTEGER PRIMARY KEY,
+    chain INTEGER NOT NULL REFERENCES group_chains ON DELETE CASCADE,
+    sequence INTEGER NOT NULL,
+    hash BLOB NOT NULL,
+    entry BLOB NOT NULL,
+    payload BLOB,
+    erased_by INTEGER,
+    stored_at INTEGER NOT NULL,
+    UNIQUE (chain, sequence)
+) STRICT;
+CREATE INDEX group_entries_by_time ON group_entries (chain, stored_at);
+CREATE INDEX group_entries_by_hash ON group_entries (hash);
+
+CREATE TABLE group_messages (
+    id INTEGER PRIMARY KEY,
+    group_number INTEGER NOT NULL REFERENCES groups ON DELETE CASCADE,
+    chain INTEGER NOT NULL REFERENCES group_chains ON DELETE CASCADE,
+    sequence INTEGER NOT NULL,
+    hash BLOB NOT NULL,
+    position INTEGER NOT NULL UNIQUE,
+    text TEXT NOT NULL,
+    reply_to BLOB,
+    sent_at INTEGER NOT NULL,
+    stored_at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    void INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (group_number, hash)
+) STRICT;
+CREATE INDEX group_messages_by_position ON group_messages (group_number, position);
+CREATE INDEX group_messages_by_chain ON group_messages (chain, sequence);
+
+CREATE TABLE group_attachments (
+    message INTEGER NOT NULL REFERENCES group_messages ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    hash BLOB NOT NULL,
+    file_name TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    state INTEGER NOT NULL,
+    PRIMARY KEY (message, number)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX group_attachments_by_hash ON group_attachments (hash);
+CREATE INDEX waiting_group_files ON group_attachments (message) WHERE state = 1;
+
+CREATE TABLE group_edits (
+    group_number INTEGER NOT NULL REFERENCES groups ON DELETE CASCADE,
+    target BLOB NOT NULL,
+    author BLOB NOT NULL,
+    period INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    text TEXT,
+    entry INTEGER NOT NULL,
+    PRIMARY KEY (group_number, target, author)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE group_reactions (
+    group_number INTEGER NOT NULL REFERENCES groups ON DELETE CASCADE,
+    target BLOB NOT NULL,
+    author BLOB NOT NULL,
+    period INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    reaction TEXT,
+    PRIMARY KEY (group_number, target, author)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE group_receipts (
+    chain INTEGER NOT NULL REFERENCES group_chains ON DELETE CASCADE,
+    member BLOB NOT NULL,
+    length INTEGER NOT NULL,
+    PRIMARY KEY (chain, member)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE group_people (
+    profile BLOB PRIMARY KEY,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER NOT NULL DEFAULT 0
+) STRICT, WITHOUT ROWID;
 ";
 
 pub(crate) fn version(conn: &Connection) -> Result<i64, StoreError> {

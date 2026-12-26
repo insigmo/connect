@@ -7,13 +7,17 @@ use connect_core::{
     identity::ProfileId,
     invite::InviteSecret,
 };
-use connect_net::{Answer, ContactError, Endpoint, IncomingRequest, Introduction, InviteEndpoint};
+use connect_net::{
+    Answer, ContactError, Endpoint, IncomingRequest, Introduction, InviteEndpoint, ReceivedRequest,
+    Stranger,
+};
 use connect_store::{ContactState, FollowState, FollowedInvite, Store, StoreError};
 use tokio::{select, sync::watch, task::JoinSet, time::sleep};
 
 use crate::{
     Event, calls,
     context::{Context, Network, now},
+    groups::link,
     messenger::approved_contacts,
     moving::drive,
     session::{self, is_conflict},
@@ -64,6 +68,9 @@ pub(crate) async fn supervise(
                 let contacts = context.db.run(|store| approved_contacts(store)).await;
                 if let Ok(Ok(contacts)) = contacts {
                     context.greet(contacts);
+                }
+                if let Err(error) = context.greet_members().await {
+                    context.report_failure(&error);
                 }
             }
         }
@@ -151,6 +158,34 @@ async fn deliver(context: Arc<Context>) {
             Ok(Err(error)) => context.report_failure(&error.into()),
             Err(_) => return,
         }
+        let mut members = context.groups.take_greetings();
+        match context
+            .db
+            .run(move |store| store.next_member_attempts(now))
+            .await
+        {
+            Ok(Ok(attempts)) => {
+                for (member, at) in attempts {
+                    if at <= now {
+                        members.insert(member);
+                    } else {
+                        pause = pause.min(Duration::from_secs(at - now));
+                    }
+                }
+            }
+            Ok(Err(error)) => context.report_failure(&error.into()),
+            Err(_) => return,
+        }
+        if context
+            .network()
+            .is_ok_and(|network| network.invites.is_some())
+        {
+            for member in members {
+                if let Some(attempt) = link::Attempt::begin(&context, member) {
+                    sessions.spawn(link::dial(attempt));
+                }
+            }
+        }
         for contact in due {
             // Whoever is connected already gets everything there.
             if let Some(dial) = context.peers.begin_dial(contact) {
@@ -171,7 +206,7 @@ async fn receive_strangers(context: Arc<Context>, invites: InviteEndpoint) {
     while let Some(incoming) = invites.receive().await {
         reap(&mut strangers);
         let context = context.clone();
-        strangers.spawn(async move { receive_stranger(&context, incoming).await });
+        strangers.spawn(async move { meet_stranger(&context, incoming).await });
     }
 }
 
@@ -185,10 +220,15 @@ enum Verdict {
     Refuse,
 }
 
-async fn receive_stranger(context: &Context, incoming: IncomingRequest) {
-    let Ok(request) = incoming.read().await else {
-        return;
-    };
+async fn meet_stranger(context: &Arc<Context>, incoming: IncomingRequest) {
+    match incoming.meet().await {
+        Ok(Stranger::Request(request)) => receive_stranger(context, request).await,
+        Ok(Stranger::Member(member)) => link::receive(context, member).await,
+        Err(_) => {}
+    }
+}
+
+async fn receive_stranger(context: &Context, request: ReceivedRequest) {
     let profile = request.profile();
     let (name, secret) = (request.name().to_owned(), request.secret().clone());
     let verdict = context
@@ -224,11 +264,8 @@ fn judge(
     now: u64,
 ) -> Result<Verdict, StoreError> {
     let contact = store.contact(&profile)?;
-    // Before the invite is used up.
-    if contact
-        .as_ref()
-        .is_some_and(|c| c.state == ContactState::Blocked)
-    {
+    // Before the invite is used up. They may be blocked as a member of a group.
+    if store.is_person_blocked(&profile)? {
         return Ok(Verdict::Refuse);
     }
     let before = store.contact_requests()?;

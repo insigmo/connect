@@ -30,6 +30,7 @@ use crate::{
     calls::Calls,
     context::{Context, MAX_DIALS, Network, now, placeholder_name},
     events, files,
+    groups::Groups,
     moving::{Moves, Outgoing},
     network,
     peers::Peers,
@@ -42,7 +43,7 @@ pub struct Config {
     /// The owner's identity.
     pub profile: ProfileKey,
     /// What the owner calls themselves. Contacts and the issuers of followed
-    /// invites see it.
+    /// invites see it, and members of groups.
     pub name: String,
     /// The secret key of this device.
     pub device_key: DeviceKey,
@@ -178,13 +179,14 @@ impl Messenger {
         };
         let has_relays = !relays.is_empty() || net.relays == Relays::PublicForDevelopment;
         let patience = net.connect_timeout;
+        let invite_proof = InviteAddressProof::issue(&profile, invite_address);
         let network = if is_locked {
             None
         } else {
             let invites = if has_relays {
-                let proof = InviteAddressProof::issue(&profile, invite_address);
                 let relays = net.relays.clone();
-                Some(Box::pin(InviteEndpoint::bind(invite_key, &proof, relays, patience)).await?)
+                let binding = InviteEndpoint::bind(invite_key, &invite_proof, relays, patience);
+                Some(Box::pin(binding).await?)
             } else {
                 None
             };
@@ -200,6 +202,7 @@ impl Messenger {
             profile,
             name: RwLock::new(name),
             record,
+            invite_proof,
             relays,
             patience,
             network,
@@ -209,6 +212,7 @@ impl Messenger {
             reporter: Arc::new(reporter),
             peers: Arc::new(Peers::new(own)),
             calls: Calls::new(calls),
+            groups: Groups::default(),
             dials: Semaphore::new(MAX_DIALS),
             deliveries: Notify::new(),
             followed: Notify::new(),
@@ -220,6 +224,9 @@ impl Messenger {
             device_settings,
             backing_up: Arc::default(),
         });
+        if !is_locked && !is_held {
+            context.enter_groups().await?;
+        }
         let (stop, stop_signal) = watch::channel(false);
         let (finished_signal, finished) = watch::channel(false);
         tokio::spawn(network::supervise(
@@ -294,7 +301,8 @@ impl Messenger {
     }
 
     /// Changes what the owner calls themselves. Those who get to know the owner
-    /// from now on see it; for others the name they have stays. The caller
+    /// from now on see it; for others the name they have stays. Groups get it at the next
+    /// start. The caller
     /// stores it and passes it to [`start`](Self::start) the next time.
     ///
     /// # Errors
@@ -333,7 +341,7 @@ impl Messenger {
         Ok(self.context.db.run(|store| query(store)).await??)
     }
 
-    async fn write<T: Send + 'static>(
+    pub(crate) async fn write<T: Send + 'static>(
         &self,
         change: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, Error> {
@@ -676,7 +684,9 @@ impl Messenger {
             .await?;
         self.context.leave_call_with(&contact);
         self.context.peers.close(&contact);
+        self.context.groups.close(&contact);
         self.context.reporter.report(Event::ContactsChanged);
+        self.context.reporter.report(Event::GroupsChanged);
         Ok(())
     }
 
@@ -751,7 +761,7 @@ impl Messenger {
             .await?;
         self.context.greet(contacts);
         self.context.followed.notify_one();
-        Ok(())
+        self.context.greet_members().await
     }
 
     /// Calls a contact and returns the id of the call. It does not need a

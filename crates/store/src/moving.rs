@@ -61,7 +61,7 @@ impl Store {
             "UPDATE contacts SET uninformed = 1, failed_attempts = 0, next_attempt_at = 0",
             [],
         )?;
-        Ok(())
+        self.retry_all_now()
     }
 
     /// Records that a contact has accepted the record of the owner's present

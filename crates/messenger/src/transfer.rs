@@ -17,7 +17,7 @@ use connect_core::{
     content_store::{self, ContentHash, ContentStore, OwnerId},
     identity::ProfileId,
 };
-use connect_store::{MessageRef, StoreError, WantedFile};
+use connect_store::{MessageRef, Store, StoreError, WantedFile};
 use tokio::{
     select,
     sync::mpsc,
@@ -77,7 +77,7 @@ impl Window {
 }
 
 /// Runs blocking file access that needs no content store.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> Result<T, End> {
     match spawn_blocking(work).await {
@@ -131,6 +131,63 @@ pub(crate) async fn serve(
     }
 }
 
+/// One way to ask for parts of a file, and what else matters while they arrive.
+pub(crate) trait Lane {
+    /// The request as a message.
+    fn request(&self, request: FileRequest) -> Message;
+    /// Whether to leave the connection to a call as far as possible.
+    fn is_in_call(&self) -> bool;
+    /// Waits until the file may not be wanted any more.
+    fn changed(&self) -> impl Future<Output = ()> + Send;
+    fn is_wanted(&self, hash: ContentHash) -> impl Future<Output = Result<bool, End>> + Send;
+    fn progressed(&self, hash: ContentHash, received: u64, size: u64);
+}
+
+/// The way of two contacts.
+struct ContactLane<'a> {
+    context: &'a Context,
+    session: &'a Session,
+}
+
+impl Lane for ContactLane<'_> {
+    fn request(&self, request: FileRequest) -> Message {
+        Message::FileRequest(request)
+    }
+
+    fn is_in_call(&self) -> bool {
+        *self.session.is_in_call.borrow()
+    }
+
+    async fn changed(&self) {
+        self.session.files_changed.notified().await;
+    }
+
+    async fn is_wanted(&self, hash: ContentHash) -> Result<bool, End> {
+        let contact = self.session.contact;
+        let waiting = waiting_messages(self.context, contact, hash).await?;
+        Ok(!waiting.is_empty())
+    }
+
+    fn progressed(&self, hash: ContentHash, received: u64, size: u64) {
+        self.session.has_progress.store(true, Ordering::Relaxed);
+        self.context.reporter.report(Event::FileProgress {
+            contact: self.session.contact,
+            hash,
+            received,
+            size,
+        });
+    }
+}
+
+async fn waiting_messages(
+    context: &Context,
+    contact: ProfileId,
+    hash: ContentHash,
+) -> Result<Vec<MessageRef>, End> {
+    let read = move |store: &mut Store| store.messages_waiting_for(&contact, &hash);
+    Ok(context.db.run(read).await??)
+}
+
 /// Fetches the wanted files one after the other whenever this is the connection
 /// in use.
 pub(crate) async fn fetch(
@@ -165,7 +222,7 @@ struct Fetcher<'a> {
 }
 
 /// How collecting a file ended.
-enum Collected {
+pub(crate) enum Collected {
     Complete {
         was_resumed: bool,
     },
@@ -214,7 +271,13 @@ impl Fetcher<'_> {
 
         let path = files::partial_path(&self.context.downloads, &self.contact, &hash);
         loop {
-            match self.collect(hash, size, path.clone()).await? {
+            let lane = ContactLane {
+                context: self.context,
+                session: self.session,
+            };
+            let answers = &mut self.answers;
+            let collected = collect(&lane, self.outbound, answers, hash, size, path.clone());
+            match collected.await? {
                 Collected::Complete { was_resumed } => {
                     let source = path.clone();
                     let import = move |files: &mut ContentStore, owner: &OwnerId| {
@@ -251,100 +314,6 @@ impl Fetcher<'_> {
         blocking(move || files::remove_if_exists(&path)).await
     }
 
-    /// Collects the file at `path`. What is there already is not checked until
-    /// the end.
-    async fn collect(
-        &mut self,
-        hash: ContentHash,
-        size: u64,
-        path: PathBuf,
-    ) -> Result<Collected, End> {
-        let (mut file, start) = blocking(move || files::open_partial(&path, size)).await?;
-        let was_resumed = start > 0;
-        let mut window = Window::new();
-        let mut received = start;
-        let mut requested = start;
-        let mut on_the_way: VecDeque<(u64, u32, Instant)> = VecDeque::new();
-        let mut answered_at = Instant::now();
-        while received < size {
-            let is_in_call = *self.session.is_in_call.borrow();
-            let (part_len, most) = if is_in_call {
-                (PART_IN_CALL, WINDOW_IN_CALL)
-            } else {
-                (window.part_len(), window.0)
-            };
-            loop {
-                let len = size_of_next(size - requested, part_len);
-                let ahead = requested - received + u64::from(len);
-                if len == 0 || (ahead > u64::from(most) && !on_the_way.is_empty()) {
-                    break;
-                }
-                let request = FileRequest {
-                    hash,
-                    offset: requested,
-                    len,
-                };
-                self.outbound.send(&Message::FileRequest(request)).await?;
-                on_the_way.push_back((requested, len, Instant::now()));
-                requested += u64::from(len);
-            }
-            let Some(&(offset, len, asked_at)) = on_the_way.front() else {
-                return Ok(Collected::Unavailable);
-            };
-
-            // Many requests may have been on the way when a call slowed them down.
-            let limit = asked_at.max(answered_at) + ANSWER_LIMIT;
-            let answer = select! {
-                answer = timeout_at(limit, self.answers.recv()) => answer,
-                () = self.session.files_changed.notified() => {
-                    if self.waiting_messages(hash).await?.is_empty() {
-                        return Ok(Collected::Unwanted);
-                    }
-                    continue;
-                }
-            };
-            let part = match answer {
-                Err(_) => return Ok(Collected::Unavailable),
-                Ok(None) => return Err(End::Closed),
-                Ok(Some(Answer::Unavailable(other))) if other == hash => {
-                    return Ok(Collected::Unavailable);
-                }
-                Ok(Some(Answer::Part(part))) if part.hash == hash && part.offset == offset => part,
-                // A late answer about a file that is no longer wanted.
-                Ok(Some(_)) => continue,
-            };
-            if part.data.len() != len as usize {
-                // The file is not as large as the contact said.
-                return Ok(Collected::Unavailable);
-            }
-            on_the_way.pop_front();
-            answered_at = Instant::now();
-            if !is_in_call {
-                window.adjust(asked_at.elapsed());
-            }
-            file = write(file, offset, part.data).await?;
-            received += u64::from(len);
-            self.session.has_progress.store(true, Ordering::Relaxed);
-            self.context.reporter.report(Event::FileProgress {
-                contact: self.contact,
-                hash,
-                received,
-                size,
-            });
-        }
-        Ok(Collected::Complete { was_resumed })
-    }
-
-    async fn waiting_messages(&self, hash: ContentHash) -> Result<Vec<MessageRef>, End> {
-        let contact = self.contact;
-        let waiting = self
-            .context
-            .db
-            .run(move |store| store.messages_waiting_for(&contact, &hash))
-            .await??;
-        Ok(waiting)
-    }
-
     /// Puts a file into the content store with `add` for one message and makes
     /// it available to all messages that wait for it.
     async fn keep(
@@ -355,7 +324,7 @@ impl Fetcher<'_> {
         + 'static,
     ) -> Result<Result<(), content_store::StoreError>, End> {
         let contact = self.contact;
-        let waiting = self.waiting_messages(hash).await?;
+        let waiting = waiting_messages(self.context, contact, hash).await?;
         let Some((&first, others)) = waiting.split_first() else {
             return Ok(Ok(()));
         };
@@ -401,6 +370,86 @@ impl Fetcher<'_> {
         self.context.report_conversation(contact);
         Ok(Ok(()))
     }
+}
+
+/// Collects the file at `path`. What is there already is not checked until
+/// the end.
+pub(crate) async fn collect(
+    lane: &impl Lane,
+    outbound: &Outbound,
+    answers: &mut mpsc::Receiver<Answer>,
+    hash: ContentHash,
+    size: u64,
+    path: PathBuf,
+) -> Result<Collected, End> {
+    let (mut file, start) = blocking(move || files::open_partial(&path, size)).await?;
+    let was_resumed = start > 0;
+    let mut window = Window::new();
+    let mut received = start;
+    let mut requested = start;
+    let mut on_the_way: VecDeque<(u64, u32, Instant)> = VecDeque::new();
+    let mut answered_at = Instant::now();
+    while received < size {
+        let is_in_call = lane.is_in_call();
+        let (part_len, most) = if is_in_call {
+            (PART_IN_CALL, WINDOW_IN_CALL)
+        } else {
+            (window.part_len(), window.0)
+        };
+        loop {
+            let len = size_of_next(size - requested, part_len);
+            let ahead = requested - received + u64::from(len);
+            if len == 0 || (ahead > u64::from(most) && !on_the_way.is_empty()) {
+                break;
+            }
+            let request = FileRequest {
+                hash,
+                offset: requested,
+                len,
+            };
+            outbound.send(&lane.request(request)).await?;
+            on_the_way.push_back((requested, len, Instant::now()));
+            requested += u64::from(len);
+        }
+        let Some(&(offset, len, asked_at)) = on_the_way.front() else {
+            return Ok(Collected::Unavailable);
+        };
+
+        // Many requests may have been on the way when a call slowed them down.
+        let limit = asked_at.max(answered_at) + ANSWER_LIMIT;
+        let answer = select! {
+            answer = timeout_at(limit, answers.recv()) => answer,
+            () = lane.changed() => {
+                if !lane.is_wanted(hash).await? {
+                    return Ok(Collected::Unwanted);
+                }
+                continue;
+            }
+        };
+        let part = match answer {
+            Err(_) => return Ok(Collected::Unavailable),
+            Ok(None) => return Err(End::Closed),
+            Ok(Some(Answer::Unavailable(other))) if other == hash => {
+                return Ok(Collected::Unavailable);
+            }
+            Ok(Some(Answer::Part(part))) if part.hash == hash && part.offset == offset => part,
+            // A late answer about a file that is no longer wanted.
+            Ok(Some(_)) => continue,
+        };
+        if part.data.len() != len as usize {
+            // The file is not as large as the contact said.
+            return Ok(Collected::Unavailable);
+        }
+        on_the_way.pop_front();
+        answered_at = Instant::now();
+        if !is_in_call {
+            window.adjust(asked_at.elapsed());
+        }
+        file = write(file, offset, part.data).await?;
+        received += u64::from(len);
+        lane.progressed(hash, received, size);
+    }
+    Ok(Collected::Complete { was_resumed })
 }
 
 fn size_of_next(rest: u64, part_len: u32) -> u32 {

@@ -1,18 +1,21 @@
 //! Creating and opening the encrypted database.
 
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     ffi::OsString,
     fmt, fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
-use connect_core::identity::ProfileId;
+use connect_core::{group_state::GroupState, identity::ProfileId};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use rusqlite::{config::DbConfig, params};
 use zeroize::Zeroizing;
 
-use crate::{StoreError, schema};
+use crate::{GroupLimits, StoreError, schema};
 
 pub(crate) const OWNER: &str = "owner";
 
@@ -70,6 +73,10 @@ impl fmt::Debug for DatabaseKey {
 pub struct Store {
     pub(crate) conn: Connection,
     pub(crate) owner: ProfileId,
+    /// The states of groups that have been worked out, by the number of the row. Dropped
+    /// with every change.
+    pub(crate) group_states: RefCell<HashMap<i64, Arc<GroupState>>>,
+    pub(crate) group_limits: GroupLimits,
 }
 
 impl Store {
@@ -148,7 +155,12 @@ impl Store {
         if key_is_right != Some(true) {
             fs::write(key_check_path(path), key.check_value())?;
         }
-        Ok(Self { conn, owner })
+        Ok(Self {
+            conn,
+            owner,
+            group_states: RefCell::default(),
+            group_limits: GroupLimits::default(),
+        })
     }
 
     /// The profile whose database this is.

@@ -1,17 +1,32 @@
-//! Signed history of a group, kept by every member.
+//! Signed chains of entries, of which the history of a group consists.
 //!
 //! Each author numbers their own entries from zero and names the hash of their
 //! previous one. Members can therefore see gaps, fetch missing entries from
 //! anyone, and prove that an author signed two versions of one entry.
 //!
+//! # Chains
+//!
+//! An author has more than one chain, see [`ChainId`]:
+//!
+//! - One for the changes of the group itself, which every member may read from the
+//!   beginning, and one for messages, which a new member reads only from the moment
+//!   of joining.
+//! - New ones for every period of membership, so that nothing written after a removal
+//!   can be passed off as written after a return.
+//! - New ones for every device. A device that was restored from an old backup does
+//!   not know the last entries of the profile. In the old chain it would use their
+//!   numbers again, which looks like a forgery. In a new one it cannot.
+//!
 //! There is no order between different authors, and an author who stops sending
 //! cannot be told apart from one whose latest entries have not arrived.
+//!
+//! # Content
+//!
+//! What is signed is the hash of the content, not the content itself. So a deleted
+//! message can lose its content everywhere, and the chain can still be checked. The
+//! content should hold something random, or its hash would confirm a guess.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-    ops::RangeInclusive,
-};
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -21,94 +36,148 @@ use crate::{
     identity::{ProfileId, ProfileKey},
 };
 
-/// Largest payload of one entry, in bytes. Files travel separately, by hash.
-pub const MAX_PAYLOAD_LEN: usize = 64 * 1024;
+/// Largest content of one entry, in bytes. Files travel separately, by hash.
+pub const MAX_PAYLOAD_LEN: usize = 100 * 1024;
 
-/// Random identifier of a group. Knowing it gives no rights.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct GroupId([u8; 32]);
+/// Longest [encoded](GroupEntry::encode) entry without its content, in bytes.
+pub const MAX_ENTRY_LEN: usize = 320;
+
+/// Largest generation and number of an entry. Databases count with signed numbers.
+const MAX_NUMBER: u64 = i64::MAX.unsigned_abs();
+
+macro_rules! hash_type {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        pub struct $name([u8; 32]);
+
+        impl $name {
+            /// Wraps existing bytes.
+            #[must_use]
+            pub fn from_bytes(bytes: [u8; 32]) -> Self {
+                Self(bytes)
+            }
+
+            /// The raw bytes.
+            #[must_use]
+            pub fn as_bytes(&self) -> &[u8; 32] {
+                &self.0
+            }
+        }
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(concat!(stringify!($name), "("))?;
+                crate::write_hex(f, &self.0)?;
+                f.write_str(")")
+            }
+        }
+    };
+}
+
+hash_type! {
+    /// Identifier of a group. It is derived from who created it, so nobody else can
+    /// claim that. Knowing it gives no rights.
+    GroupId
+}
+
+hash_type! {
+    /// Hash of everything an author signed in one entry. The signature itself is
+    /// not included, so signing the same entry twice gives the same hash. It also
+    /// names a message.
+    EntryHash
+}
+
+/// What makes the groups of one creator different.
+pub type GroupNonce = [u8; 16];
 
 impl GroupId {
-    /// Picks an identifier for a new group.
+    /// The identifier of the group that `creator` made with `nonce`.
+    #[must_use]
+    pub fn of(creator: &ProfileId, nonce: &GroupNonce) -> Self {
+        let mut hasher = blake3::Hasher::new_derive_key("connect group id v1");
+        hasher.update(creator.as_bytes());
+        hasher.update(nonce);
+        Self(*hasher.finalize().as_bytes())
+    }
+
+    /// Picks the nonce for a new group.
     ///
     /// # Errors
     ///
     /// Returns [`RandomError`] if the system cannot supply random bytes.
-    pub fn generate() -> Result<Self, RandomError> {
-        Ok(Self(*crate::random_bytes()?))
-    }
-
-    /// Wraps an existing identifier.
-    #[must_use]
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(bytes)
-    }
-
-    /// The raw identifier.
-    #[must_use]
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
+    pub fn new_nonce() -> Result<GroupNonce, RandomError> {
+        Ok(*crate::random_bytes()?)
     }
 }
 
-impl fmt::Debug for GroupId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("GroupId(")?;
-        crate::write_hex(f, &self.0)?;
-        f.write_str(")")
-    }
+/// What the entries of a chain are about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum ChainKind {
+    /// Changes of the group: [`Operation`](crate::group_state::Operation)s.
+    Control,
+    /// Messages and what is done to them.
+    Messages,
 }
 
-/// Hash of everything an author signed in one entry. The signature itself is
-/// not included, so signing the same entry twice gives the same hash.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct EntryHash([u8; 32]);
+/// Names one chain within a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct ChainId {
+    /// Who signs its entries.
+    pub author: ProfileId,
+    /// Which membership of the author it belongs to, counted from one.
+    pub period: u32,
+    /// Generation of the [`DeviceRecord`](crate::identity::DeviceRecord) of the device
+    /// that writes it.
+    pub generation: u64,
+    /// What its entries are about.
+    pub kind: ChainKind,
+}
 
-impl EntryHash {
-    /// The raw hash.
+impl ChainId {
+    /// The chain of the same device in the same period about something else.
     #[must_use]
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
+    pub fn with_kind(self, kind: ChainKind) -> Self {
+        Self { kind, ..self }
     }
-}
 
-impl fmt::Debug for EntryHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("EntryHash(")?;
-        crate::write_hex(f, &self.0)?;
-        f.write_str(")")
+    /// Whether the numbers in it are possible.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.period > 0 && self.generation <= MAX_NUMBER
     }
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct EntryBody {
     group: GroupId,
-    author: ProfileId,
+    chain: ChainId,
     sequence: u64,
     previous: Option<EntryHash>,
-    payload: Vec<u8>,
+    payload: [u8; 32],
 }
 
 impl SignedBody for EntryBody {
     const DOMAIN: &'static str = "connect/group-entry";
     const VERSION: u8 = 1;
-    /// Leaves ample room for the fixed fields and the signature.
-    const MAX_LEN: usize = MAX_PAYLOAD_LEN + 256;
+    const MAX_LEN: usize = MAX_ENTRY_LEN;
 
     fn signer(&self) -> ProfileId {
-        self.author
+        self.chain.author
     }
 
     fn is_well_formed(&self) -> bool {
-        self.payload.len() <= MAX_PAYLOAD_LEN && (self.sequence == 0) == self.previous.is_none()
+        self.chain.is_valid()
+            && self.sequence <= MAX_NUMBER
+            && (self.sequence == 0) == self.previous.is_none()
     }
 }
 
 /// One signed entry of one author in one group.
 ///
 /// The signature of a value of this type is always valid. That does not show
-/// that the author is, or was, a member of the group. The payload is not
-/// encrypted here.
+/// that the author is, or was, a member of the group. The content travels next to
+/// it and is checked with [`matches`](Self::matches).
 #[derive(Clone, PartialEq, Eq)]
 pub struct GroupEntry {
     signed: Signed<EntryBody>,
@@ -123,14 +192,14 @@ impl GroupEntry {
         Self { signed, hash }
     }
 
-    /// Bytes to send or store.
+    /// Bytes to send or store, without the content.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         self.signed.encode()
     }
 
     /// Reads and verifies an entry from untrusted bytes. Its place in the
-    /// author's chain is checked later, by [`GroupLog::insert`].
+    /// author's chain is checked later, by [`ChainEnd::check`].
     ///
     /// # Errors
     ///
@@ -146,10 +215,16 @@ impl GroupEntry {
         self.signed.body().group
     }
 
+    /// The chain it belongs to, which names its author.
+    #[must_use]
+    pub fn chain(&self) -> ChainId {
+        self.signed.body().chain
+    }
+
     /// The profile that signed the entry.
     #[must_use]
     pub fn author(&self) -> ProfileId {
-        self.signed.body().author
+        self.chain().author
     }
 
     /// The author's own number for the entry, starting at zero.
@@ -164,10 +239,10 @@ impl GroupEntry {
         self.signed.body().previous
     }
 
-    /// The content, exactly as signed.
+    /// Whether this is the content that the author signed.
     #[must_use]
-    pub fn payload(&self) -> &[u8] {
-        &self.signed.body().payload
+    pub fn matches(&self, payload: &[u8]) -> bool {
+        payload.len() <= MAX_PAYLOAD_LEN && hash_of(payload) == self.signed.body().payload
     }
 
     /// The hash that the author's next entry has to name.
@@ -177,301 +252,111 @@ impl GroupEntry {
     }
 }
 
-/// Shows the payload's length, not its content.
+fn hash_of(payload: &[u8]) -> [u8; 32] {
+    blake3::derive_key("connect group content v1", payload)
+}
+
 impl fmt::Debug for GroupEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GroupEntry")
             .field("group", &self.group())
-            .field("author", &self.author())
+            .field("chain", &self.chain())
             .field("sequence", &self.sequence())
             .field("previous", &self.previous())
-            .field("payload_len", &self.payload().len())
             .finish_non_exhaustive()
     }
 }
 
-/// What [`GroupLog::insert`] did with an entry.
+/// The end of a chain as far as this device has it.
+///
+/// Entries are taken only in their order, so this is all that has to be known about
+/// a chain to check the next one, and nothing is ever kept that cannot be used yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChainEnd {
+    /// The number of the next entry.
+    pub next: u64,
+    /// Hash of the entry before it. Nothing at the beginning, and where the history
+    /// that this member may see begins: then the link cannot be checked.
+    pub last: Option<EntryHash>,
+}
+
+/// How an entry fits to the end of its chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
-pub enum InsertOutcome {
-    /// Stored, and it agrees with the neighbouring entries held so far.
-    Added,
-    /// The same entry was already there.
-    Duplicate,
-    /// Not stored: the author signed a different entry with the same number.
-    /// The first one received is kept. Other members may have received the
-    /// other one first, so they may show different content.
-    Equivocation,
-    /// Stored, but this entry or the next one names a different previous entry
-    /// than the one held here. The author's chain is inconsistent.
-    ChainBroken,
+pub enum Fit {
+    /// It is the next one.
+    Next,
+    /// There is an entry with this number already. Compare the hashes: a different one
+    /// proves that the author signed two versions.
+    Earlier,
+    /// Entries between the end and this one are missing.
+    Gap,
+    /// It has the next number but follows another entry than the one held here. The
+    /// author's chain is split.
+    Split,
 }
 
-/// Why [`GroupLog::insert`] refused an entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum InsertError {
-    /// The entry was written for another group.
-    #[error("entry belongs to another group")]
-    WrongGroup,
-    /// The entry is older than the first one this member may see.
-    #[error("entry precedes the visible history")]
-    BeforeStart,
-}
-
-/// Why [`GroupLog::append`] did not write an entry.
+/// Why no entry can be signed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AppendError {
-    /// The payload is longer than [`MAX_PAYLOAD_LEN`].
+    /// The content is longer than [`MAX_PAYLOAD_LEN`].
     #[error("payload is larger than {MAX_PAYLOAD_LEN} bytes")]
     PayloadTooLarge,
-    /// Some of the author's own earlier entries are not in the log.
-    #[error("own earlier entries are missing")]
-    IncompleteHistory,
-    /// The author's last entry has the largest possible number.
+    /// The chain has the largest possible number.
     #[error("no sequence numbers are left")]
     SequenceExhausted,
 }
 
-/// The start of an author's history is fixed once entries are held.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("entries of this author are already in the log")]
-pub struct StartError;
-
-/// Two different entries that one author signed with the same number.
-///
-/// Both signatures are valid, so the pair convinces anyone, not only the member
-/// who noticed. It does not show intent: restoring an old copy of one's own
-/// history and writing on has the same effect.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EquivocationProof {
-    /// The entry that was received first and stays in the log.
-    pub kept: GroupEntry,
-    /// The entry that contradicts it.
-    pub rejected: GroupEntry,
-}
-
-#[derive(Debug, Clone, Default)]
-struct AuthorLog {
-    start: u64,
-    entries: BTreeMap<u64, GroupEntry>,
-    /// Numbers of entries that do not name the stored entry before them.
-    broken_links: BTreeSet<u64>,
-    equivocation: Option<Box<EquivocationProof>>,
-}
-
-impl AuthorLog {
-    fn insert(&mut self, entry: GroupEntry) -> Result<InsertOutcome, InsertError> {
-        let sequence = entry.sequence();
-        if sequence < self.start {
-            return Err(InsertError::BeforeStart);
+impl ChainEnd {
+    /// Compares an entry of this chain with its end.
+    pub fn check(&self, entry: &GroupEntry) -> Fit {
+        let is_linked = self.last.is_none() || self.last == entry.previous();
+        match entry.sequence().cmp(&self.next) {
+            std::cmp::Ordering::Less => Fit::Earlier,
+            std::cmp::Ordering::Greater => Fit::Gap,
+            std::cmp::Ordering::Equal if is_linked => Fit::Next,
+            std::cmp::Ordering::Equal => Fit::Split,
         }
-        if let Some(kept) = self.entries.get(&sequence) {
-            if kept.hash() == entry.hash() {
-                return Ok(InsertOutcome::Duplicate);
-            }
-            self.equivocation.get_or_insert_with(|| {
-                Box::new(EquivocationProof {
-                    kept: kept.clone(),
-                    rejected: entry,
-                })
-            });
-            return Ok(InsertOutcome::Equivocation);
-        }
-
-        let before = sequence
-            .checked_sub(1)
-            .and_then(|number| self.entries.get(&number));
-        let after = sequence
-            .checked_add(1)
-            .and_then(|number| self.entries.get(&number));
-        let own_link_broken = before.is_some_and(|e| entry.previous() != Some(e.hash()));
-        let next_link_broken = after.is_some_and(|e| e.previous() != Some(entry.hash()));
-        if own_link_broken {
-            self.broken_links.insert(sequence);
-        }
-        if next_link_broken {
-            self.broken_links.insert(sequence + 1);
-        }
-        self.entries.insert(sequence, entry);
-        Ok(if own_link_broken || next_link_broken {
-            InsertOutcome::ChainBroken
-        } else {
-            InsertOutcome::Added
-        })
     }
 
-    fn missing(&self, up_to: Option<u64>) -> Vec<RangeInclusive<u64>> {
-        let mut ranges = Vec::new();
-        // The next number we expect; `None` after the largest possible one.
-        let mut next = Some(self.start);
-        for &held in self.entries.keys() {
-            if let Some(expected) = next.filter(|&expected| expected < held) {
-                ranges.push(expected..=held - 1);
-            }
-            next = held.checked_add(1);
-        }
-        if let (Some(expected), Some(last)) = (next, up_to)
-            && expected <= last
-        {
-            ranges.push(expected..=last);
-        }
-        ranges
-    }
-}
-
-/// All entries of one group that this device holds.
-///
-/// It lives in memory: the caller stores encoded entries and inserts them again
-/// at start. Membership is not checked, so refuse entries of non-members before
-/// inserting them. Otherwise strangers can fill the memory.
-#[derive(Debug, Clone)]
-pub struct GroupLog {
-    group: GroupId,
-    authors: BTreeMap<ProfileId, AuthorLog>,
-}
-
-impl GroupLog {
-    /// An empty log.
+    /// The end after an entry that [fits](Fit::Next).
     #[must_use]
-    pub fn new(group: GroupId) -> Self {
+    pub fn after(entry: &GroupEntry) -> Self {
         Self {
-            group,
-            authors: BTreeMap::new(),
+            next: entry.sequence() + 1,
+            last: Some(entry.hash()),
         }
     }
 
-    /// The group this log belongs to.
-    #[must_use]
-    pub fn group(&self) -> GroupId {
-        self.group
-    }
-
-    /// Sets the first entry of `author` that this member may see, for someone
-    /// who joined later. Older entries are refused and not reported missing.
-    /// Without this call an author's history starts at zero.
-    ///
-    /// The link from the first visible entry to the hidden one before it cannot
-    /// be checked.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StartError`] once entries of this author are held.
-    pub fn set_start(&mut self, author: ProfileId, sequence: u64) -> Result<(), StartError> {
-        let log = self.authors.entry(author).or_default();
-        if !log.entries.is_empty() {
-            return Err(StartError);
-        }
-        log.start = sequence;
-        Ok(())
-    }
-
-    /// Adds an entry. Any arrival order works.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InsertError`] if the entry does not belong in this log.
-    pub fn insert(&mut self, entry: GroupEntry) -> Result<InsertOutcome, InsertError> {
-        if entry.group() != self.group {
-            return Err(InsertError::WrongGroup);
-        }
-        self.authors
-            .entry(entry.author())
-            .or_default()
-            .insert(entry)
-    }
-
-    /// Signs the next entry of the key's owner and adds it to the log.
+    /// Signs the next entry of a chain, whose author has to be the owner of `key`.
     ///
     /// Store the entry durably before sending it. If it is sent and then
-    /// forgotten, the next one reuses its number and other members see an
-    /// equivocation. For the same reason, after restoring a backup first fetch
-    /// your own latest entries from other members: this log cannot know about
-    /// entries it has never seen.
+    /// forgotten, the next one uses its number again, and other members take the
+    /// author for a forger.
     ///
     /// # Errors
     ///
-    /// Returns [`AppendError`] if the payload is too large, the author's own
-    /// history has gaps or no numbers are left.
+    /// Returns [`AppendError`] if the content is too large or no numbers are left.
     pub fn append(
-        &mut self,
+        &self,
         key: &ProfileKey,
-        payload: Vec<u8>,
+        group: GroupId,
+        chain: ChainId,
+        payload: &[u8],
     ) -> Result<GroupEntry, AppendError> {
         if payload.len() > MAX_PAYLOAD_LEN {
             return Err(AppendError::PayloadTooLarge);
         }
-        let author = key.public();
-        let log = self.authors.entry(author).or_default();
-        if !log.missing(None).is_empty() || (log.entries.is_empty() && log.start > 0) {
-            return Err(AppendError::IncompleteHistory);
+        if self.next > MAX_NUMBER {
+            return Err(AppendError::SequenceExhausted);
         }
-        let (sequence, previous) = match log.entries.last_key_value() {
-            None => (0, None),
-            Some((last, entry)) => (
-                last.checked_add(1).ok_or(AppendError::SequenceExhausted)?,
-                Some(entry.hash()),
-            ),
-        };
         let body = EntryBody {
-            group: self.group,
-            author,
-            sequence,
-            previous,
-            payload,
+            group,
+            chain,
+            sequence: self.next,
+            previous: self.last,
+            payload: hash_of(payload),
         };
-        let entry = GroupEntry::new(Signed::sign(key, body));
-        log.entries.insert(sequence, entry.clone());
-        Ok(entry)
-    }
-
-    /// The numbers of `author`'s entries that are not held, lowest first.
-    ///
-    /// By default this covers gaps below the highest entry held. Pass the last
-    /// number a peer claims to have in `up_to` to include the newest ones. Such
-    /// a claim is unproven, and a range can be as large as `u64` allows, so
-    /// request it in limited portions.
-    #[must_use]
-    pub fn missing(&self, author: &ProfileId, up_to: Option<u64>) -> Vec<RangeInclusive<u64>> {
-        match self.authors.get(author) {
-            Some(log) => log.missing(up_to),
-            None => AuthorLog::default().missing(up_to),
-        }
-    }
-
-    /// The entries held for `author`, in the author's order. Gaps are skipped.
-    pub fn entries(&self, author: &ProfileId) -> impl Iterator<Item = &GroupEntry> {
-        self.authors
-            .get(author)
-            .into_iter()
-            .flat_map(|log| log.entries.values())
-    }
-
-    /// One entry, if it is held.
-    #[must_use]
-    pub fn get(&self, author: &ProfileId, sequence: u64) -> Option<&GroupEntry> {
-        self.authors.get(author)?.entries.get(&sequence)
-    }
-
-    /// The highest number held for each author, for comparing with a peer.
-    pub fn heads(&self) -> impl Iterator<Item = (ProfileId, u64)> {
-        self.authors
-            .iter()
-            .filter_map(|(author, log)| Some((*author, *log.entries.last_key_value()?.0)))
-    }
-
-    /// The first proof found that `author` signed two entries with one number.
-    /// Later proofs are not kept, so that memory stays bounded.
-    #[must_use]
-    pub fn equivocation(&self, author: &ProfileId) -> Option<&EquivocationProof> {
-        self.authors.get(author)?.equivocation.as_deref()
-    }
-
-    /// Numbers of `author`'s entries that name a different previous entry than
-    /// the one held.
-    pub fn broken_links(&self, author: &ProfileId) -> impl Iterator<Item = u64> {
-        self.authors
-            .get(author)
-            .into_iter()
-            .flat_map(|log| log.broken_links.iter().copied())
+        Ok(GroupEntry::new(Signed::sign(key, body)))
     }
 }

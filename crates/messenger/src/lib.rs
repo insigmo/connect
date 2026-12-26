@@ -1,4 +1,4 @@
-//! The 1:1 messenger of Connect without a user interface.
+//! The messenger of Connect without a user interface: conversations of two and groups.
 //!
 //! [`Messenger::start`] joins the database and the content store with the
 //! network and returns the one object an application talks to, together with a
@@ -28,6 +28,17 @@
 //! [`Call`](call::Call), which camera, microphone, codecs and screen have to serve.
 //! Everything else is done here: ringing, agreeing on the codec, hanging up, the
 //! path, and the history.
+//!
+//! # Groups
+//!
+//! [`Messenger::create_group`] makes a group of contacts, and every member keeps a copy of
+//! it. An entry is signed by its author, so it can be fetched from anybody who has it.
+//! [`Messenger::read`] with [`Store::groups`](connect_store::Store::groups) and
+//! [`Store::group_messages`](connect_store::Store::group_messages) shows what is there.
+//!
+//! Members do not have to be contacts of each other. Then they connect through a relay at
+//! an address that says nothing about the device, and neither learns the IP address of the
+//! other. Without relays only contacts exchange anything.
 //!
 //! # Backups
 //!
@@ -64,6 +75,7 @@ mod context;
 mod error;
 mod events;
 mod files;
+mod groups;
 mod messenger;
 mod moving;
 mod network;
@@ -83,6 +95,7 @@ pub use connect_backup as storage;
 pub use connect_call as call;
 pub use error::Error;
 pub use events::{Event, Events};
+pub use groups::commands::{GroupDraft, GroupGap};
 pub use messenger::{Config, Draft, Messenger, OutgoingFile};
 pub use moving::{
     Arrival, ArrivalConfig, ArrivalPhase, ArrivalState, Arrived, Confirmation, InvalidMoveCode,
