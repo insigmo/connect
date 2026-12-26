@@ -55,6 +55,8 @@ internal class CallSound(private val call: Long) {
       .setSessionId(AudioManager.AUDIO_SESSION_ID_GENERATE)
       .build()
     session = track.audioSessionId
+    // Everything in the buffer is heard later. It grows if the phone is too slow.
+    track.setBufferSizeInFrames(FIRST_BUFFER)
   }
 
   fun start() {
@@ -90,6 +92,7 @@ internal class CallSound(private val call: Long) {
         underruns = track.underrunCount
         track.setBufferSizeInFrames(track.bufferSizeInFrames + CallCore.SOUND_FRAME / 2)
       }
+      Timings.note("sound buffer", "${track.bufferSizeInFrames} samples, $underruns gaps, mode ${track.performanceMode}")
       if (track.getTimestamp(heard)) {
         val now = heard.framePosition + (System.nanoTime() - heard.nanoTime) * CallCore.SOUND_RATE / SECOND
         val delayUs = (written - now) * 1_000_000 / CallCore.SOUND_RATE
@@ -97,7 +100,6 @@ internal class CallSound(private val call: Long) {
         Timings.add("sound given to heard", delayUs / 1000.0)
       }
     }
-    Timings.note("sound buffer", "${track.bufferSizeInFrames} samples, $underruns gaps, mode ${track.performanceMode}")
     track.stop()
   }
 
@@ -210,6 +212,8 @@ internal class CallSound(private val call: Long) {
     const val TAG = "ConnectCall"
     const val SECOND = 1_000_000_000L
     const val FRAME_BYTES = CallCore.SOUND_FRAME * 2
+    /** 30 ms. */
+    const val FIRST_BUFFER = CallCore.SOUND_FRAME * 3 / 2
     const val FRAME_US = 20_000L
     const val FRAME_NS = 20_000_000L
 

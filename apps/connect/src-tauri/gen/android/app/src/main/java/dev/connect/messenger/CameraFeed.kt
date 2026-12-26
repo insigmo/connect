@@ -48,8 +48,11 @@ internal class CameraFeed(context: Context, private val call: Long, private val 
   private var isBroken = false
 
   private var camera: Opened? = null
-  /** Counts the cameras that were asked for, to ignore answers that come late. */
-  private var asked = 0
+  /**
+   * A camera opens or closes, which takes a moment. The next one has to wait,
+   * because two cannot draw on the same surface.
+   */
+  private var isBusy = false
 
   /** What the call asks for. */
   private data class Wanted(val bitrate: Int, val lines: Int, val perSecond: Int)
@@ -64,6 +67,7 @@ internal class CameraFeed(context: Context, private val call: Long, private val 
     val traits: CameraCharacteristics,
   ) {
     var session: CameraCaptureSession? = null
+    var isRunning = false
     var rate: Range<Int>? = null
     val isFront = traits[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_FRONT
     /** The clock of the pictures runs on while the phone sleeps. */
@@ -144,38 +148,56 @@ internal class CameraFeed(context: Context, private val call: Long, private val 
 
   // Camera
 
+  /** Makes the camera fit to what is wanted, at once or when it has become free. */
   @SuppressLint("MissingPermission") // The engine turns it on only with the permission.
   private fun reopen() {
-    asked += 1
+    if (isBusy) return
     camera?.let {
-      runCatching { it.session?.close() }
+      camera = null
+      isBusy = true
+      // The end of it comes back to this function.
       it.device.close()
       it.surface.release()
+      return
     }
-    camera = null
     if (!isOn) return
     val (id, traits) = choose() ?: return failed()
     val texture = ready().camera
     val size = sizeOf(traits)
     texture.setDefaultBufferSize(size.width, size.height)
     texture.setOnFrameAvailableListener({ runCatching(::draw).onFailure { Log.w(TAG, "no picture", it) } }, work)
-    val attempt = asked
+    val wantsFront = isFront
+    isBusy = true
     manager.openCamera(id, object : CameraDevice.StateCallback() {
       override fun onOpened(device: CameraDevice) {
-        if (attempt != asked) return device.close()
+        // The user may have changed their mind.
+        if (!isOn || isFront != wantsFront) return device.close()
+        isBusy = false
         val opened = Opened(device, Surface(texture), size, traits)
         camera = opened
         start(opened)
       }
 
-      override fun onDisconnected(device: CameraDevice) = lost(device)
+      override fun onClosed(device: CameraDevice) {
+        isBusy = false
+        reopen()
+      }
 
-      override fun onError(device: CameraDevice, error: Int) = lost(device)
+      override fun onDisconnected(device: CameraDevice) = lost(device, "another app has it")
 
-      private fun lost(device: CameraDevice) {
+      override fun onError(device: CameraDevice, error: Int) = lost(device, "error $error")
+
+      private fun lost(device: CameraDevice, reason: String) {
+        Log.w(TAG, "the camera is gone: $reason")
+        camera?.takeIf { it.device === device }?.let {
+          camera = null
+          it.surface.release()
+        }
+        // Not again by itself. The user can turn it on.
+        isOn = false
+        isBusy = true
         device.close()
-        // Another app took it. The user can turn it on again.
-        if (attempt == asked) failed()
+        failed()
       }
     }, work)
   }
@@ -190,22 +212,31 @@ internal class CameraFeed(context: Context, private val call: Long, private val 
       }
 
       override fun onConfigureFailed(session: CameraCaptureSession) {
-        if (camera === opened) failed()
+        if (camera !== opened) return
+        Log.w(TAG, "the camera refuses ${opened.size}")
+        giveUp()
       }
     }
     try {
       opened.device.createCaptureSession(listOf(opened.surface), callback, work)
     } catch (error: Exception) {
       Log.w(TAG, "the camera does not start", error)
-      failed()
+      giveUp()
     }
+  }
+
+  private fun giveUp() {
+    isOn = false
+    reopen()
+    failed()
   }
 
   /** Begins, or changes the number of pictures per second. */
   private fun run(opened: Opened) {
     val session = opened.session ?: return
     val rate = rateOf(opened)
-    if (rate == opened.rate) return
+    if (opened.isRunning && rate == opened.rate) return
+    opened.isRunning = true
     opened.rate = rate
     val request = opened.device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
       addTarget(opened.surface)
@@ -284,9 +315,10 @@ internal class CameraFeed(context: Context, private val call: Long, private val 
   }
 
   private fun draw() {
-    val opened = camera ?: return
     val painter = painter ?: return
+    // Also while no camera is open: Android announces no other picture as long as one waits.
     val taken = painter.nextPicture()
+    val opened = camera ?: return
     val now = if (opened.isRealtime) SystemClock.elapsedRealtimeNanos() else System.nanoTime()
     val age = (now - taken).takeIf { it in 0..MOST_AGE_NS } ?: 0L
     // The camera shows the user a mirror. Others see them as they are.

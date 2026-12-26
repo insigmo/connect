@@ -1,7 +1,7 @@
 // A real call between a phone and this computer: camera, codecs, sound and the
 // call screen of the phone, without any signalling.
 //
-//   npm run e2e:phone-call -- --serial <serial of adb> [--only <name>] [--keep]
+//   npm run e2e:phone-call -- --serial <serial of adb> [--only <name>] [--pictures] [--keep]
 //
 // Needs a development build of the app on the phone and, from the root,
 //   cargo build -p connect-call --example phone_peer
@@ -15,6 +15,9 @@
 // - writes what the camera saw to a file on this computer only to look at its
 //   format with `ffprobe`, and deletes it at once.
 //
+// `--pictures` also keeps pictures of the call screen on this computer. They show
+// whoever is in front of the phone, so delete them afterwards.
+//
 // It prints numbers. Whether they are good is for people to judge; the run fails
 // only if something does not work at all.
 
@@ -26,7 +29,7 @@ import { parseArgs } from 'node:util';
 import { callScreen, config, exited, fail, sleep, start, startRelay, stopAll, until } from './people.mjs';
 
 const { values: options } = parseArgs({
-  options: { serial: { type: 'string' }, only: { type: 'string' }, keep: { type: 'boolean' } },
+  options: { serial: { type: 'string' }, only: { type: 'string' }, keep: { type: 'boolean' }, pictures: { type: 'boolean' } },
 });
 if (!options.serial) fail('--serial is missing, see `adb devices`');
 
@@ -84,6 +87,7 @@ async function over() {
 }
 
 function shoot(name) {
+  if (!options.pictures) return;
   if (!isOurs()) fail('another app is in front');
   const picture = adb(['exec-out', 'screencap -p'], { encoding: 'buffer', maxBuffer: 2 ** 27 });
   writeFileSync(join(pictures, `${name}.png`), picture);
@@ -106,16 +110,20 @@ const steps = {
   /** The phone sees itself. Buttons, texts, format, times. */
   async mirror() {
     const file = join(pictures, 'camera.h265');
-    const { peer, lines } = answer(await begin(), ['--echo', '--seconds', '34', '--record', file]);
+    const { peer, lines } = answer(await begin(), ['--echo', '--seconds', '40', '--record', file]);
     await stage('Active');
     await sleep(12_000);
     report();
     await sleep(8_000);
-    const steady = report();
+    const { ticket: _, ...steady } = report();
     console.log(JSON.stringify(steady, null, 1));
     shoot('call');
+    report();
     press('switch');
-    await sleep(3000);
+    await sleep(4000);
+    const back = report();
+    console.log('back camera:', JSON.stringify(back.timings));
+    if (!back.timings['camera to drawn']) fail('the other camera gives no pictures');
     shoot('back-camera');
     press('mute');
     press('speaker');
@@ -128,8 +136,9 @@ const steps = {
       if (!quiet.screen.includes(wanted)) fail(`the buttons did not lead to ${wanted}`);
     }
     press('camera');
-    await sleep(1500);
-    if (!report().screen.includes('isCameraOn=true')) fail('the camera did not come back');
+    await sleep(2500);
+    const again = report();
+    if (!again.screen.includes('isCameraOn=true') || !again.timings['camera to drawn']) fail('the camera did not come back');
     press('end');
     await over();
     await exited(peer);
@@ -280,7 +289,7 @@ try {
     console.log(`\n== ${name}`);
     await steps[name]();
   }
-  console.log(`\nall ${names.length} steps passed, pictures in ${pictures}`);
+  console.log(`\nall ${names.length} steps passed`);
 } finally {
   await stopAll();
   rmSync(join(pictures, 'camera.h265'), { force: true });

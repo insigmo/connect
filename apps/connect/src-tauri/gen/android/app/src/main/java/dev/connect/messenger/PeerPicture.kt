@@ -125,7 +125,9 @@ internal class PeerPicture(private val call: Long, private val resized: (Picture
       override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
         if (isDone) return
         try {
-          codec.releaseOutputBuffer(index, isShown)
+          // As soon as possible. The time is only needed to learn when that was.
+          if (isShown) codec.releaseOutputBuffer(index, System.nanoTime())
+          else codec.releaseOutputBuffer(index, false)
           Timings.add("arrived to decoded", System.nanoTime() / 1e6 - info.presentationTimeUs / 1e3)
         } catch (_: IllegalStateException) {
           // It was closed in the meantime.
