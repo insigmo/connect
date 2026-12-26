@@ -978,6 +978,7 @@ name = "connect-app"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "block2",
  "connect-call",
  "connect-core",
  "connect-messenger",
@@ -986,6 +987,9 @@ dependencies = [
  "getrandom 0.4.4",
  "iroh-relay",
  "keyring-core",
+ "objc2",
+ "objc2-foundation",
+ "objc2-ui-kit",
  "opener",
  "serde",
  "serde_json",

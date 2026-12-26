@@ -25,7 +25,8 @@ mod dto;
 mod error;
 mod files;
 mod options;
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
+#[cfg_attr(target_os = "ios", path = "iphone.rs")]
 mod phone;
 mod profile;
 mod secrets;
@@ -92,7 +93,7 @@ pub fn run() {
             }
         },
     ));
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let builder = builder.plugin(phone::plugin());
     let application = builder
         .plugin(tauri_plugin_dialog::init())
@@ -121,11 +122,14 @@ pub fn run() {
                 Arc::new(handle.state::<phone::Phone>().inner().clone())
             };
             // On a phone nobody gives arguments or an environment.
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let options = Options::read([], |name| {
                 phone::test_setting(&handle, name).map(Into::into)
             });
-            let is_configured = options.is_ok();
+            let problem = options.is_err().then_some(Failure::BadConfiguration);
+            // The files in it are not encrypted.
+            #[cfg(target_os = "ios")]
+            let problem = problem.or(phone::keep_out_of_backups(&folder).err());
             // With unusable options the app only says so.
             let options = options.unwrap_or_else(|_| fallback_options());
             let events = handle.clone();
@@ -146,14 +150,14 @@ pub fn run() {
             setup.manage(app.clone());
             setup.manage(Closing::default());
             open_window(&handle, webview_data)?;
+            #[cfg(mobile)]
+            forget_copies(&handle);
             #[cfg(target_os = "android")]
-            prepare_phone(&handle, &app);
+            watch_network(&handle, &app);
             async_runtime::spawn(async move {
-                if is_configured {
-                    app.start().await;
-                } else {
-                    let code = Failure::BadConfiguration;
-                    app.set_status(Status::Failed { code });
+                match problem {
+                    None => app.start().await,
+                    Some(code) => app.set_status(Status::Failed { code }),
                 }
             });
             Ok(())
@@ -163,19 +167,25 @@ pub fn run() {
     application.run(on_run_event);
 }
 
-/// Where copies of picked files are until their message is sent.
-#[cfg(target_os = "android")]
+/// Where the app makes copies of files for a while, on the way in or out.
+#[cfg(mobile)]
 fn copies_folder(handle: &AppHandle) -> Option<PathBuf> {
     let cache = handle.path().app_cache_dir().ok()?;
     Some(cache.join("outgoing"))
 }
 
-#[cfg(target_os = "android")]
-fn prepare_phone(handle: &AppHandle, app: &Arc<App>) {
-    // The app was ended before their messages were sent.
+/// Deletes the copies that were still needed when the app was ended.
+#[cfg(mobile)]
+fn forget_copies(handle: &AppHandle) {
     if let Some(folder) = copies_folder(handle) {
         let _ = std::fs::remove_dir_all(folder);
     }
+    #[cfg(target_os = "ios")]
+    phone::forget_picked_files();
+}
+
+#[cfg(target_os = "android")]
+fn watch_network(handle: &AppHandle, app: &Arc<App>) {
     let phone = handle.state::<phone::Phone>().inner().clone();
     let app = app.clone();
     async_runtime::spawn(async move {
@@ -287,7 +297,11 @@ fn on_window_event(handle: &AppHandle, event: &WindowEvent) {
         }
         #[cfg(mobile)]
         WindowEvent::Resumed => {
+            #[cfg(target_os = "android")]
             async_runtime::spawn(async move { app.came_to_front().await });
+            // iOS may have taken the sockets away, even after a short pause.
+            #[cfg(target_os = "ios")]
+            async_runtime::spawn(async move { app.network_changed().await });
         }
         WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
             let paths = paths.clone();
@@ -376,5 +390,28 @@ mod tests {
         let allowed = ["core:event:allow-listen", "core:event:allow-unlisten"];
         assert_eq!(capability["permissions"], serde_json::json!(allowed));
         assert!(capability.get("remote").is_none());
+    }
+
+    /// Xcode does not read the configuration, so these are written twice.
+    #[test]
+    fn the_project_for_the_iphone_says_the_same() {
+        let read = |text| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let config = read(include_str!("../tauri.conf.json"));
+        let package = read(include_str!("../../package.json"));
+        let plist = include_str!("../Info.plist");
+        let project = include_str!("../gen/apple/project.yml");
+        let (_, camera) = plist.split_once("<string>").unwrap();
+        let (camera, _) = camera.split_once("</string>").unwrap();
+        for line in [
+            format!("PRODUCT_NAME: {}", config["productName"].as_str().unwrap()),
+            format!(
+                "PRODUCT_BUNDLE_IDENTIFIER: {}",
+                config["identifier"].as_str().unwrap()
+            ),
+            format!("MARKETING_VERSION: {}", package["version"]),
+            format!("NSCameraUsageDescription: {camera}"),
+        ] {
+            assert!(project.contains(&line), "{line}");
+        }
     }
 }

@@ -21,8 +21,8 @@ const LEN: usize = 1 + 4 * KEY_LEN;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Unavailable;
 
-/// Keeps small secrets. There is one implementation for all computers and one for
-/// Android, in `phone.rs`. That of the iPhone (Keychain) comes with the app for it.
+/// Keeps small secrets. There is one implementation for Android, in `phone.rs`, and
+/// one for all other systems.
 pub(crate) trait SecretStorage: Send + Sync {
     /// The secret of this name, or nothing if none was saved.
     fn load(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unavailable>;
@@ -103,34 +103,12 @@ impl Keys {
 }
 
 /// The key storage of this system. `service` separates this app from others.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_os = "android"))]
 pub(crate) fn system_storage(service: &str) -> Arc<dyn SecretStorage> {
     Arc::new(system::Keyring::new(service))
 }
 
-/// The key storage of this system, which this version cannot use yet.
-#[cfg(target_os = "ios")]
-pub(crate) fn system_storage(_service: &str) -> Arc<dyn SecretStorage> {
-    Arc::new(NotYet)
-}
-
-/// On the iPhone, until its storage is implemented. The app says that it cannot
-/// keep the keys.
-#[cfg(target_os = "ios")]
-struct NotYet;
-
-#[cfg(target_os = "ios")]
-impl SecretStorage for NotYet {
-    fn load(&self, _name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unavailable> {
-        Err(Unavailable)
-    }
-
-    fn save(&self, _name: &str, _secret: &[u8]) -> Result<(), Unavailable> {
-        Err(Unavailable)
-    }
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_os = "android"))]
 mod system {
     use std::{collections::HashMap, sync::Arc};
 
@@ -139,7 +117,8 @@ mod system {
 
     use super::{SecretStorage, Unavailable};
 
-    /// Credential Manager on Windows, Keychain on macOS, Secret Service on Linux.
+    /// Credential Manager on Windows, Keychain on macOS and iOS, Secret Service on
+    /// Linux.
     pub(super) struct Keyring {
         service: String,
     }
@@ -158,6 +137,11 @@ mod system {
             // domain account, but a device key must not leave its device.
             let modifiers = if cfg!(target_os = "windows") {
                 HashMap::from([("persistence", "Local")])
+            } else if cfg!(target_os = "ios") {
+                // Never in iCloud, and useless in a backup that is restored on
+                // another phone. The app has to work while the phone is locked,
+                // but not before its user has unlocked it once.
+                HashMap::from([("access-policy", "after-first-unlock-this-device-only")])
             } else {
                 HashMap::new()
             };
@@ -197,6 +181,12 @@ mod system {
     #[cfg(target_os = "macos")]
     fn store() -> Result<Arc<CredentialStore>, Error> {
         let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()?;
+        Ok(store)
+    }
+
+    #[cfg(target_os = "ios")]
+    fn store() -> Result<Arc<CredentialStore>, Error> {
+        let store: Arc<CredentialStore> = apple_native_keyring_store::protected::Store::new()?;
         Ok(store)
     }
 

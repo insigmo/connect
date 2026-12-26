@@ -51,7 +51,12 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html, body, #app { height: 100%; }
+html, body { height: 100%; }
+/* `keyboard.ts` says how much the keyboard of an iPhone covers. The bar at the
+   bottom of the screen is then under it. */
+:root { --covered: 0px; --bottom: env(safe-area-inset-bottom); }
+:root[data-keyboard] { --bottom: 0px; }
+#app { height: calc(100% - var(--covered)); }
 body, h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; }
 ul { list-style: none; }
 body { background: var(--bg); color: var(--ink); font: 16px/1.45 var(--text); overflow: hidden; }
@@ -68,7 +73,7 @@ small { font-size: .8125rem; color: var(--muted); }
 ::placeholder { color: var(--muted); opacity: 1; }
 
 /* ---------- Window ---------- */
-.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--bottom) env(safe-area-inset-left); }
 .side, .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .app:not(.has-page) .main, .app.has-page .side { display: none; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }
@@ -152,7 +157,7 @@ small { font-size: .8125rem; color: var(--muted); }
 .notice .sq:hover { background: none; }
 .notice :focus-visible { outline-color: var(--bg); }
 .net { flex-direction: column; gap: 0; background: var(--raised); }
-.toast-place { position: fixed; inset: auto 12px calc(100px + env(safe-area-inset-bottom)); z-index: 5; display: grid; justify-items: center; pointer-events: none; }
+.toast-place { position: fixed; inset: auto 12px calc(100px + var(--covered) + var(--bottom)); z-index: 5; display: grid; justify-items: center; pointer-events: none; }
 .toast { max-width: 460px; min-height: 48px; padding: 8px 18px; display: flex; align-items: center; gap: 16px; border-radius: 16px; background: var(--ink); color: var(--bg); font-size: .9375rem; pointer-events: auto; }
 .toast button { min-height: 44px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .toast :focus-visible { outline-color: var(--bg); outline-offset: 0; }
@@ -308,10 +313,11 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .dialog { width: 100%; max-width: 460px; max-height: 92%; padding: 0; border: 0; border-radius: 28px; background: var(--bg); color: var(--ink); }
 .dialog.wide { max-width: min(960px, 94vw); }
 .dialog::backdrop { background: rgb(0 0 0 / .6); }
+:root[data-keyboard] .dialog { max-height: calc(92% - var(--covered)); margin-bottom: var(--covered); }
 .sheet { display: grid; gap: 16px; padding: 12px 20px 20px; }
 .sheet > header { display: flex; align-items: center; gap: 8px; margin-right: -10px; }
 .sheet > header h2 { flex: 1; min-width: 0; font-size: 1.375rem; overflow-wrap: anywhere; }
-@media (max-width: 500px) { .dialog { margin-bottom: 0; max-width: none; border-radius: 28px 28px 0 0; padding-bottom: env(safe-area-inset-bottom); } }
+@media (max-width: 500px) { .dialog { margin-bottom: 0; max-width: none; border-radius: 28px 28px 0 0; padding-bottom: var(--bottom); } }
 .menu button { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 14px; padding: 0 12px; border-radius: 14px; text-align: left; }
 .menu button:hover { background: var(--raised); }
 .react { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
@@ -320,7 +326,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .react [aria-pressed="true"] { background: var(--accent); }
 
 /* ---------- First launch ---------- */
-.start { height: 100%; overflow-y: auto; }
+.start { height: 100%; overflow-y: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--bottom) env(safe-area-inset-left); }
 .hello { min-height: 100%; max-width: 440px; margin: 0 auto; display: flex; flex-direction: column; padding: 8px 20px 18px; gap: 16px; }
 .wire { margin: 0 -20px; height: 148px; flex: none; }
 .wire svg { width: 100%; height: 100%; }

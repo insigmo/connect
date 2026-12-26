@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import type { Backend } from './backend/types';
 import { App } from './app';
+import { stayAboveKeyboard } from './keyboard';
 import { Store, setStore } from './store';
 
 declare const __DEMO__: boolean;
@@ -15,5 +16,6 @@ const store = new Store(await chooseBackend());
 setStore(store);
 // Android asks this at every press of its back button or the gesture for it.
 Object.assign(window, { connectBack: () => store.closeLast() });
+stayAboveKeyboard();
 render(<App />, document.getElementById('app')!);
 void store.start().catch(() => store.set({ status: { phase: 'failed', code: 'internal' } }));

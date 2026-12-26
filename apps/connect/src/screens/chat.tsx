@@ -102,6 +102,20 @@ function Conversation({ person, at }: { person: Person; at: number | undefined }
     if (loaded && list.current) applyAnchor(list.current, anchor.current);
   }, [loaded]);
 
+  // The keyboard of a phone and a long text take room from the list. What was above
+  // them stays there.
+  useEffect(() => {
+    const box = list.current!;
+    let height = box.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const lost = height - box.clientHeight;
+      height = box.clientHeight;
+      if (lost > 0) box.scrollTop += lost;
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+
   const loadMore = async () => {
     const box = list.current;
     const now = current.current;

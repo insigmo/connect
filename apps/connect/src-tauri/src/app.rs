@@ -391,7 +391,7 @@ impl App {
 
     /// The phone has another network or other addresses. The interface of a
     /// phone hears nothing of that while it is in the background.
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(crate) async fn network_changed(&self) {
         let arrival = self.current_arrival();
         if let Some(arrival) = arrival {
@@ -588,7 +588,7 @@ impl App {
     }
 
     /// Takes a copy that was made of a picked file, see [`Paths::add_copy`].
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(crate) fn add_copy(
         &self,
         path: PathBuf,
@@ -625,14 +625,14 @@ impl App {
     }
 
     /// Where a stored file is. Nobody may change it there.
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(crate) async fn stored_file(&self, hash: &str) -> Result<PathBuf, Code> {
         self.stored(parse_hash(hash)?).await
     }
 
     /// Copies a stored file to `target`. The returned token shows it in its
     /// folder.
-    #[cfg(any(test, not(target_os = "android")))]
+    #[cfg(any(test, desktop))]
     pub(crate) async fn save_file(&self, hash: &str, target: PathBuf) -> Result<String, Code> {
         let source = self.stored(parse_hash(hash)?).await?;
         let copied = spawn_blocking(move || files::copy_out(&source, &target).map(|()| target));
