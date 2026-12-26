@@ -308,10 +308,10 @@ impl Session {
 
     /// Part of the target rate that this side does not use and does not miss, in
     /// bits per second. Other data may have it. Zero while the user wants to
-    /// send video but the rate is too low for it.
+    /// send video: it would use everything that is there.
     #[must_use]
     pub fn spare_bitrate(&self) -> f64 {
-        if self.video_enabled && !self.video_on() {
+        if self.video_enabled {
             0.0
         } else {
             (self.rate.target() - self.sent.rate(self.now)).max(0.0)
@@ -813,7 +813,7 @@ impl Session {
         }
         match self.probe.active {
             Some((ends, before)) => {
-                let congested = self.rate.queue() > 30 * MS || self.rate.target() < before;
+                let congested = self.rate.has_queue() || self.rate.target() < before;
                 if congested {
                     self.probe.active = None;
                     self.probe.next = now + self.probe.interval;

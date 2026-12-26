@@ -26,6 +26,9 @@
 //! - **Messages.** They have a budget of their own and are passed on in small
 //!   pieces. A full packet takes 60 ms at 200 kbit/s, and the media behind it
 //!   would wait for so long.
+//! - **Files.** Their parts begin at a rate of their own, which can be far lower.
+//!   A part that has begun moves at the rate of messages, because the messages
+//!   after it wait for its end.
 //! - **Leftovers.** What QUIC had accepted from messages before the call began
 //!   cannot be held back, so it is sent first. See [`Leftovers`].
 //! - **Window.** It is only a limit for the case that nothing is confirmed any
@@ -68,6 +71,9 @@ const MIN_GRANT: u64 = 64_000;
 /// Lowest rate of messages: a photo may take long, but a text has to arrive.
 const MIN_MESSAGES: u64 = 8_000;
 
+/// Lowest rate of files. The peer gives up on one that does not move at all.
+const MIN_FILES: u64 = 8_000;
+
 /// How much may be sent without a confirmation, beyond a round trip.
 const UNCONFIRMED: Duration = Duration::from_millis(500);
 
@@ -89,6 +95,13 @@ const MIN_WINDOW: u64 = 48 * 1024;
 const PIECE: Duration = Duration::from_millis(20);
 const PIECE_LEN: RangeInclusive<u64> = 256..=16 * 1024;
 
+/// The rates can change, so nobody waits longer than this before asking again.
+const MAX_WAIT: Duration = Duration::from_millis(100);
+
+/// Longest pause after a part of a file. The largest one that a peer may ask for
+/// takes this long at the lowest rate.
+const MAX_FILE_PAUSE: Duration = Duration::from_secs(66);
+
 /// So much of a message leaves at once: a short text does not wait.
 const MESSAGE_BURST: u64 = 2048;
 
@@ -103,6 +116,9 @@ pub struct Rates {
     pub shared: u64,
     /// For messages.
     pub messages: u64,
+    /// For the files among them, see
+    /// [`Connection::file_turn`](crate::Connection::file_turn).
+    pub files: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -111,14 +127,16 @@ struct Grant {
     bytes_per_second: Option<u64>,
     /// `None`: messages have to wait.
     messages_per_second: Option<u64>,
+    files_per_second: u64,
     until: Instant,
 }
 
 impl Grant {
-    fn new(bits_per_second: u64, messages: u64, now: Instant) -> Self {
+    fn new(bits_per_second: u64, rates: Rates, now: Instant) -> Self {
         Self {
             bytes_per_second: Some(bits_per_second.clamp(MIN_GRANT, MAX_GRANT) / 8),
-            messages_per_second: Some(messages.clamp(MIN_MESSAGES, MAX_GRANT) / 8),
+            messages_per_second: Some(rates.messages.clamp(MIN_MESSAGES, MAX_GRANT) / 8),
+            files_per_second: rates.files.clamp(MIN_FILES, MAX_GRANT) / 8,
             until: now + GRANT_LIFETIME,
         }
     }
@@ -128,6 +146,7 @@ impl Grant {
         Self {
             bytes_per_second: None,
             messages_per_second: None,
+            files_per_second: MIN_FILES / 8,
             until: now + GRANT_LIFETIME,
         }
     }
@@ -140,6 +159,8 @@ pub(crate) struct Shared {
     grant: Mutex<Option<Grant>>,
     /// Bytes that messages may send now, and when that was calculated.
     budget: Mutex<Option<(u64, Instant)>>,
+    /// When the next part of a file may begin.
+    next_file: Mutex<Option<Instant>>,
     marks: AtomicU64,
 }
 
@@ -181,10 +202,38 @@ impl Shared {
             Ok(usize::try_from(piece).unwrap_or(wanted))
         } else {
             *budget = Some((left, since));
-            // The rate can change, so do not wait long.
             let wait = Duration::from_micros((piece - left) * 1_000_000 / rate + 1);
-            Err(wait.min(Duration::from_millis(100)))
+            Err(wait.min(MAX_WAIT))
         }
+    }
+
+    /// Whether a part of a file of `len` bytes may begin now, or how long to wait
+    /// before asking again.
+    pub fn admit_file(&self, len: usize, now: Instant) -> Result<(), Duration> {
+        let grant = self.grant().filter(|grant| now < grant.until);
+        let mut next = self
+            .next_file
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(grant) = grant else {
+            *next = None;
+            return Ok(());
+        };
+        if grant.messages_per_second.is_none() {
+            return Err(LEAST_QUIET / 2);
+        }
+        let len = u64::try_from(len).unwrap_or(u64::MAX);
+        let cost = Duration::from_micros(len.saturating_mul(1_000_000) / grant.files_per_second)
+            .min(MAX_FILE_PAUSE);
+        // The pause follows the part, so nothing has to be saved up for a large
+        // one. It becomes shorter when the rate rises.
+        let begins = next.map_or(now, |at| at.min(now + cost));
+        if begins > now {
+            *next = Some(begins);
+            return Err((begins - now).min(MAX_WAIT));
+        }
+        *next = Some(now + cost);
+        Ok(())
     }
 }
 
@@ -270,7 +319,7 @@ impl MediaControl {
         }
         let sharing = self.sharing_until.is_some_and(|until| now < until);
         let everything = if sharing { rates.shared } else { rates.alone };
-        *self.shared.grant() = Some(Grant::new(everything, rates.messages, now));
+        *self.shared.grant() = Some(Grant::new(everything, rates, now));
     }
 
     /// How often routers on the way asked to slow down (ECN) while a rate was
@@ -432,8 +481,18 @@ mod tests {
         (shared, factory.build(Instant::now(), 1200))
     }
 
+    fn rates(messages: u64, files: u64) -> Rates {
+        Rates {
+            alone: 0,
+            shared: 0,
+            messages,
+            files,
+        }
+    }
+
     fn grant(shared: &Shared, bits_per_second: u64) {
-        *shared.grant() = Some(Grant::new(bits_per_second, 80_000, Instant::now()));
+        let rates = rates(80_000, 0);
+        *shared.grant() = Some(Grant::new(bits_per_second, rates, Instant::now()));
     }
 
     /// Loses a packet in each of many round trips.
@@ -489,7 +548,7 @@ mod tests {
         let mut now = start;
         while now < start + Duration::from_secs(10) {
             // 80 kbit/s for messages.
-            *shared.grant() = Some(Grant::new(1_000_000, 80_000, now));
+            *shared.grant() = Some(Grant::new(1_000_000, rates(80_000, 0), now));
             match shared.admit(1_000_000, now) {
                 Ok(piece) => {
                     assert!((1..=256).contains(&piece), "{piece}");
@@ -507,6 +566,41 @@ mod tests {
             Ok(1_000_000),
             "the call is gone"
         );
+    }
+
+    #[test]
+    fn parts_of_files_begin_at_their_own_rate() {
+        const PART: usize = 4096;
+        let shared = Shared::default();
+        let start = Instant::now();
+        assert_eq!(shared.admit_file(PART, start), Ok(()), "no call");
+        assert_eq!(shared.admit_file(PART, start), Ok(()));
+
+        let begun_in = |files: u64, from: u64| {
+            let from = start + Duration::from_secs(from);
+            let (mut begun, mut now) = (0, from);
+            while now < from + Duration::from_secs(10) {
+                *shared.grant() = Some(Grant::new(1_000_000, rates(500_000, files), now));
+                match shared.admit_file(PART, now) {
+                    Ok(()) => begun += PART,
+                    Err(wait) => now += wait,
+                }
+            }
+            begun
+        };
+        // 80 kbit/s for 10 s.
+        let slow = begun_in(80_000, 0);
+        assert!((96_000..110_000).contains(&slow), "{slow}");
+        // It is never zero, and a higher rate counts at once.
+        let least = begun_in(0, 20);
+        assert!((2 * PART..=4 * PART).contains(&least), "{least}");
+        let fast = begun_in(800_000, 30);
+        assert!(fast > 950_000, "{fast}");
+
+        let later = start + Duration::from_mins(1);
+        assert_eq!(shared.admit_file(PART, later), Ok(()), "the call is gone");
+        *shared.grant() = Some(Grant::drain(later));
+        assert!(shared.admit_file(PART, later).is_err(), "leftovers first");
     }
 
     #[test]

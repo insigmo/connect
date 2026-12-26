@@ -44,6 +44,10 @@ pub(crate) enum Code {
     FileUnavailable,
     Storage,
     BadLink,
+    /// This device cannot make calls.
+    NoCalls,
+    InCall,
+    UnknownCall,
     /// Written like the others, as one word.
     #[serde(untagged)]
     Failure(Failure),
@@ -104,6 +108,9 @@ impl From<Error> for Code {
             Error::InvalidName => Self::InvalidName,
             Error::NoRelay => Self::NoRelay,
             Error::UnknownRequest => Self::UnknownRequest,
+            Error::NoCalls => Self::NoCalls,
+            Error::InCall => Self::InCall,
+            Error::UnknownCall => Self::UnknownCall,
             Error::Store(error) => error.into(),
             Error::Files(content_store::StoreError::Io { .. }) => Self::Storage,
             Error::UnknownFile | Error::Files(_) | Error::Io(_) => Self::FileUnavailable,

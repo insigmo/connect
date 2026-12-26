@@ -5,24 +5,34 @@
 //! what they think is the duplicate, they could close both connections. So only
 //! the one with the smaller profile id closes: it keeps the newest connection.
 //! The other side uses the newest too and waits for its peer to decide.
+//!
+//! A connection with a call is spared until the call is over: the media cannot move
+//! to another one.
 
 use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
     },
 };
 
 use connect_core::identity::{NodeId, ProfileId};
 use connect_net::Connection;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
-use crate::events::{Event, Reporter};
+use crate::{
+    events::{Event, Reporter},
+    protocol::Signal,
+};
 
 /// Connections of one contact beyond this number are too many to be the result
 /// of a coincidence. The oldest is closed.
 const MAX_SESSIONS: usize = 4;
+
+/// Signals that wait to be sent. There are few in a call, so more of them mean that
+/// the peer does not read, or causes answers without end.
+const MAX_SIGNALS: usize = 32;
 
 /// One connection to an approved contact.
 pub(crate) struct Session {
@@ -38,7 +48,54 @@ pub(crate) struct Session {
     pub(crate) is_outdated: Notify,
     /// Whether anything was delivered in either direction.
     pub(crate) has_progress: AtomicBool,
+    /// Whether a call uses this connection, also while it rings. Files give way
+    /// then, and the connection is not closed as a duplicate.
+    pub(crate) is_in_call: watch::Sender<bool>,
+    signals: mpsc::Sender<Vec<u8>>,
+    signal_queue: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
+    /// The version of the peer's protocol, known since its hello.
+    version: AtomicU16,
+    /// The number of the last call on this connection, whoever made it.
+    last_call: AtomicU16,
     is_established: AtomicBool,
+}
+
+impl Session {
+    pub(crate) fn version(&self) -> u16 {
+        self.version.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_version(&self, version: u16) {
+        self.version.store(version, Ordering::Relaxed);
+    }
+
+    /// A number that no earlier call on this connection had.
+    pub(crate) fn next_call(&self) -> u16 {
+        self.last_call
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
+    }
+
+    pub(crate) fn saw_call(&self, number: u16) {
+        self.last_call.store(number, Ordering::Relaxed);
+    }
+
+    /// Queues a signal without waiting.
+    pub(crate) fn signal(&self, signal: &Signal) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.signals.try_send(signal.encode()) {
+            self.conn.close();
+        }
+    }
+
+    /// What [`signal`](Self::signal) queues. Only once.
+    pub(crate) fn take_signals(&self) -> Option<mpsc::Receiver<Vec<u8>>> {
+        let mut queue = self.signal_queue.lock();
+        queue.as_mut().map_or(None, |queue| queue.take())
+    }
+
+    pub(crate) fn set_in_call(&self, is_in_call: bool) {
+        self.is_in_call.send_replace(is_in_call);
+    }
 }
 
 #[derive(Default)]
@@ -79,6 +136,7 @@ impl Peers {
     }
 
     pub(crate) fn register(self: &Arc<Self>, conn: Connection, reporter: Arc<Reporter>) -> Entry {
+        let (signals, signal_queue) = mpsc::channel(MAX_SIGNALS);
         let session = Arc::new(Session {
             contact: conn.profile(),
             conn,
@@ -87,6 +145,11 @@ impl Peers {
             files_changed: Notify::new(),
             is_outdated: Notify::new(),
             has_progress: AtomicBool::new(false),
+            is_in_call: watch::Sender::new(false),
+            signals,
+            signal_queue: Mutex::new(Some(signal_queue)),
+            version: AtomicU16::new(0),
+            last_call: AtomicU16::new(0),
             is_established: AtomicBool::new(false),
         });
         let mut state = self.state();
@@ -116,6 +179,16 @@ impl Peers {
             if session.conn.node_id() != device {
                 session.is_outdated.notify_one();
             }
+        }
+    }
+
+    /// Closes a duplicate that was spared because of a call.
+    pub(crate) fn close_duplicate(&self, session: &Arc<Session>) {
+        // Under the lock, so that it is not the one in use a moment later.
+        let _state = self.state();
+        let is_needed = *session.is_current.borrow() || *session.is_in_call.borrow();
+        if self.own < session.contact && !is_needed {
+            session.conn.close();
         }
     }
 
@@ -161,7 +234,7 @@ impl Entry {
         self.session.is_established.store(true, Ordering::Relaxed);
         for other in sessions.iter().filter(|s| !Arc::ptr_eq(s, &self.session)) {
             other.is_current.send_replace(false);
-            if self.peers.own < contact {
+            if self.peers.own < contact && !*other.is_in_call.borrow() {
                 other.conn.close();
             }
         }

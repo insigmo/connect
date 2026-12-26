@@ -5,6 +5,8 @@ import { useEffect, useState } from 'preact/hooks';
 import type {
   AppEvent,
   Backend,
+  Call,
+  Calls,
   MessageRef,
   Network,
   Overview,
@@ -58,7 +60,15 @@ export interface State {
   notices: { key: string; text: string }[];
   toast: Toast | null;
   theme: Theme;
+  calls: Calls;
+  /** It stays for a moment after its end, so that the user learns the reason. */
+  call: Call | null;
+  /** The user looks at something else during the call. */
+  isCallHidden: boolean;
 }
+
+/** How long the end of a call is shown, in milliseconds. */
+const END_SHOWN = 4000;
 
 const THEME_KEY = 'theme';
 
@@ -85,6 +95,9 @@ export class Store {
     notices: [],
     toast: null,
     theme: savedTheme(),
+    calls: 'unavailable',
+    call: null,
+    isCallHidden: false,
   };
 
   readonly #subscribers = new Set<() => void>();
@@ -130,9 +143,15 @@ export class Store {
 
   async setStatus(status: Status) {
     if (status.phase === 'ready') {
-      const [settings, network] = await Promise.all([this.backend.settings(), this.backend.network()]);
+      const [settings, network, calls, call] = await Promise.all([
+        this.backend.settings(),
+        this.backend.network(),
+        this.backend.calls(),
+        this.backend.call(),
+      ]);
       await this.refresh();
-      this.set({ settings, network });
+      this.set({ settings, network, calls });
+      if (call) this.#showCall(call);
       if (status.locked) this.notify('locked', t.notice.locked);
     }
     this.set({ status });
@@ -176,6 +195,9 @@ export class Store {
       case 'inviteOpened':
         void this.openInvite();
         break;
+      case 'call':
+        this.#showCall(event.call);
+        break;
       case 'filesDropped': {
         const page = this.state.pages.at(-1);
         if (page?.kind === 'chat') this.addFiles(page.contact, event.files);
@@ -183,6 +205,32 @@ export class Store {
         break;
       }
     }
+  }
+
+  #showCall(call: Call) {
+    const isNew = call.id !== this.state.call?.id;
+    if (call.phase === 'ended') {
+      // Whoever ended it knows why.
+      const isKnown = call.end === 'hungUp' || call.end === 'declined' || call.end === 'cancelled';
+      if (isKnown || isNew) return this.set({ call: isNew ? this.state.call : null });
+      setTimeout(() => {
+        const { call: shown } = this.state;
+        if (shown?.id === call.id && shown.phase === 'ended') this.set({ call: null });
+      }, END_SHOWN);
+    }
+    this.set({ call, isCallHidden: isNew || call.phase === 'ended' ? false : this.state.isCallHidden });
+  }
+
+  async startCall(contact: string, video: boolean) {
+    if (this.state.calls === 'unavailable') this.toast(t.calls.unavailable);
+    else await this.attempt(this.backend.startCall(contact, video));
+  }
+
+  /** Goes back to the messages during a call. Before an answer it stays. */
+  hideCall() {
+    const { call } = this.state;
+    if (call?.phase === 'active') this.set({ isCallHidden: true });
+    else if (call?.phase === 'ended') this.set({ call: null });
   }
 
   /** Reads the list of people. Many changes at once lead to one or two reads. */

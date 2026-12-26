@@ -18,8 +18,9 @@ use tokio::sync::oneshot;
 use crate::{
     app::App,
     dto::{
-        DraftDto, FoundDto, InviteDto, InviteKindDto, MessageDto, NetworkState, Overview,
-        PageStartDto, PickedFile, ReadInviteDto, ReferenceDto, SavedDto, SettingsDto, Status,
+        CallDto, CallQualityDto, CallsDto, DraftDto, FoundDto, InviteDto, InviteKindDto,
+        MessageDto, NetworkState, Overview, PageStartDto, PickedFile, ReadInviteDto, ReferenceDto,
+        SavedDto, SettingsDto, Status,
     },
     error::{Code, Failure},
     files::safe_name,
@@ -69,6 +70,15 @@ macro_rules! handler {
             crate::commands::set_theme,
             crate::commands::open_link,
             crate::commands::share_text,
+            crate::commands::calls,
+            crate::commands::call,
+            crate::commands::call_quality,
+            crate::commands::start_call,
+            crate::commands::accept_call,
+            crate::commands::end_call,
+            crate::commands::set_call_muted,
+            crate::commands::set_call_camera,
+            crate::commands::call_history,
             #[cfg(debug_assertions)]
             crate::commands::test_path,
         ]
@@ -429,6 +439,57 @@ pub(crate) async fn set_name(app: Shared<'_>, name: String) -> Result<(), Code> 
 #[tauri::command]
 pub(crate) async fn set_download_limit(app: Shared<'_>, bytes: u64) -> Result<(), Code> {
     app.set_download_limit(bytes).await
+}
+
+/// What calls can do on this device.
+#[tauri::command]
+pub(crate) fn calls(app: Shared<'_>) -> CallsDto {
+    app.calls()
+}
+
+/// The call that is going on.
+#[tauri::command]
+pub(crate) fn call(app: Shared<'_>) -> Result<Option<CallDto>, Code> {
+    app.call()
+}
+
+#[tauri::command]
+pub(crate) fn call_quality(app: Shared<'_>, id: String) -> Result<Option<CallQualityDto>, Code> {
+    app.call_quality(&id)
+}
+
+#[tauri::command]
+pub(crate) async fn start_call(app: Shared<'_>, contact: String, video: bool) -> Result<(), Code> {
+    app.start_call(&contact, video).await
+}
+
+// Not `async` would mean outside of the runtime in which the media run.
+#[tauri::command]
+pub(crate) async fn accept_call(app: Shared<'_>, id: String, video: bool) -> Result<(), Code> {
+    app.accept_call(&id, video)
+}
+
+#[tauri::command]
+pub(crate) async fn end_call(app: Shared<'_>, id: String) -> Result<(), Code> {
+    app.end_call(&id)
+}
+
+#[tauri::command]
+pub(crate) async fn set_call_muted(app: Shared<'_>, id: String, muted: bool) -> Result<(), Code> {
+    app.set_call_muted(&id, muted)
+}
+
+#[tauri::command]
+pub(crate) async fn set_call_camera(app: Shared<'_>, id: String, camera: bool) -> Result<(), Code> {
+    app.set_call_camera(&id, camera)
+}
+
+#[tauri::command]
+pub(crate) async fn call_history(
+    app: Shared<'_>,
+    before: Option<i64>,
+) -> Result<Vec<FoundDto>, Code> {
+    app.call_history(before).await
 }
 
 /// Gives the frame of the window the theme that the interface has.

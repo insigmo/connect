@@ -12,10 +12,14 @@ use connect_core::{
     identity::ProfileId,
     invite::{Invite, InviteKind},
 };
-use connect_net::RelayState;
+use connect_messenger::{
+    CallEnd, CallId, CallPhase, CallSources, CallState,
+    call::media::{Stats, VideoTarget},
+};
+use connect_net::{PathKind, RelayState};
 use connect_store::{
-    Contact, ContactState, FileState, FollowState, FollowedInvite, Message, MessageId, MessageRef,
-    MessageStatus, PageStart, Position, Store, StoreError,
+    CallOutcome, CallRecord, Contact, ContactState, FileState, FollowState, FollowedInvite,
+    Message, MessageId, MessageRef, MessageStatus, PageStart, Position, Store, StoreError,
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +69,12 @@ pub(crate) fn parse_message(text: &str) -> Result<MessageId, Code> {
     from_hex(text)
         .map(MessageId::from_bytes)
         .ok_or(Code::UnknownMessage)
+}
+
+pub(crate) fn parse_call(text: &str) -> Result<CallId, Code> {
+    from_hex(text)
+        .map(CallId::from_bytes)
+        .ok_or(Code::UnknownCall)
 }
 
 pub(crate) fn parse_hash(text: &str) -> Result<ContentHash, Code> {
@@ -150,6 +160,186 @@ pub(crate) enum AppEvent {
     FilesDropped {
         files: Vec<PickedFile>,
     },
+    Call {
+        call: CallDto,
+    },
+}
+
+/// What calls can do on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CallsDto {
+    /// The app cannot use camera and sound of this system yet.
+    Unavailable,
+    /// Only for development: nothing is heard or seen.
+    Imitated,
+    Available,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct CallSourcesDto {
+    pub(crate) muted: bool,
+    pub(crate) camera: bool,
+}
+
+impl From<CallSources> for CallSourcesDto {
+    fn from(sources: CallSources) -> Self {
+        let CallSources { muted, camera } = sources;
+        Self { muted, camera }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CallPhaseDto {
+    Calling,
+    Ringing,
+    Incoming,
+    Active,
+    Ended,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CallEndDto {
+    HungUp,
+    HungUpByPeer,
+    Declined,
+    DeclinedByPeer,
+    Busy,
+    Cancelled,
+    Missed,
+    NoAnswer,
+    Unreachable,
+    Unsupported,
+    ConnectionLost,
+    Failed,
+}
+
+impl From<CallEnd> for CallEndDto {
+    fn from(end: CallEnd) -> Self {
+        match end {
+            CallEnd::HungUp => Self::HungUp,
+            CallEnd::HungUpByPeer => Self::HungUpByPeer,
+            CallEnd::Declined => Self::Declined,
+            CallEnd::DeclinedByPeer => Self::DeclinedByPeer,
+            CallEnd::Busy => Self::Busy,
+            CallEnd::Cancelled => Self::Cancelled,
+            CallEnd::Missed => Self::Missed,
+            CallEnd::NoAnswer => Self::NoAnswer,
+            CallEnd::Unreachable => Self::Unreachable,
+            CallEnd::Unsupported => Self::Unsupported,
+            CallEnd::ConnectionLost => Self::ConnectionLost,
+            CallEnd::Failed => Self::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts for the interface"
+)]
+pub(crate) struct CallDto {
+    pub(crate) id: String,
+    pub(crate) contact: String,
+    pub(crate) outgoing: bool,
+    pub(crate) video: bool,
+    pub(crate) phase: CallPhaseDto,
+    /// Set once the phase is `ended`.
+    pub(crate) end: Option<CallEndDto>,
+    pub(crate) own: CallSourcesDto,
+    pub(crate) peer: CallSourcesDto,
+    /// Whether the devices can show each other pictures at all.
+    pub(crate) can_video: bool,
+    /// Whether the media go straight to the other device. Nothing while unknown.
+    pub(crate) direct: Option<bool>,
+    pub(crate) interrupted: bool,
+    pub(crate) answered_at: Option<u64>,
+}
+
+impl From<CallState> for CallDto {
+    fn from(call: CallState) -> Self {
+        let (phase, end) = match call.phase {
+            CallPhase::Calling => (CallPhaseDto::Calling, None),
+            CallPhase::Ringing => (CallPhaseDto::Ringing, None),
+            CallPhase::Incoming => (CallPhaseDto::Incoming, None),
+            CallPhase::Active => (CallPhaseDto::Active, None),
+            CallPhase::Ended(end) => (CallPhaseDto::Ended, Some(end.into())),
+        };
+        Self {
+            id: hex(call.id.as_bytes()),
+            contact: call.contact.to_string(),
+            outgoing: call.outgoing,
+            video: call.video,
+            phase,
+            end,
+            own: call.own.into(),
+            peer: call.peer.into(),
+            can_video: call.codec.is_some(),
+            direct: call.path.map(|path| path == PathKind::Direct),
+            interrupted: call.interrupted,
+            answered_at: call.answered_at,
+        }
+    }
+}
+
+/// Numbers for the call screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct CallQualityDto {
+    /// Lines of the picture that this device sends, if it sends one.
+    height: Option<u32>,
+    /// Milliseconds there and back.
+    delay: Option<u64>,
+}
+
+impl From<Stats> for CallQualityDto {
+    fn from(stats: Stats) -> Self {
+        let video = stats.encoder.and_then(|encoder| encoder.video);
+        let millis = |time: std::time::Duration| u64::try_from(time.as_millis()).ok();
+        Self {
+            height: video.map(|VideoTarget { step, .. }| step.height()),
+            delay: stats.rtt.and_then(millis),
+        }
+    }
+}
+
+/// A call in the history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct CallRecordDto {
+    pub(crate) video: bool,
+    pub(crate) outcome: CallOutcomeDto,
+    /// Seconds.
+    pub(crate) duration: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CallOutcomeDto {
+    Answered,
+    Unanswered,
+    Declined,
+    Busy,
+    Cancelled,
+    Failed,
+}
+
+impl From<CallRecord> for CallRecordDto {
+    fn from(record: CallRecord) -> Self {
+        Self {
+            video: record.video,
+            outcome: match record.outcome {
+                CallOutcome::Answered => CallOutcomeDto::Answered,
+                CallOutcome::Unanswered => CallOutcomeDto::Unanswered,
+                CallOutcome::Declined => CallOutcomeDto::Declined,
+                CallOutcome::Busy => CallOutcomeDto::Busy,
+                CallOutcome::Cancelled => CallOutcomeDto::Cancelled,
+                CallOutcome::Failed => CallOutcomeDto::Failed,
+            },
+            duration: record.duration,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -192,6 +382,7 @@ pub(crate) struct LastMessageDto {
     file_name: Option<String>,
     deleted: bool,
     delivery: DeliveryDto,
+    call: Option<CallRecordDto>,
     at: u64,
 }
 
@@ -219,6 +410,7 @@ impl PersonDto {
             file_name: first_file(&message),
             deleted: message.deleted,
             delivery: message.status.into(),
+            call: message.call.map(Into::into),
             at: message.stored_at,
         });
         Ok(Self {
@@ -405,6 +597,8 @@ pub(crate) struct MessageDto {
     pub(crate) reply_to: Option<QuoteDto>,
     pub(crate) reactions: Vec<ReactionDto>,
     pub(crate) files: Vec<FileDto>,
+    /// Set if this is a call and not a message.
+    pub(crate) call: Option<CallRecordDto>,
 }
 
 impl MessageDto {
@@ -445,6 +639,7 @@ impl MessageDto {
                     state: state.into(),
                 })
                 .collect(),
+            call: message.call.map(Into::into),
         })
     }
 }
@@ -505,6 +700,15 @@ impl From<PageStartDto> for PageStart {
 pub(crate) struct FoundDto {
     pub(crate) contact: String,
     pub(crate) message: MessageDto,
+}
+
+impl FoundDto {
+    pub(crate) fn read(store: &Store, message: Message) -> Result<Self, StoreError> {
+        Ok(Self {
+            contact: message.contact.to_string(),
+            message: MessageDto::read(store, message)?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -617,6 +821,42 @@ mod tests {
     }
 
     #[test]
+    fn a_call_has_the_shape_that_the_interface_expects() {
+        let sources = |muted, camera| CallSourcesDto { muted, camera };
+        let call = CallDto {
+            id: "01".into(),
+            contact: "02".into(),
+            outgoing: true,
+            video: true,
+            phase: CallPhaseDto::Ended,
+            end: Some(CallEndDto::HungUpByPeer),
+            own: sources(false, true),
+            peer: sources(true, false),
+            can_video: true,
+            direct: Some(false),
+            interrupted: false,
+            answered_at: Some(7),
+        };
+        let expected = json!({
+            "type": "call",
+            "call": {
+                "id": "01", "contact": "02", "outgoing": true, "video": true, "phase": "ended",
+                "end": "hungUpByPeer", "own": { "muted": false, "camera": true },
+                "peer": { "muted": true, "camera": false }, "canVideo": true, "direct": false,
+                "interrupted": false, "answeredAt": 7,
+            },
+        });
+        assert_eq!(to_value(AppEvent::Call { call }).unwrap(), expected);
+        assert_eq!(to_value(CallsDto::Unavailable).unwrap(), "unavailable");
+        let quality = CallQualityDto {
+            height: Some(1080),
+            delay: None,
+        };
+        let expected = json!({ "height": 1080, "delay": null });
+        assert_eq!(to_value(quality).unwrap(), expected);
+    }
+
+    #[test]
     fn each_reason_for_a_missing_relay_has_its_own_state() {
         let cases = [
             (Some(RelayState::NoAnswer), "unreachable"),
@@ -663,6 +903,11 @@ mod tests {
                 size: 5,
                 state: FileStateDto::TooLarge,
             }],
+            call: Some(CallRecordDto {
+                video: true,
+                outcome: CallOutcomeDto::Answered,
+                duration: Some(9),
+            }),
         };
         let expected = json!({
             "mine": true, "id": "01", "position": 7, "text": "text", "sentAt": 1, "storedAt": 2,
@@ -673,6 +918,7 @@ mod tests {
             },
             "reactions": [{ "mine": false, "reaction": "+" }],
             "files": [{ "hash": "h", "name": "n", "size": 5, "state": "tooLarge" }],
+            "call": { "video": true, "outcome": "answered", "duration": 9 },
         });
         assert_eq!(to_value(message).unwrap(), expected);
     }

@@ -3,6 +3,7 @@
 //!
 //! The tests wait for conditions. [`LIMIT`] only ends a test that has failed.
 
+mod calls;
 mod connections;
 mod delivery;
 mod files;
@@ -30,7 +31,7 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
 use crate::{
-    Config, Draft, Event, Events, Messenger, OutgoingFile,
+    CallSupport, Config, Draft, Event, Events, Messenger, OutgoingFile,
     context::now,
     protocol::{Acknowledgement, ConversationEvent, Hello, Message, VERSION},
 };
@@ -71,6 +72,8 @@ struct Phone {
     device: u8,
     generation: u64,
     name: &'static str,
+    /// Used from the next start on.
+    calls: Option<CallSupport>,
     relay: RelayUrl,
     dir: TempDir,
     messenger: Messenger,
@@ -93,12 +96,14 @@ impl Phone {
         let owner = profile_key(seed).public();
         drop(Store::create(&dir.path().join("db"), &database_key(), owner).unwrap());
         let parts = (seed, device, generation, name);
-        let (messenger, events) = launch(parts, relay, &dir).await;
+        let calls = Some(CallSupport::default());
+        let (messenger, events) = launch(parts, calls.clone(), relay, &dir).await;
         Self {
             seed,
             device,
             generation,
             name,
+            calls,
             relay: relay.clone(),
             dir,
             messenger,
@@ -113,7 +118,8 @@ impl Phone {
     /// Starts after [`stop`](Self::stop). Whatever was not stored is gone.
     async fn start(&mut self) {
         let parts = (self.seed, self.device, self.generation, self.name);
-        (self.messenger, self.events) = launch(parts, &self.relay, &self.dir).await;
+        let calls = self.calls.clone();
+        (self.messenger, self.events) = launch(parts, calls, &self.relay, &self.dir).await;
     }
 
     async fn restart(&mut self) {
@@ -240,6 +246,7 @@ fn device_key(device: u8) -> DeviceKey {
 
 async fn launch(
     (seed, device, generation, name): (u8, u8, u64, &str),
+    calls: Option<CallSupport>,
     relay: &RelayUrl,
     dir: &TempDir,
 ) -> (Messenger, Events) {
@@ -254,6 +261,7 @@ async fn launch(
         store: Store::open(&dir.path().join("db"), &database_key(), profile.public()).unwrap(),
         files: ContentStore::open(dir.path().join("files")).unwrap(),
         downloads: dir.path().join("downloads"),
+        calls,
         profile,
     };
     timeout(LIMIT, Messenger::start(config))

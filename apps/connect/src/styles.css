@@ -4,6 +4,8 @@
   --accent: #F2A33A;
   --accent-hover: #FFB95A;
   --on-accent: #15171A;
+  --answer: #1C7345;
+  --hangup: #C2301F;
   --display: "Bahnschrift", "DIN Alternate", "Roboto", system-ui, sans-serif;
   --text: "Segoe UI Variable Text", "Segoe UI", -apple-system, "Roboto", system-ui, sans-serif;
 
@@ -261,6 +263,45 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .picked li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .9375rem; overflow-wrap: anywhere; }
 .stopped { flex: none; padding: 12px 20px 16px; border-top: 1px solid var(--line); color: var(--muted); }
 .stopped .link { color: var(--ink); }
+
+/* ---------- Call ---------- */
+.event { align-self: center; max-width: 92%; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; font-size: .875rem; padding: 6px 14px; border-radius: 12px; background: var(--raised); }
+.event .i { width: 18px; height: 18px; }
+.event time { font-size: .75rem; color: var(--muted); }
+.event.found { box-shadow: 0 0 0 3px var(--ink); }
+.big.no { background: var(--hangup); color: #fff; }
+.big.yes { background: var(--answer); color: #fff; }
+.call-screen { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; background: var(--page); color: var(--ink); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.call-waiting, .call-talk { height: 100%; max-width: 460px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.call-waiting { padding: 32px 16px 20px; text-align: center; }
+.call-waiting h1 { font-size: 2.25rem; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.call-waiting p { color: var(--muted); }
+.call-waiting .face, .call-person .face { width: 100%; flex: 1; min-height: 96px; max-height: 420px; margin-block: auto; border-radius: 32px; font-size: 6rem; }
+.call-waiting .big { min-height: 72px; border-radius: 24px; flex: none; }
+.call-note { font-size: .875rem; }
+.call-talk { padding: 10px; }
+.call-talk header { flex: none; display: grid; gap: 4px; padding: 6px 6px 12px 16px; border-radius: 28px 28px 18px 18px; background: var(--bg); }
+.call-title { display: flex; align-items: center; gap: 8px; }
+.call-title h1 { flex: 1; min-width: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
+.call-title time { font: 600 1rem/1 var(--display); font-variant-numeric: tabular-nums; }
+.call-path { display: flex; align-items: center; gap: 12px; }
+.call-path svg { width: 84px; height: 28px; flex: none; }
+.call-path strong { display: block; font-size: .9375rem; line-height: 1.25; }
+.call-path span { display: block; font-size: .8125rem; line-height: 1.3; color: var(--muted); }
+.call-person { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; text-align: center; }
+.call-controls { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 8px; padding: 14px; border-radius: 18px 18px 28px 28px; background: var(--bg); }
+.call-controls button:not(.big) { min-height: 68px; border-radius: 18px; background: var(--raised); display: grid; justify-items: center; align-content: center; gap: 4px; font-size: .8125rem; }
+.call-controls button:not(.big):hover:not(:disabled) { background: var(--line); }
+.call-controls button[aria-pressed="true"]:not(.big):not(:disabled) { background: var(--ink); color: var(--bg); }
+.call-controls button:disabled { color: var(--muted); }
+.call-controls .big { grid-column: 1 / -1; min-height: 60px; }
+.call-bar { position: fixed; z-index: 4; inset: calc(8px + env(safe-area-inset-top)) 12px auto; max-width: 460px; margin-inline: auto; min-height: 52px; padding: 8px 18px; display: flex; align-items: center; gap: 12px; border-radius: 16px; background: var(--answer); color: #fff; text-align: left; }
+.call-bar span { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.call-bar strong { text-decoration: underline; text-underline-offset: 4px; }
+.app:has(~ .call-bar) { padding-top: calc(68px + env(safe-area-inset-top)); }
+.calls-notice { margin: 0 12px 12px; padding: 12px 16px; border-radius: 16px; background: var(--raised); font-size: .9375rem; }
+.card.small { grid-template-columns: 56px minmax(0, 1fr) auto; }
+.card.small .face { width: 56px; height: 64px; font-size: 1.5rem; border-radius: 16px; }
 
 /* ---------- Dialogs ---------- */
 .dialog { width: 100%; max-width: 460px; max-height: 92%; padding: 0; border: 0; border-radius: 28px; background: var(--bg); color: var(--ink); }

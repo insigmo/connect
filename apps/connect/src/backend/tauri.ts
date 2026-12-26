@@ -53,6 +53,16 @@ export const backend: Backend = {
   followInvite: (text, name) => call('follow_invite', { text, name }),
   takeOpenedInvite: () => call('take_opened_invite'),
 
+  calls: () => call('calls'),
+  call: () => call('call'),
+  callQuality: (id) => call('call_quality', { id }),
+  startCall: (contact, video) => call('start_call', { contact, video }),
+  acceptCall: (id, video) => call('accept_call', { id, video }),
+  endCall: (id) => call('end_call', { id }),
+  setCallMuted: (id, muted) => call('set_call_muted', { id, muted }),
+  setCallCamera: (id, camera) => call('set_call_camera', { id, camera }),
+  callHistory: (before) => call('call_history', { before }),
+
   settings: () => call('settings'),
   setName: (name) => call('set_name', { name }),
   setDownloadLimit: (bytes) => call('set_download_limit', { bytes }),

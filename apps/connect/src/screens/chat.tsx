@@ -10,10 +10,11 @@ import {
   type Read,
   reload,
 } from '../conversation';
-import { dayTitle, isSameDay, nowSeconds, plain } from '../format';
+import { dayTitle, isSameDay, messageTime, nowSeconds, plain } from '../format';
 import { errorText, t } from '../i18n';
 import { useStore, useValue } from '../store';
 import { Face, IconButton } from '../ui';
+import { CallRow } from './call';
 import { Composer } from './composer';
 import { MessageRow, MessageSheet } from './message';
 
@@ -211,7 +212,7 @@ function Head({ person }: { person: Person }) {
   const store = useStore();
   const heading = useRef<HTMLHeadingElement>(null);
   const name = plain(person.name);
-  const later = () => store.toast(t.calls.later);
+  const canCall = useValue((state) => state.calls !== 'unavailable') && !person.blocked;
   useEffect(() => heading.current?.focus({ preventScroll: true }), [person.id]);
   return (
     <div class="chead">
@@ -232,8 +233,19 @@ function Head({ person }: { person: Person }) {
         </p>
       </div>
       <IconButton icon="search" label={t.chat.search} onClick={() => store.push({ kind: 'search', contact: person.id })} />
-      <IconButton icon="video" label={t.chat.video} onClick={later} />
-      <IconButton icon="phone" class={person.online ? 'go' : 'off'} label={t.chat.call} onClick={later} />
+      <IconButton
+        icon="video"
+        label={t.chat.video}
+        disabled={person.blocked}
+        onClick={() => void store.startCall(person.id, true)}
+      />
+      <IconButton
+        icon="phone"
+        class={canCall && person.online ? 'go' : 'off'}
+        label={t.chat.call}
+        disabled={person.blocked}
+        onClick={() => void store.startCall(person.id, false)}
+      />
     </div>
   );
 }
@@ -248,12 +260,19 @@ interface RowProps {
 }
 
 const Row = ({ previous, ...rest }: RowProps) => {
-  const { storedAt } = rest.message;
+  const { storedAt, sentAt, call, mine, id, position } = rest.message;
   const isNewDay = !previous || !isSameDay(previous.storedAt, storedAt);
   return (
     <>
       {isNewDay && <p class="day">{dayTitle(storedAt, nowSeconds())}</p>}
-      <MessageRow {...rest} />
+      {call ? (
+        <p class={rest.isHighlighted ? 'event found' : 'event'} data-key={(mine ? 'm' : 't') + id} data-position={position}>
+          <CallRow call={call} mine={mine} />
+          <time>{messageTime(sentAt, storedAt)}</time>
+        </p>
+      ) : (
+        <MessageRow {...rest} />
+      )}
     </>
   );
 };

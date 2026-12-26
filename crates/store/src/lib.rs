@@ -64,6 +64,7 @@
 // Links the cryptographic primitives that SQLCipher calls.
 use aws_lc_sqlcipher as _;
 
+mod calls;
 mod contacts;
 mod database;
 mod error;
@@ -77,6 +78,7 @@ mod schema;
 mod search;
 mod settings;
 
+pub use calls::{CallOutcome, CallRecord, OpenCall};
 pub use contacts::{AddContactOutcome, Contact, ContactState, MAX_CONTACT_NAME_LEN};
 pub use database::{DatabaseKey, Store};
 pub use error::{DatabaseError, StoreError};

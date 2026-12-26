@@ -25,7 +25,9 @@ use tokio::{
 };
 
 use crate::{
-    Error, Event, Events,
+    CallId, CallState, CallSupport, Error, Event, Events,
+    call::Call,
+    calls::Calls,
     context::{Context, MAX_DIALS, Network, now, placeholder_name},
     events, files, network,
     peers::Peers,
@@ -55,6 +57,9 @@ pub struct Config {
     /// Folder for unfinished downloads, on the same file system as `files`. It
     /// is created if needed. Nothing else may use it.
     pub downloads: PathBuf,
+    /// What this device can do in a call. Nothing if it cannot make calls: then
+    /// callers are told so.
+    pub calls: Option<CallSupport>,
 }
 
 /// A file to send.
@@ -138,6 +143,7 @@ impl Messenger {
             mut store,
             mut files,
             downloads,
+            calls,
         } = config;
         let own = profile.public();
         if record.profile() != own || store.owner() != own {
@@ -194,6 +200,7 @@ impl Messenger {
             downloads,
             reporter: Arc::new(reporter),
             peers: Arc::new(Peers::new(own)),
+            calls: Calls::new(calls),
             dials: Semaphore::new(MAX_DIALS),
             deliveries: Notify::new(),
             followed: Notify::new(),
@@ -655,6 +662,7 @@ impl Messenger {
     pub async fn block_contact(&self, contact: ProfileId) -> Result<(), Error> {
         self.write(move |store| store.set_contact_state(&contact, ContactState::Blocked))
             .await?;
+        self.context.leave_call_with(&contact);
         self.context.peers.close(&contact);
         self.context.reporter.report(Event::ContactsChanged);
         Ok(())
@@ -692,6 +700,7 @@ impl Messenger {
                 Ok(released)
             })
             .await?;
+        self.context.leave_call_with(&contact);
         self.context.peers.close(&contact);
         self.context.reporter.report(Event::ContactsChanged);
         self.release(contact, used).await?;
@@ -726,6 +735,91 @@ impl Messenger {
         self.context.greet(contacts);
         self.context.followed.notify_one();
         Ok(())
+    }
+
+    /// Calls a contact and returns the id of the call. It does not need a
+    /// connection yet: the messenger tries to make one until the time to ring is
+    /// over. [`Event::Call`] tells how it goes on.
+    ///
+    /// If this contact is calling at the same moment, their call is accepted
+    /// instead. If the devices have no video codec in common, a video call becomes
+    /// an audio call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NoCalls`] if this device cannot make calls,
+    /// [`Error::InCall`] during a call with someone else,
+    /// [`StoreError::UnknownContact`], [`StoreError::ContactNotApproved`] or
+    /// another [`Error`].
+    pub async fn start_call(&self, contact: ProfileId, video: bool) -> Result<CallId, Error> {
+        if self.is_locked() {
+            return Err(Error::Locked);
+        }
+        self.context.network()?;
+        let known = self.read(move |store| store.contact(&contact)).await?;
+        let known = known.ok_or(StoreError::UnknownContact)?;
+        if known.state != ContactState::Approved {
+            return Err(StoreError::ContactNotApproved.into());
+        }
+        self.context.start_call(contact, video)
+    }
+
+    /// Answers an incoming call, with the camera on if `video`. It becomes
+    /// [active](crate::CallPhase::Active) at once if the caller is connected. Must
+    /// be called within a tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownCall`] if the call is over.
+    pub fn accept_call(&self, id: CallId, video: bool) -> Result<(), Error> {
+        self.context.accept_call(id, video)
+    }
+
+    /// Declines an incoming call, gives up an outgoing one or hangs up. Must be
+    /// called within a tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownCall`] if the call is over already.
+    pub fn end_call(&self, id: CallId) -> Result<(), Error> {
+        self.context.end_call(id)
+    }
+
+    /// Tells the contact that the microphone is off or on. The caller stops
+    /// recording: this only passes on the state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownCall`] if the call is over.
+    pub fn set_call_muted(&self, id: CallId, muted: bool) -> Result<(), Error> {
+        self.context.set_call_sources(id, |own| own.muted = muted)
+    }
+
+    /// Turns the video of this side on or off and tells the contact. It stays off if
+    /// the devices have no codec in common.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownCall`] if the call is over.
+    pub fn set_call_camera(&self, id: CallId, camera: bool) -> Result<(), Error> {
+        self.context.set_call_sources(id, |own| own.camera = camera)
+    }
+
+    /// The call that is going on, for an interface that has just been opened.
+    #[must_use]
+    pub fn current_call(&self) -> Option<CallState> {
+        self.context.calls.current()
+    }
+
+    /// The media of an active call. One set of devices has to serve them: take
+    /// frames and events from it, and feed it with sound for every 20 ms, silence
+    /// included. It ends by itself together with the call.
+    ///
+    /// Ask on every [`Event::Call`]: if the connection breaks before anything was
+    /// heard, the same call gets other media.
+    #[must_use]
+    pub fn call_media(&self, id: CallId) -> Option<Arc<Call>> {
+        self.context.calls.media(id)
     }
 
     /// Changes a conversation and gets the change on its way. The user is
@@ -776,6 +870,7 @@ fn prepare(
     invite_address: InviteAddress,
 ) -> Result<bool, Error> {
     files::reconcile(store, files, downloads)?;
+    store.close_open_call(now())?;
     let superseding = store.superseding_record()?;
     if superseding.is_some_and(|newer| record.evaluate(&newer) == RecordDecision::Replace) {
         return Ok(true);

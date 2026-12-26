@@ -942,6 +942,7 @@ name = "connect-app"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "connect-call",
  "connect-core",
  "connect-messenger",
  "connect-net",
@@ -1008,6 +1009,7 @@ dependencies = [
 name = "connect-messenger"
 version = "0.1.0"
 dependencies = [
+ "connect-call",
  "connect-core",
  "connect-net",
  "connect-store",

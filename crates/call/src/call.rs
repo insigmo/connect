@@ -18,11 +18,10 @@ use tokio::{
 /// Limit for the connection relative to the rate of the session. The part above
 /// [`PACE`] keeps QUIC from delaying the media when a timer is late.
 const ALONE: f64 = PACE * 1.2;
-/// The same while messages or files are sent as well. Less than [`PACE`], because
-/// data that the connection had accepted before the call uses all that is left.
-const SHARED: f64 = 1.15;
 /// Share that messages and files get even if the call uses its full rate.
 const MESSAGES: f64 = 0.12;
+/// The same for files, which otherwise get only what the call leaves over.
+const FILES: f64 = 0.02;
 /// Datagrams given to QUIC in advance cover this time. Those that wait in the
 /// session instead can still be reordered, replaced or dropped.
 const QUEUE_TIME: f64 = 0.02;
@@ -374,6 +373,11 @@ impl Driver {
             session.set_max_datagram(max);
         }
         let target = session.target_bitrate();
+        let spare = session.spare_bitrate();
+        // They come on top in the limit of the connection. Within it, they would make
+        // the media wait in front of the network. The session takes such a wait for a
+        // queue on the way and lowers its rate, and with it their own share.
+        let messages = spare.max(target * MESSAGES);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -382,8 +386,9 @@ impl Driver {
         let (rates, queue) = (
             Rates {
                 alone: (target * ALONE) as u64,
-                shared: (target * SHARED) as u64,
-                messages: session.spare_bitrate().max(target * MESSAGES) as u64,
+                shared: (target * ALONE + messages) as u64,
+                messages: messages as u64,
+                files: spare.max(target * FILES) as u64,
             },
             (target / 8.0 * QUEUE_TIME) as usize,
         );

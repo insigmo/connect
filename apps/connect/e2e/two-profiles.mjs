@@ -1,13 +1,15 @@
 // Runs two real apps with two new profiles on this computer and does what two
-// people would do: invite, approve, talk, be away, send a file twice.
+// people would do: invite, approve, talk, be away, send a file twice, call.
 //
 //   npm run e2e [-- --keep]
 //
 // Windows only: it talks to the webviews through the debugging port of
 // WebView2. It needs the interface in `dist` and these programs:
 //
-//   cargo build -p connect-app --features tauri/custom-protocol
+//   cargo build -p connect-app --features tauri/custom-protocol,imitated-calls
 //   cargo build -p connect-app --example local_relay
+//
+// The calls have neither camera nor sound: the program imitates them, and says so.
 //
 // The profiles are in new folders and use a relay on this computer. The keys go
 // to entries of the system's key storage that are named after these profiles;
@@ -142,6 +144,63 @@ async function run() {
     await ira.picture('people');
     step('edit, reaction and removal arrive');
 
+    // The end of one call is still on the screen when the next one begins.
+    const screen = (person) => person.page.locator('.call-screen');
+    const events = (person) => person.page.locator('.event');
+    await ira.button('Видеозвонок').click();
+    await screen(oleg).getByText('Входящий видеозвонок').waitFor();
+    await screen(ira).getByText('Ждём ответа').waitFor();
+    await oleg.picture('call-incoming');
+    await ira.picture('call-ringing');
+    await oleg.button('Ответить').click();
+    for (const person of people) {
+      await screen(person).getByText('Напрямую').waitFor();
+      // Frames really travel: the numbers come from the running call.
+      await screen(person).getByText(/\d+p, задержка \d+/).waitFor();
+      await screen(person).getByText('камера и звук не настоящие').waitFor();
+    }
+    step('a video call rings, is answered and runs over the direct path');
+
+    await ira.button('Без звука').click();
+    await screen(oleg).getByText('Микрофон собеседника выключен').waitFor();
+    await ira.button('Без видео').click();
+    await screen(oleg).getByText('Камера собеседника выключена').waitFor();
+    await oleg.picture('call-active');
+    await ira.button('Свернуть звонок').click();
+    await ira.say('Пишу во время звонка');
+    await ira.picture('call-hidden');
+    await ira.button(/Вернуться/).click();
+    await oleg.button('Завершить').click();
+    await screen(ira).getByText('Собеседник завершил разговор').waitFor();
+    await ira.button('Закрыть').click();
+    await oleg.message('Пишу во время звонка').waitFor();
+    await events(ira).getByText(/Исходящий видеозвонок, \d+/).waitFor();
+    await events(oleg).getByText(/Входящий видеозвонок, \d+/).waitFor();
+    step('microphone and camera states, a message during the call, and the history');
+
+    await oleg.button('Позвонить').click();
+    await screen(ira).getByText('Входящий звонок').waitFor();
+    await ira.button('Отклонить').click();
+    await screen(oleg).getByText('Собеседник отклонил звонок').waitFor();
+    await oleg.button('Закрыть').click();
+    await oleg.button('Позвонить').click();
+    await screen(ira).getByText('Входящий звонок').waitFor();
+    await oleg.button('Отменить').click();
+    await events(ira).getByText('Пропущенный звонок').waitFor();
+    await events(ira).getByText('Вы отклонили звонок').waitFor();
+    await until('the end of the call', async () => (await screen(ira).count()) === 0, 10_000);
+    step('a call is declined, another one missed');
+
+    await Promise.all([ira, oleg].map((person) => person.button('Позвонить').click()));
+    for (const person of people) await screen(person).getByText('Напрямую').waitFor();
+    await ira.button('Завершить').click();
+    await screen(oleg).getByText('Собеседник завершил разговор').waitFor();
+    await oleg.button('Закрыть').click();
+    step('both call at once and get one call');
+
+    await ira.page.getByRole('navigation').getByRole('button', { name: 'Звонки', exact: true }).click();
+    await until('all calls in the list', async () => (await ira.page.locator('.calls li').count()) === 4);
+    await ira.picture('calls');
     await ira.page.getByRole('navigation').getByRole('button', { name: 'Я', exact: true }).click();
     await ira.picture('me');
     for (const person of people) await person.close();

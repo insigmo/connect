@@ -21,7 +21,7 @@ use connect_core::{
     contact_request::is_valid_name, content_store::ContentStore, file_lock::try_lock,
     identity::DeviceRecord,
 };
-use connect_messenger::Config;
+use connect_messenger::{CallSupport, Config};
 use connect_store::{Store, StoreError};
 
 use crate::{
@@ -175,7 +175,11 @@ fn id_path(folder: &Path) -> PathBuf {
 }
 
 impl Profile {
-    pub(crate) fn into_config(self, network: connect_net::Config) -> Config {
+    pub(crate) fn into_config(
+        self,
+        network: connect_net::Config,
+        calls: Option<CallSupport>,
+    ) -> Config {
         Config {
             profile: self.keys.profile,
             name: self.name,
@@ -186,6 +190,7 @@ impl Profile {
             store: self.store,
             files: self.files,
             downloads: self.downloads,
+            calls,
         }
     }
 }

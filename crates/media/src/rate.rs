@@ -42,9 +42,14 @@ const RATE_WINDOW: Micros = 400 * MS;
 const MAX_RECENT: usize = 2048;
 const QUEUE_LIMIT: Micros = 30 * MS;
 const MAX_QUEUE_LIMIT: Micros = 250 * MS;
+/// How many times its usual swing the delay may rise before it counts as a queue.
+const SWINGS: f64 = 2.0;
+/// The swing is a mean over about this many seconds.
+const SWING_MEMORY: f64 = 3.0;
 /// How long the capacity found at a congestion is trusted.
 const CAPACITY_MEMORY: Micros = 10 * SECOND;
-/// Decreases without effect after which the queue is somebody else's.
+/// Decreases after which the queue is somebody else's: it does not drain, or it
+/// comes back although the rate is still lower than before.
 const FUTILE: u32 = 5;
 /// The largest loss that is accepted as a property of the path.
 const MAX_INHERENT: f64 = 0.35;
@@ -65,6 +70,9 @@ pub(crate) struct RateControl {
     recent: VecDeque<Arrival>,
     first_arrival: Option<Micros>,
     standing: Micros,
+    /// Mean difference between the lowest delay of [`QUEUE_WINDOW`] and that of
+    /// [`RATE_WINDOW`].
+    swing: f64,
     queue_limit: Micros,
     /// No congestion was met on this path yet.
     startup: bool,
@@ -89,6 +97,7 @@ impl RateControl {
             recent: VecDeque::new(),
             first_arrival: None,
             standing: 0,
+            swing: 0.0,
             queue_limit: QUEUE_LIMIT,
             startup: true,
             capacity: None,
@@ -111,6 +120,11 @@ impl RateControl {
     /// Queueing delay that this or another sender causes.
     pub fn queue(&self) -> Micros {
         self.standing
+    }
+
+    /// Whether that delay is more than what this path always has.
+    pub fn has_queue(&self) -> bool {
+        self.standing > self.queue_limit
     }
 
     pub fn set_ceiling(&mut self, ceiling: f64) {
@@ -160,6 +174,7 @@ impl RateControl {
             self.note(*arrival);
         }
         let delivered = self.measure(RATE_WINDOW);
+        self.learn_swing(elapsed);
 
         if self.standing > self.queue_limit {
             self.calm_since = now;
@@ -168,7 +183,11 @@ impl RateControl {
             self.relieve_queue(now, rtt, delivered.min(latest));
             return;
         }
-        self.futile = 0;
+        let is_old = now - self.decreased_at > CAPACITY_MEMORY;
+        if is_old || self.capacity.is_none_or(|found| self.target > found * 0.95) {
+            // It works at the rate that was too high before, or nearly.
+            self.futile = 0;
+        }
         if self.standing > QUEUE_LIMIT {
             self.calm_since = now;
         } else if now - self.calm_since > 5 * SECOND {
@@ -209,15 +228,11 @@ impl RateControl {
             return 0.0;
         };
         self.recent.retain(|a| newest - a.arrived <= RATE_WINDOW);
-        let lowest = self
-            .recent
-            .iter()
-            .filter(|a| newest - a.arrived <= QUEUE_WINDOW)
-            .map(|a| a.arrived - a.sent)
-            .min();
         let base = self.base.iter().map(|(_, least)| *least).min();
-        if let (Some(lowest), Some(base)) = (lowest, base) {
-            self.standing = (lowest - base).max(0);
+        if let (Some((short, long)), Some(base)) = (self.lowest(newest), base) {
+            #[expect(clippy::cast_possible_truncation, reason = "far below 2^63")]
+            let usual = (self.swing * SWINGS) as Micros;
+            self.standing = ((short - usual).max(long) - base).max(0);
         }
         let known = newest - self.first_arrival.unwrap_or(newest);
         let span = known.clamp(100 * MS, window);
@@ -228,6 +243,26 @@ impl RateControl {
             .map(|a| u64::from(a.size))
             .sum();
         bytes as f64 * 8.0 / seconds(span)
+    }
+
+    /// The lowest delay of the last moments and that of a longer time.
+    fn lowest(&self, newest: Micros) -> Option<(Micros, Micros)> {
+        let within = |window| {
+            let recent = self.recent.iter();
+            let recent = recent.filter(move |a| newest - a.arrived <= window);
+            recent.map(|a| a.arrived - a.sent).min()
+        };
+        Some((within(QUEUE_WINDOW)?, within(RATE_WINDOW)?))
+    }
+
+    /// A queue raises the short minimum above the long one only while it grows,
+    /// which is seldom. Jitter does it all the time.
+    fn learn_swing(&mut self, elapsed: Micros) {
+        let newest = self.recent.iter().map(|a| a.arrived).max();
+        if let Some((short, long)) = newest.and_then(|newest| self.lowest(newest)) {
+            let weight = (seconds(elapsed) / SWING_MEMORY).min(1.0);
+            self.swing += ((short - long) as f64 - self.swing) * weight;
+        }
     }
 
     fn relieve_queue(&mut self, now: Micros, rtt: Micros, delivered: f64) {
@@ -244,9 +279,12 @@ impl RateControl {
         self.futile += 1;
         if self.futile > FUTILE {
             // Another sender keeps the queue full, and giving way only hands it
-            // the rest of the link. Live with that delay and follow the loss.
+            // the rest of the link. Or it is no queue at all, but a link that
+            // delays in this way. Live with that delay and follow the loss.
             self.queue_limit = (self.standing * 5 / 4 + 10 * MS).min(MAX_QUEUE_LIMIT);
             self.futile = 0;
+            // What arrived in the meantime was not the most that the link carries.
+            self.capacity = None;
             return;
         }
         let factor = if self.standing > 150 * MS { 0.7 } else { 0.85 };

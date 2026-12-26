@@ -119,6 +119,7 @@ describe('a long conversation', () => {
     replyTo: null,
     reactions: [],
     files: [],
+    call: null,
   });
   /** Positions have gaps, because all conversations share them. */
   const stored = (count: number) => Array.from({ length: count }, (_, index) => message((index + 1) * 3));
@@ -221,7 +222,7 @@ describe('lists', () => {
       online: false,
       unread: 0,
       addedAt,
-      last: last === null ? null : { mine: false, text: '', fileName: null, deleted: false, delivery: 'read' as const, at: last },
+      last: last === null ? null : { mine: false, text: '', fileName: null, deleted: false, delivery: 'read' as const, call: null, at: last },
     });
     const people = [person('old', 1, 5), person('new', 9, null), person('active', 1, 12), person('blocked', 1, 20, true)];
     expect(inOrder(people).map((entry) => entry.id)).toEqual(['active', 'new', 'old']);
