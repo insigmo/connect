@@ -5,6 +5,7 @@
 import {
   type AppEvent,
   type Backend,
+  type BackupState,
   BackendError,
   type Call,
   type CallRecord,
@@ -192,6 +193,21 @@ if (scene === 'empty' || scene === 'new') {
   requests = [];
   followed = [];
 }
+
+// Scene `backup` has one already. The words are those of a public example.
+const words = 'legal winner thank year wave sausage worth useful legal winner thank yellow'.split(' ');
+const backup: BackupState = {
+  available: true,
+  hasPhrase: scene === 'backup',
+  folder: scene === 'backup' ? 'Внешний диск' : null,
+  last: scene === 'backup' ? { at: today(9, 30), unreadableFiles: 0 } : null,
+};
+const count = async () => {
+  for (let done = 0; done <= 10; done += 1) {
+    emit({ type: 'backupProgress', done, total: 10 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+};
 
 const find = (contact: string) => {
   const found = people.find((entry) => entry.id === contact);
@@ -425,6 +441,34 @@ export const backend: Backend = {
       .flatMap((entry) => conversation(entry.id).map((found) => ({ contact: entry.id, message: found })))
       .filter(({ message: found }) => found.call && (before === null || found.position < before))
       .sort((a, b) => b.message.position - a.message.position),
+
+  backup: async () => ({ ...backup }),
+  newPhrase: async () => ({ words, repeated: [1, 5, 9] }),
+  forgetPhrase: async () => {},
+  async confirmPhrase(typed) {
+    if (typed.join(' ') !== 'winner sausage winner') throw new BackendError('wrongWords');
+    Object.assign(backup, { hasPhrase: true, folder: null, last: null });
+  },
+  async chooseBackupFolder() {
+    Object.assign(backup, { folder: 'Внешний диск', last: null });
+    return true;
+  },
+  async backUp() {
+    await count();
+    backup.last = { at: Math.floor(Date.now() / 1000), unreadableFiles: 0 };
+    return backup.last;
+  },
+  chooseRestoreFolder: async () => 'Внешний диск',
+  async findBackup(phrase) {
+    const wrong = phrase.trim().split(/\s+/).findIndex((word) => !words.includes(word));
+    return wrong >= 0 ? { result: 'unknownWord', number: wrong + 1 } : { result: 'found', createdAt: now - 86_400, size: 1_288_490_188 };
+  },
+  async restoreBackup() {
+    await count();
+    status = { phase: 'ready', locked: false };
+    emit({ type: 'status', status });
+    return 0;
+  },
 
   settings: async () => ({ ...settings }),
   async setName(name) {

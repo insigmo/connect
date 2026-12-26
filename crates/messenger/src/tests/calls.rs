@@ -747,6 +747,35 @@ async fn a_false_acceptance_ends_the_call() {
     assert_eq!(phone.until_ended().await, CallEnd::Failed);
 }
 
+/// The owner may call after the connection has come into use and before the calls
+/// have heard of it. Both send the offer, but only one may do so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_gets_the_offer_only_once() {
+    let (relay, _server) = relay().await;
+    let mut phone = Phone::new(1, "Phone", &relay).await;
+    let rogue = Rogue::new(2, &relay).await;
+    rogue.befriend(&phone).await;
+    let conn = rogue.join(&phone).await;
+    let context = phone.messenger.context.clone();
+    until("the connection", async || {
+        context.peers.current(&rogue.id()).is_some()
+    })
+    .await;
+    let id = phone.messenger.start_call(rogue.id(), true).await.unwrap();
+    let Signal::Offer(offer) = hear_signal(&conn).await else {
+        panic!("the phone calls");
+    };
+    let session = context.peers.current(&rogue.id()).unwrap();
+    context.call_connected(&session);
+    phone.messenger.end_call(id).unwrap();
+    assert_eq!(
+        hear_signal(&conn).await,
+        end(offer.id, reason::CANCELLED),
+        "no second offer"
+    );
+    assert_eq!(phone.until_ended().await, CallEnd::Cancelled);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_can_ring_without_end_or_fill_the_history() {
     let (relay, _server) = relay().await;

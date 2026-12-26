@@ -42,7 +42,8 @@ Two profiles that find each other without any outside server, on Windows: build 
 `CONNECT_DEFAULT_RELAYS` during compilation sets the relays of a release.
 
 The keys of a profile are in the key storage of the system: Credential Manager, Keychain or Secret Service. Deleting the
-folder leaves them there, in an entry named after the file `id` of the folder.
+folder leaves them there, in an entry named after the file `id` of the folder. The secret of the backup has an entry of its own with `.backup` at
+the end.
 
 `connect://` links open the app only after an installation, because nothing registers the scheme for a development build.
 

@@ -6,10 +6,13 @@
 //! | `lock` | Held while the app runs |
 //! | `messages.db` | Database, encrypted |
 //! | `files`, `downloads` | Files of the conversations |
+//! | `restoring`, `restored` | A profile that is put together from a backup |
 //! | `webview` | What the webview keeps, such as the chosen theme |
 //!
 //! The keys belong to the `id`, not to the place of the folder. Two profiles can
 //! therefore never use each other's keys, and a folder may be moved.
+
+mod restore;
 
 use std::{
     fs::{self, File, TryLockError},
@@ -32,7 +35,7 @@ use crate::{
 
 /// Settings in the database.
 pub(crate) const NAME: &str = "name";
-const RECORD: &str = "device-record";
+pub(crate) const RECORD: &str = "device-record";
 
 /// The generation of a profile that has never moved.
 const FIRST_GENERATION: u64 = 1;
@@ -79,6 +82,7 @@ impl Folder {
 
     /// Opens the profile, or returns nothing if none was completely created.
     pub(crate) fn load(&self, storage: &dyn SecretStorage) -> Result<Option<Profile>, Failure> {
+        self.finish_restoring()?;
         let has_data = self.database().try_exists()?;
         let keys = match self.id()? {
             Some(id) => Keys::load(storage, &id)?,
@@ -162,12 +166,16 @@ impl Folder {
     }
 
     fn create_id(&self) -> Result<String, Failure> {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).map_err(|_| Failure::Internal)?;
-        let id = hex(&bytes);
+        let id = new_id()?;
         fs::write(id_path(&self.path), &id)?;
         Ok(id)
     }
+}
+
+fn new_id() -> Result<String, Failure> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| Failure::Internal)?;
+    Ok(hex(&bytes))
 }
 
 fn id_path(folder: &Path) -> PathBuf {

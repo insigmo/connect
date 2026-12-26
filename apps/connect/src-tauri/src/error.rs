@@ -2,7 +2,7 @@
 //! text for it; details never leave this side.
 
 use connect_core::{DecodeError, content_store};
-use connect_messenger::Error;
+use connect_messenger::{Error, storage::Error as BackupError};
 use connect_store::{InvalidContent, StoreError};
 use serde::Serialize;
 
@@ -48,6 +48,25 @@ pub(crate) enum Code {
     NoCalls,
     InCall,
     UnknownCall,
+    /// The user has no recovery phrase yet.
+    NoPhrase,
+    /// The text has not as many words as a phrase.
+    WordCount,
+    /// The words are not those of the phrase, or do not belong together.
+    WrongWords,
+    /// The phrase is a right one, but of another backup.
+    WrongPhrase,
+    NoBackupFolder,
+    NoBackup,
+    BackupDamaged,
+    /// Only files are damaged, so the rest can be restored.
+    BackupFilesDamaged,
+    BackupTooNew,
+    /// The folder of the backup cannot be used.
+    BackupStorage,
+    /// Another profile or a newer device writes there.
+    BackupInUse,
+    BackupRunning,
     /// Written like the others, as one word.
     #[serde(untagged)]
     Failure(Failure),
@@ -113,7 +132,26 @@ impl From<Error> for Code {
             Error::UnknownCall => Self::UnknownCall,
             Error::Store(error) => error.into(),
             Error::Files(content_store::StoreError::Io { .. }) => Self::Storage,
+            Error::BackupRunning => Self::BackupRunning,
+            Error::BackupFileDamaged => Self::BackupFilesDamaged,
+            Error::Backup(error) => error.into(),
             Error::UnknownFile | Error::Files(_) | Error::Io(_) => Self::FileUnavailable,
+            _ => Self::Failure(Failure::Internal),
+        }
+    }
+}
+
+impl From<BackupError> for Code {
+    fn from(error: BackupError) -> Self {
+        match error {
+            BackupError::Storage(_) => Self::BackupStorage,
+            BackupError::NoBackup => Self::NoBackup,
+            BackupError::WrongPhrase => Self::WrongPhrase,
+            BackupError::NewerVersion { .. } => Self::BackupTooNew,
+            BackupError::Missing | BackupError::Damaged => Self::BackupDamaged,
+            BackupError::OtherProfile
+            | BackupError::OtherDevice
+            | BackupError::ChangedMeanwhile => Self::BackupInUse,
             _ => Self::Failure(Failure::Internal),
         }
     }

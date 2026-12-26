@@ -66,6 +66,7 @@ function standIn(overview: Partial<Overview>, messages: Message[] = [], change: 
     callQuality: async () => ({ height: 720, delay: 126 }),
     callHistory: async () => [],
     isPhone: () => false,
+    backup: async () => ({ available: true, hasPhrase: false, folder: null, last: null }),
     ...change,
   };
   const backend = new Proxy(known, {
@@ -166,11 +167,9 @@ describe('the interface', () => {
     const { backend, sent } = standIn({}, [], { status: async () => ({ phase: 'new' }) });
     await show(backend);
     expect(button(t.start.begin).disabled).toBe(true);
-    for (const later of [t.start.move, t.start.restore]) {
-      const found = button(new RegExp(later));
-      expect(found.disabled).toBe(true);
-      expect(found.textContent).toContain(t.start.notYet);
-    }
+    const later = button(new RegExp(t.start.move));
+    expect(later.disabled).toBe(true);
+    expect(later.textContent).toContain(t.start.notYet);
     await write('#name', '  Ира ');
     await press(t.start.begin);
     expect(sent('createProfile')).toEqual([['Ира']]);
@@ -453,6 +452,104 @@ describe('the interface', () => {
     }
     await press(t.common.retry);
     expect(sent('retryNow')).toHaveLength(1);
+  });
+
+  it('shows a phrase once and uses it only after some words were repeated', async () => {
+    const words = 'legal winner thank year wave sausage worth useful letter advice cage above'.split(' ');
+    let hasPhrase = false;
+    const { backend, sent } = standIn({}, [], {
+      backup: async () => ({ available: true, hasPhrase, folder: null, last: null }),
+      newPhrase: async () => ({ words, repeated: [0, 5, 11] }),
+      confirmPhrase: async (typed) => {
+        if (typed.join() !== 'legal,sausage,above') throw new BackendError('wrongWords');
+        hasPhrase = true;
+      },
+    });
+    await show(backend);
+    await press(t.tabs.me);
+    await press(t.backup.createPhrase);
+    await press(t.backup.showPhrase);
+    expect([...document.querySelectorAll('.phrase li')].map((word) => word.textContent)).toEqual(words);
+    expect(() => button(t.common.copy)).toThrow();
+    await press(t.backup.written);
+    expect(place.textContent).not.toContain('sausage');
+    for (const [place, word] of ['legal', 'sausage', 'wrong'].entries()) {
+      await write(`form label:nth-of-type(${place + 1}) input`, word);
+    }
+    await press(t.backup.confirm);
+    expect(place.textContent).toContain(t.errors.wrongWords);
+    await write('form label:nth-of-type(3) input', 'above');
+    await press(t.backup.confirm);
+    expect(document.querySelector('dialog')).toBeNull();
+    expect(button(t.backup.chooseFolder).disabled).toBe(false);
+    expect(sent('forgetPhrase')).toEqual([]);
+    expect(JSON.stringify(localStorage)).not.toContain('sausage');
+  });
+
+  it('forgets a phrase that was not confirmed', async () => {
+    const { backend, sent } = standIn({}, [], { newPhrase: async () => ({ words: ['legal'], repeated: [0] }) });
+    await show(backend);
+    await press(t.tabs.me);
+    await press(t.backup.createPhrase);
+    await press(t.backup.showPhrase);
+    await press(t.common.close);
+    expect(sent('forgetPhrase')).toHaveLength(1);
+    expect(place.textContent).not.toContain('legal');
+  });
+
+  it('makes a backup and shows how far it is', async () => {
+    let last: { at: number; unreadableFiles: number } | null = null;
+    let finish = () => {};
+    const { backend, emit } = standIn({}, [], {
+      backup: async () => ({ available: true, hasPhrase: true, folder: 'Disk', last }),
+      backUp: () =>
+        new Promise((resolve) => {
+          finish = () => resolve((last = { at: 1000, unreadableFiles: 2 }));
+        }),
+    });
+    await show(backend);
+    await press(t.tabs.me);
+    expect(place.textContent).toContain(t.backup.none);
+    await press(t.backup.now);
+    await emit({ type: 'backupProgress', done: 3, total: 4 });
+    const bar = document.querySelector('progress')!;
+    expect([bar.getAttribute('value'), bar.getAttribute('max')]).toEqual(['3', '4']);
+    expect(() => button(t.backup.now)).toThrow();
+    await act(async () => finish());
+    await vi.waitFor(() => expect(place.textContent).toContain(t.backup.title));
+    expect(place.textContent).toContain(t.backup.unreadable(2));
+    expect(button(t.backup.now).disabled).toBe(false);
+  });
+
+  it('restores only after the date was shown and asks before it leaves out files', async () => {
+    const answers = [
+      { result: 'unknownWord' as const, number: 4 },
+      { result: 'found' as const, createdAt: 1000, size: 2048 },
+    ];
+    const { backend, sent } = standIn({}, [], {
+      status: async () => ({ phase: 'new' }),
+      chooseRestoreFolder: async () => 'Disk',
+      findBackup: async () => answers.shift()!,
+      restoreBackup: async (withoutDamaged) => {
+        if (!withoutDamaged) throw new BackendError('backupFilesDamaged');
+        return 1;
+      },
+    });
+    await show(backend);
+    await press(t.start.restore);
+    expect(button(t.restore.find).disabled).toBe(true);
+    await press(t.restore.chooseFolder);
+    await write('textarea', 'some words');
+    await press(t.restore.find);
+    expect(place.textContent).toContain(t.restore.unknownWord(4));
+    await press(t.restore.find);
+    expect(place.textContent).toContain(t.restore.effect);
+    expect(sent('restoreBackup')).toEqual([]);
+    await press(t.restore.restore);
+    expect(place.textContent).toContain(t.errors.backupFilesDamaged);
+    await press(t.restore.withoutDamaged);
+    expect(sent('restoreBackup')).toEqual([[false], [true]]);
+    expect(place.textContent).toContain(t.restore.lost(1));
   });
 
   it('remembers the theme', async () => {

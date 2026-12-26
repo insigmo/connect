@@ -481,9 +481,14 @@ impl Context {
         let Some(current) = &state.current else {
             return;
         };
+        // A call that the owner has begun a moment ago may have found it already.
+        let has_offer = current
+            .session
+            .as_ref()
+            .is_some_and(|used| Arc::ptr_eq(used, session));
         let is_wanted = current.state.contact == session.contact
             && matches!(current.state.phase, CallPhase::Calling | CallPhase::Ringing);
-        if is_wanted {
+        if is_wanted && !has_offer {
             self.offer(&mut state, session.clone());
         }
     }
