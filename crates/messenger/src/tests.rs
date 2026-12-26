@@ -132,7 +132,7 @@ impl Phone {
     }
 
     fn record(&self) -> DeviceRecord {
-        let node = device_key(self.device).node_id();
+        let node = device_key(self.device, &self.relay).node_id();
         DeviceRecord::issue(&profile_key(self.seed), node, self.generation, 0)
     }
 
@@ -240,8 +240,20 @@ fn database_key() -> DatabaseKey {
     DatabaseKey::from_bytes(&[7; 32])
 }
 
-fn device_key(device: u8) -> DeviceKey {
-    DeviceKey::from_secret_bytes(&[device.wrapping_add(100); 32])
+/// A secret that belongs to one test, because every test has its own relay.
+///
+/// Tests run at the same time, and a port that one of them gives up may go to
+/// another. With equal keys a device would then take the stranger there for its
+/// contact.
+fn device_secret(number: u8, relay: &RelayUrl) -> [u8; 32] {
+    let port = relay.port().expect("the relay of a test has a port");
+    let mut secret = [number; 32];
+    secret[..2].copy_from_slice(&port.to_be_bytes());
+    secret
+}
+
+fn device_key(device: u8, relay: &RelayUrl) -> DeviceKey {
+    DeviceKey::from_secret_bytes(&device_secret(device.wrapping_add(100), relay))
 }
 
 async fn launch(
@@ -251,12 +263,12 @@ async fn launch(
     dir: &TempDir,
 ) -> (Messenger, Events) {
     let profile = profile_key(seed);
-    let device_key = device_key(device);
+    let device_key = device_key(device, relay);
     let config = Config {
         name: name.into(),
         record: DeviceRecord::issue(&profile, device_key.node_id(), generation, 0),
         device_key,
-        invite_key: InviteKey::from_secret_bytes(&[device.wrapping_add(200); 32]),
+        invite_key: InviteKey::from_secret_bytes(&device_secret(device.wrapping_add(200), relay)),
         network: network(relay),
         store: Store::open(&dir.path().join("db"), &database_key(), profile.public()).unwrap(),
         files: ContentStore::open(dir.path().join("files")).unwrap(),
@@ -308,7 +320,7 @@ impl Rogue {
 
     async fn on_device(seed: u8, device: u8, generation: u64, relay: &RelayUrl) -> Self {
         let profile = profile_key(seed);
-        let key = device_key(device);
+        let key = device_key(device, relay);
         let record = DeviceRecord::issue(&profile, key.node_id(), generation, 0);
         let endpoint = Endpoint::bind(key, &record, network(relay)).await.unwrap();
         Self {
