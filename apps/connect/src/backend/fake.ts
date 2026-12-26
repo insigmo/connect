@@ -6,6 +6,9 @@ import {
   type AppEvent,
   type Backend,
   BackendError,
+  type Call,
+  type CallRecord,
+  type Calls,
   type FailureCode,
   type Invite,
   type Message,
@@ -54,9 +57,12 @@ const message = (mine: boolean, text: string, at: number, more: Partial<Message>
     replyTo: null,
     reactions: [],
     files: [],
+    call: null,
     ...more,
   };
 };
+
+const pastCall = (mine: boolean, at: number, call: CallRecord) => message(mine, '', at, { call, delivery: 'read' });
 
 const quoteOf = (original: Message) => ({
   mine: original.mine,
@@ -89,10 +95,12 @@ const conversations: Record<string, Message[]> = {
     }),
     message(true, 'Хорошо, распечатаю', today(17, 24), { delivery: 'delivered', edited: true, reactions: [{ mine: false, reaction: '❤️' }] }),
     message(true, '', today(17, 30), { deleted: true, delivery: 'delivered' }),
+    pastCall(false, today(17, 40), { video: false, outcome: 'unanswered', duration: null }),
+    pastCall(true, today(17, 45), { video: true, outcome: 'answered', duration: 252 }),
     message(true, 'Билеты у меня, встретимся у входа', today(18, 40), { delivery: 'waiting' }),
   ],
   [TIMUR]: [...long, message(false, 'Дошёл до дома, набери как сможешь', today(18, 41))],
-  [GRANDPA]: [message(false, '', today(15, 2), { files: [file('Дача.jpg', 3_145_728, 'wanted')] })],
+  [GRANDPA]: [pastCall(true, now - 86_400 * 2, { video: false, outcome: 'failed', duration: null }), message(false, '', today(15, 2), { files: [file('Дача.jpg', 3_145_728, 'wanted')] })],
   [LENA]: [],
   [BLOCKED]: [message(false, 'Вы выиграли приз', now - 86_400 * 9)],
 };
@@ -135,6 +143,40 @@ const settings: Settings = {
   downloadLimit: 100 * 1024 * 1024,
   version: '0.1.0',
   publicRelays: true,
+};
+
+// Scenes `call-incoming`, `call-ringing`, `call-active`, `call-server`,
+// `call-ended` and `no-calls` show a call in this state.
+const calls: Calls = scene === 'no-calls' ? 'unavailable' : 'available';
+const newCall = (contact: string, more: Partial<Call>): Call => ({
+  id: id('8').slice(0, 32),
+  contact,
+  outgoing: true,
+  video: true,
+  phase: 'calling',
+  end: null,
+  own: { muted: false, camera: true },
+  peer: { muted: false, camera: true },
+  canVideo: true,
+  direct: null,
+  interrupted: false,
+  answeredAt: null,
+  ...more,
+});
+const talking = { phase: 'active', answeredAt: now - 252 } as const;
+const callScenes: Record<string, Partial<Call>> = {
+  'call-incoming': { phase: 'incoming', outgoing: false },
+  'call-ringing': { phase: 'ringing' },
+  'call-active': { ...talking, direct: true },
+  'call-server': { ...talking, direct: false, own: { muted: true, camera: false }, peer: { muted: true, camera: false } },
+  'call-ended': { phase: 'ended', end: 'noAnswer' },
+};
+let call: Call | null = callScenes[scene] ? newCall(TIMUR, callScenes[scene]) : null;
+const changeCall = (change: Partial<Call>) => {
+  if (!call) throw new BackendError('unknownCall');
+  const changedCall = { ...call, ...change };
+  call = changedCall.phase === 'ended' ? null : changedCall;
+  emit({ type: 'call', call: changedCall });
 };
 
 let status: Status = { phase: 'ready', locked: scene === 'locked' };
@@ -203,9 +245,9 @@ export const backend: Backend = {
     const withLast = people.map((entry) => {
       const last = conversation(entry.id).at(-1);
       if (!last) return entry;
-      const { mine, text, deleted, delivery } = last;
+      const { mine, text, deleted, delivery, call: past } = last;
       const fileName = last.files[0]?.name ?? null;
-      return { ...entry, last: { mine, text, deleted, delivery, fileName, at: last.storedAt } };
+      return { ...entry, last: { mine, text, deleted, delivery, fileName, call: past, at: last.storedAt } };
     });
     return structuredClone({ people: withLast, requests, followed });
   },
@@ -360,6 +402,28 @@ export const backend: Backend = {
     emit({ type: 'followed' });
   },
   takeOpenedInvite: async () => null,
+
+  calls: async () => calls,
+  call: async () => call,
+  callQuality: async () => ({ height: call?.own.camera ? 1080 : null, delay: 48 }),
+  async startCall(contact, video) {
+    const { online } = find(contact);
+    call = newCall(contact, { video, own: { muted: false, camera: video }, peer: { muted: false, camera: video } });
+    emit({ type: 'call', call });
+    if (!online) return;
+    setTimeout(() => call?.phase === 'calling' && changeCall({ phase: 'ringing' }), 600);
+    setTimeout(() => call?.phase === 'ringing' && changeCall({ phase: 'active', direct: true, answeredAt: Math.floor(Date.now() / 1000) }), 2500);
+  },
+  acceptCall: async (_id, camera) =>
+    changeCall({ phase: 'active', direct: true, answeredAt: Math.floor(Date.now() / 1000), own: { muted: false, camera } }),
+  endCall: async () => changeCall({ phase: 'ended', end: 'hungUp' }),
+  setCallMuted: async (_id, muted) => changeCall({ own: { camera: call?.own.camera ?? false, muted } }),
+  setCallCamera: async (_id, camera) => changeCall({ own: { muted: call?.own.muted ?? false, camera } }),
+  callHistory: async (before) =>
+    people
+      .flatMap((entry) => conversation(entry.id).map((found) => ({ contact: entry.id, message: found })))
+      .filter(({ message: found }) => found.call && (before === null || found.position < before))
+      .sort((a, b) => b.message.position - a.message.position),
 
   settings: async () => ({ ...settings }),
   async setName(name) {

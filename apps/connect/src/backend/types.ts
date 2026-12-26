@@ -39,7 +39,10 @@ export type ErrorCode =
   | 'badFileName'
   | 'fileUnavailable'
   | 'storage'
-  | 'badLink';
+  | 'badLink'
+  | 'noCalls'
+  | 'inCall'
+  | 'unknownCall';
 
 export type Delivery = 'waiting' | 'delivered' | 'read';
 
@@ -49,7 +52,70 @@ export interface LastMessage {
   fileName: string | null;
   deleted: boolean;
   delivery: Delivery;
+  call: CallRecord | null;
   at: number;
+}
+
+/**
+ * What calls can do here. `unavailable`: the app cannot use camera and sound of
+ * this system yet. `imitated`: only for development, nothing is heard or seen.
+ */
+export type Calls = 'unavailable' | 'imitated' | 'available';
+
+export type CallOutcome = 'answered' | 'unanswered' | 'declined' | 'busy' | 'cancelled' | 'failed';
+
+/** A call in the history. */
+export interface CallRecord {
+  video: boolean;
+  outcome: CallOutcome;
+  /** Seconds. Nothing if nobody answered or if it is not known. */
+  duration: number | null;
+}
+
+export type CallEnd =
+  | 'hungUp'
+  | 'hungUpByPeer'
+  | 'declined'
+  | 'declinedByPeer'
+  | 'busy'
+  | 'cancelled'
+  | 'missed'
+  | 'noAnswer'
+  | 'unreachable'
+  | 'unsupported'
+  | 'connectionLost'
+  | 'failed';
+
+export interface CallSources {
+  muted: boolean;
+  camera: boolean;
+}
+
+/** The call that is going on or has just ended. */
+export interface Call {
+  id: string;
+  contact: string;
+  outgoing: boolean;
+  video: boolean;
+  phase: 'calling' | 'ringing' | 'incoming' | 'active' | 'ended';
+  /** Set once it has ended. */
+  end: CallEnd | null;
+  own: CallSources;
+  peer: CallSources;
+  /** Whether the two devices can show each other pictures. */
+  canVideo: boolean;
+  /** Straight to the other device, or through a server. */
+  direct: boolean | null;
+  /** Nothing has arrived for some seconds. */
+  interrupted: boolean;
+  answeredAt: number | null;
+}
+
+export interface CallQuality {
+  /** Lines of the picture that this device sends. */
+  height: number | null;
+  /** Milliseconds there and back. */
+  delay: number | null;
 }
 
 export interface Person {
@@ -119,6 +185,8 @@ export interface Message extends MessageRef {
   replyTo: Quote | null;
   reactions: { mine: boolean; reaction: string }[];
   files: MessageFile[];
+  /** Set if this is a call and not a message. */
+  call: CallRecord | null;
 }
 
 export type PageStart = { from: 'newest' } | { from: 'before' | 'after'; position: number };
@@ -191,7 +259,8 @@ export type AppEvent =
   | { type: 'storageFailed' }
   | { type: 'network'; network: Network }
   | { type: 'inviteOpened' }
-  | { type: 'filesDropped'; files: PickedFile[] };
+  | { type: 'filesDropped'; files: PickedFile[] }
+  | { type: 'call'; call: Call };
 
 export type Theme = 'system' | 'light' | 'dark';
 
@@ -237,6 +306,19 @@ export interface Backend {
   followInvite(text: string, name: string | null): Promise<void>;
   /** The invite with which the app was opened, once. */
   takeOpenedInvite(): Promise<string | null>;
+
+  calls(): Promise<Calls>;
+  /** The call that is going on. */
+  call(): Promise<Call | null>;
+  callQuality(id: string): Promise<CallQuality | null>;
+  startCall(contact: string, video: boolean): Promise<void>;
+  acceptCall(id: string, video: boolean): Promise<void>;
+  /** Declines, gives up or hangs up, depending on the phase. */
+  endCall(id: string): Promise<void>;
+  setCallMuted(id: string, muted: boolean): Promise<void>;
+  setCallCamera(id: string, camera: boolean): Promise<void>;
+  /** Newest first. */
+  callHistory(before: number | null): Promise<Found[]>;
 
   settings(): Promise<Settings>;
   setName(name: string): Promise<void>;

@@ -24,10 +24,15 @@ missing_docs = "warn"
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 
+[features]
+# Calls without camera and sound, for development. A release refuses it.
+imitated-calls = ["connect-call/synthetic"]
+
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
+connect-call = { path = "../../../crates/call" }
 connect-core = { path = "../../../crates/core" }
 connect-messenger = { path = "../../../crates/messenger" }
 connect-net = { path = "../../../crates/net" }
@@ -55,6 +60,7 @@ apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
 
 [dev-dependencies]
+connect-call = { path = "../../../crates/call", features = ["synthetic"] }
 # The same version as iroh itself. Only for a relay on this computer.
 iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"] }
 tempfile = "3.27.0"

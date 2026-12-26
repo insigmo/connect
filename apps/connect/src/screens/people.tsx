@@ -3,6 +3,7 @@ import type { ContactRequest, Followed, LastMessage, Person } from '../backend/t
 import { t } from '../i18n';
 import { dateAndTime, fingerprint, listTime, nowSeconds, plain } from '../format';
 import { useStore, useValue } from '../store';
+import { callText } from './call';
 import { DeliveryMark, Dialog, Face, Icon, IconButton, Name } from '../ui';
 
 /** Whoever wrote or was added last comes first. Blocked people are in the settings. */
@@ -13,6 +14,7 @@ export const inOrder = (people: Person[]) =>
 
 export function lastText(last: LastMessage | null): string {
   if (!last) return t.people.noMessages;
+  if (last.call) return callText(last.call, last.mine);
   if (last.deleted) return t.people.deleted;
   const text = last.text || (last.fileName ? t.people.file(last.fileName) : '');
   return (last.mine ? t.people.you : '') + plain(text);
@@ -78,7 +80,9 @@ function Card({ person, isLead }: { person: Person; isLead: boolean }) {
   const isOpen = useValue((state) => state.pages[0]?.kind === 'chat' && state.pages[0].contact === person.id);
   const { id, last, unread, online } = person;
   const name = plain(person.name);
-  const later = () => store.toast(t.calls.later);
+  const canCall = useValue((state) => state.calls !== 'unavailable');
+  const isReady = online && canCall;
+  const call = (video: boolean) => () => void store.startCall(id, video);
   return (
     <li class={`card${isLead ? ' lead' : ''}${isOpen ? ' open' : ''}`}>
       <Face id={id} name={name} />
@@ -104,21 +108,21 @@ function Card({ person, isLead }: { person: Person; isLead: boolean }) {
       </div>
       {isLead ? (
         <div class="acts">
-          <button type="button" class={online ? 'big go' : 'big off'} aria-label={t.people.callTo(name)} onClick={later}>
+          <button type="button" class={isReady ? 'big go' : 'big off'} aria-label={t.people.callTo(name)} onClick={call(false)}>
             <Icon name="phone" />
             {t.people.call}
           </button>
-          <button type="button" class="call quiet" aria-label={t.people.videoTo(name)} title={t.people.videoTo(name)} onClick={later}>
+          <button type="button" class="call quiet" aria-label={t.people.videoTo(name)} title={t.people.videoTo(name)} onClick={call(true)}>
             <Icon name="video" />
           </button>
         </div>
       ) : (
         <button
           type="button"
-          class={online ? 'call go' : 'call off'}
+          class={isReady ? 'call go' : 'call off'}
           aria-label={t.people.callTo(name)}
           title={t.people.callTo(name)}
-          onClick={later}
+          onClick={call(false)}
         >
           <Icon name="phone" />
         </button>

@@ -8,7 +8,7 @@ use std::{
 };
 
 use connect_core::{content_store::ContentHash, identity::ProfileId, invite::Invite};
-use connect_messenger::{Draft, Error, Event, Events, Messenger};
+use connect_messenger::{CallId, CallPhase, CallState, Draft, Error, Event, Events, Messenger};
 use connect_net::{RelayState, Relays};
 use connect_store::{ContactState, MessageRef, Position, Store};
 use tokio::{
@@ -17,10 +17,11 @@ use tokio::{
 };
 
 use crate::{
+    calls::Devices,
     dto::{
-        AppEvent, DraftDto, FoundDto, InviteDto, InviteKindDto, MessageDto, NetworkState, Overview,
-        PageStartDto, PickedFile, ReadInviteDto, ReferenceDto, SettingsDto, Status, now,
-        parse_hash, parse_message, parse_profile,
+        AppEvent, CallDto, CallQualityDto, CallsDto, DraftDto, FoundDto, InviteDto, InviteKindDto,
+        MessageDto, NetworkState, Overview, PageStartDto, PickedFile, ReadInviteDto, ReferenceDto,
+        SettingsDto, Status, now, parse_call, parse_hash, parse_message, parse_profile,
     },
     error::{Code, Failure},
     files::{self, Paths},
@@ -39,6 +40,8 @@ const RETRY_PAUSE: Duration = Duration::from_secs(15);
 const STOP_PATIENCE: Duration = Duration::from_secs(10);
 /// Messages found at once.
 const FOUND_LEN: usize = 50;
+/// Calls of the history read at once.
+const CALLS_LEN: usize = 50;
 
 type Report = Box<dyn Fn(AppEvent) + Send + Sync>;
 
@@ -55,6 +58,8 @@ struct State {
     folder: Option<Arc<Folder>>,
     opened_invite: Option<String>,
     last_retry: Option<Instant>,
+    /// The last call whose media were given to the devices.
+    served: Option<CallId>,
 }
 
 /// The app without its window.
@@ -62,6 +67,8 @@ pub(crate) struct App {
     options: Options,
     folder: PathBuf,
     storage: Arc<dyn SecretStorage>,
+    /// Nothing if this app cannot make calls.
+    devices: Option<Arc<dyn Devices>>,
     report: Report,
     paths: Paths,
     state: Mutex<State>,
@@ -76,6 +83,7 @@ impl App {
         mut options: Options,
         folder: PathBuf,
         storage: Arc<dyn SecretStorage>,
+        devices: Option<Arc<dyn Devices>>,
         report: impl Fn(AppEvent) + Send + Sync + 'static,
     ) -> Arc<Self> {
         let state = State {
@@ -85,11 +93,13 @@ impl App {
             folder: None,
             opened_invite: options.invite.take(),
             last_retry: None,
+            served: None,
         };
         Arc::new(Self {
             options,
             folder,
             storage,
+            devices,
             report: Box::new(report),
             paths: Paths::default(),
             state: Mutex::new(state),
@@ -161,10 +171,12 @@ impl App {
     }
 
     async fn run(self: &Arc<Self>, profile: Profile) -> Result<(), Failure> {
-        let config = profile.into_config(self.options.network());
+        let calls = self.devices.as_ref().map(|devices| devices.support());
+        let config = profile.into_config(self.options.network(), calls);
         let (messenger, events) = Messenger::start(config).await?;
         let locked = messenger.is_locked();
-        let events = tokio::spawn(self.clone().pass_on(events)).abort_handle();
+        let events = self.clone().pass_on(messenger.clone(), events);
+        let events = tokio::spawn(events).abort_handle();
         let relay = tokio::spawn(self.clone().watch_relay(messenger.clone())).abort_handle();
         self.state().running = Some(Running {
             messenger,
@@ -195,7 +207,7 @@ impl App {
         Ok(running.messenger.clone())
     }
 
-    async fn pass_on(self: Arc<Self>, mut events: Events) {
+    async fn pass_on(self: Arc<Self>, messenger: Messenger, mut events: Events) {
         while let Some(event) = events.next().await {
             let id = |contact: ProfileId| contact.to_string();
             let event = match event {
@@ -226,6 +238,10 @@ impl App {
                 Event::UnreadableMessage { contact } => AppEvent::Unreadable {
                     contact: id(contact),
                 },
+                Event::Call(state) => {
+                    self.serve_call(&messenger, &state);
+                    AppEvent::Call { call: state.into() }
+                }
                 Event::Locked => {
                     self.set_status(Status::Ready { locked: true });
                     continue;
@@ -239,6 +255,70 @@ impl App {
             };
             (self.report)(event);
         }
+    }
+
+    /// Gives the media of a call to the devices as soon as there are some.
+    fn serve_call(&self, messenger: &Messenger, state: &CallState) {
+        let Some(devices) = &self.devices else {
+            return;
+        };
+        if state.phase == CallPhase::Active
+            && self.state().served.replace(state.id) != Some(state.id)
+            && let Some(media) = messenger.call_media(state.id)
+        {
+            devices.serve(media, state);
+        }
+        devices.changed(state);
+    }
+
+    /// What calls can do here. It does not change while the app runs.
+    pub(crate) fn calls(&self) -> CallsDto {
+        match &self.devices {
+            None => CallsDto::Unavailable,
+            Some(devices) if devices.are_imitated() => CallsDto::Imitated,
+            Some(_) => CallsDto::Available,
+        }
+    }
+
+    pub(crate) fn call(&self) -> Result<Option<CallDto>, Code> {
+        Ok(self.messenger()?.current_call().map(Into::into))
+    }
+
+    pub(crate) fn call_quality(&self, id: &str) -> Result<Option<CallQualityDto>, Code> {
+        let media = self.messenger()?.call_media(parse_call(id)?);
+        Ok(media.map(|media| media.stats().into()))
+    }
+
+    pub(crate) async fn start_call(&self, contact: &str, video: bool) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        messenger.start_call(parse_profile(contact)?, video).await?;
+        Ok(())
+    }
+
+    pub(crate) fn accept_call(&self, id: &str, video: bool) -> Result<(), Code> {
+        Ok(self.messenger()?.accept_call(parse_call(id)?, video)?)
+    }
+
+    pub(crate) fn end_call(&self, id: &str) -> Result<(), Code> {
+        Ok(self.messenger()?.end_call(parse_call(id)?)?)
+    }
+
+    pub(crate) fn set_call_muted(&self, id: &str, muted: bool) -> Result<(), Code> {
+        Ok(self.messenger()?.set_call_muted(parse_call(id)?, muted)?)
+    }
+
+    pub(crate) fn set_call_camera(&self, id: &str, camera: bool) -> Result<(), Code> {
+        Ok(self.messenger()?.set_call_camera(parse_call(id)?, camera)?)
+    }
+
+    /// Calls with everyone, newest first.
+    pub(crate) async fn call_history(&self, before: Option<i64>) -> Result<Vec<FoundDto>, Code> {
+        let before = before.map(Position::from_number);
+        let read = move |store: &Store| {
+            let calls = store.calls(before, CALLS_LEN)?.into_iter();
+            calls.map(|call| FoundDto::read(store, call)).collect()
+        };
+        Ok(self.messenger()?.read(read).await?)
     }
 
     /// Finds out whether anything stands between this device and the relays.
@@ -384,13 +464,10 @@ impl App {
         let before = before.map(Position::from_number);
         let read = move |store: &Store| {
             let found = store.search(&query, contact.as_ref(), before, FOUND_LEN)?;
-            let found = found.into_iter().map(|message| {
-                Ok(FoundDto {
-                    contact: message.contact.to_string(),
-                    message: MessageDto::read(store, message)?,
-                })
-            });
-            found.collect()
+            let found = found.into_iter();
+            found
+                .map(|message| FoundDto::read(store, message))
+                .collect()
         };
         Ok(self.messenger()?.read(read).await?)
     }

@@ -4,7 +4,7 @@ import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
-import { type AppEvent, type Backend, BackendError, type Message, type Overview, type Person } from './backend/types';
+import { type AppEvent, type Backend, BackendError, type Call, type Message, type Overview, type Person } from './backend/types';
 import { t } from './i18n';
 import { setStore, Store } from './store';
 
@@ -32,6 +32,21 @@ const message: Message = {
   replyTo: null,
   reactions: [],
   files: [],
+  call: null,
+};
+const call: Call = {
+  id: '0a'.repeat(16),
+  contact: person.id,
+  outgoing: false,
+  video: true,
+  phase: 'incoming',
+  end: null,
+  own: { muted: false, camera: false },
+  peer: { muted: false, camera: true },
+  canVideo: true,
+  direct: null,
+  interrupted: false,
+  answeredAt: null,
 };
 
 function standIn(overview: Partial<Overview>, messages: Message[] = [], change: Partial<Backend> = {}) {
@@ -46,6 +61,10 @@ function standIn(overview: Partial<Overview>, messages: Message[] = [], change: 
     messages: async () => messages,
     takeOpenedInvite: async () => null,
     pictureUrl: (hash) => `picture:${hash}`,
+    calls: async () => 'available',
+    call: async () => null,
+    callQuality: async () => ({ height: 720, delay: 126 }),
+    callHistory: async () => [],
     isPhone: () => false,
     ...change,
   };
@@ -116,7 +135,7 @@ describe('the interface', () => {
       reactions: [{ mine: false, reaction: HOSTILE }],
       files: [{ hash: 'h', name: HOSTILE, size: 1, state: 'tooLarge' }],
     };
-    const last = { mine: false, text: HOSTILE, fileName: null, deleted: false, delivery: 'read' as const, at: 1 };
+    const last = { mine: false, text: HOSTILE, fileName: null, deleted: false, delivery: 'read' as const, call: null, at: 1 };
     const { backend } = standIn(
       {
         people: [{ ...person, name: HOSTILE, last }],
@@ -227,11 +246,84 @@ describe('the interface', () => {
     expect(sent('remove')).toEqual([[person.id, '02']]);
   });
 
-  it('says that calls come later', async () => {
-    const { backend } = standIn({ people: [person] });
+  it('says honestly where calls do not work', async () => {
+    const { backend, sent } = standIn({ people: [person] }, [], { calls: async () => 'unavailable' });
     await show(backend);
     await press(t.people.callTo('Марина'));
-    expect(place.textContent).toContain(t.calls.later);
+    expect(place.textContent).toContain(t.calls.unavailable);
+    expect(sent('startCall')).toEqual([]);
+    await press(t.tabs.calls);
+    expect(document.querySelector('.calls-notice')!.textContent).toBe(t.calls.unavailable);
+  });
+
+  it('calls and says why it did not work', async () => {
+    const { backend, sent, emit } = standIn({ people: [person] });
+    await show(backend);
+    await press(t.people.videoTo('Марина'));
+    expect(sent('startCall')).toEqual([[person.id, true]]);
+    const outgoing: Call = { ...call, outgoing: true, phase: 'calling' };
+    await emit({ type: 'call', call: outgoing });
+    expect(document.querySelector('.call-screen')!.textContent).toContain(t.calls.calling);
+    await emit({ type: 'call', call: { ...outgoing, phase: 'ringing' } });
+    expect(document.querySelector('.call-screen')!.textContent).toContain(t.calls.ringing);
+    await emit({ type: 'call', call: { ...outgoing, phase: 'ended', end: 'unsupported' } });
+    expect(document.querySelector('.call-screen')!.textContent).toContain(t.calls.ends.unsupported);
+    await press(t.common.close);
+    expect(document.querySelector('.call-screen')).toBeNull();
+  });
+
+  it('answers a call, shows its path and keeps it while the user reads', async () => {
+    const { backend, sent, emit } = standIn({ people: [person] });
+    const store = await show(backend);
+    await emit({ type: 'call', call });
+    // The back button must not refuse a call.
+    await act(async () => expect(store.closeLast()).toBe(true));
+    expect(button(t.calls.decline)).toBeTruthy();
+    await press(t.calls.answerWithoutVideo);
+    expect(sent('acceptCall')).toEqual([[call.id, false]]);
+
+    const active: Call = { ...call, phase: 'active', answeredAt: Math.floor(Date.now() / 1000) - 65, direct: false };
+    await emit({ type: 'call', call: active });
+    await settle();
+    const screen = () => document.querySelector('.call-screen')?.textContent ?? '';
+    expect(screen()).toContain(t.calls.throughServer);
+    expect(screen()).toContain('720p');
+    expect(screen()).toContain('01:0');
+    expect(screen().toLowerCase()).not.toContain('relay');
+    await emit({ type: 'call', call: { ...active, direct: true, peer: { muted: true, camera: false } } });
+    expect(screen()).toContain(t.calls.direct);
+    expect(screen()).toContain(t.calls.peerMuted);
+    await press(t.calls.mute);
+    expect(sent('setCallMuted')).toEqual([[call.id, true]]);
+
+    await press(t.calls.hide);
+    expect(screen()).toBe('');
+    await emit({ type: 'call', call: { ...active, interrupted: true } });
+    expect(screen()).toBe('');
+    await press(new RegExp(t.calls.back));
+    expect(screen()).toContain(t.calls.interrupted);
+    await press(t.calls.hangUp);
+    expect(sent('endCall')).toEqual([[call.id]]);
+    await emit({ type: 'call', call: { ...active, phase: 'ended', end: 'hungUp' } });
+    expect(document.querySelector('.call-screen')).toBeNull();
+  });
+
+  it('shows calls between the messages and in a list of their own', async () => {
+    const missed: Message = { ...message, id: '03', position: 3, text: '', call: { video: false, outcome: 'unanswered', duration: null } };
+    const long: Message = { ...missed, id: '04', position: 4, mine: true, call: { video: true, outcome: 'answered', duration: 252 } };
+    const { backend, sent } = standIn({ people: [person] }, [message, missed, long], {
+      callHistory: async (before) => (before === null ? [long, missed].map((found) => ({ contact: person.id, message: found })) : []),
+    });
+    await show(backend);
+    await press('Марина');
+    const rows = [...document.querySelectorAll('.event')].map((row) => row.textContent);
+    expect(rows[0]).toContain('Пропущенный звонок');
+    expect(rows[1]).toContain('Исходящий видеозвонок, 4\u00a0мин 12\u00a0с');
+    // Nobody can answer or delete a call.
+    expect(document.querySelectorAll('.more')).toHaveLength(1);
+    await press(t.tabs.calls);
+    expect(document.querySelectorAll('.calls li')).toHaveLength(2);
+    expect(sent('callHistory')).toEqual([[null]]);
   });
 
   it('decides about a request only on a press', async () => {

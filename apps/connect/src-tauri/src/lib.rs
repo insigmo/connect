@@ -19,6 +19,7 @@
 //! release would separate users from their profiles.
 
 mod app;
+mod calls;
 mod commands;
 mod dto;
 mod error;
@@ -128,10 +129,11 @@ pub fn run() {
             // With unusable options the app only says so.
             let options = options.unwrap_or_else(|_| fallback_options());
             let events = handle.clone();
-            let app = App::new(options, folder, storage, move |event: AppEvent| {
+            let report = move |event: AppEvent| {
                 // It fails only while the app is closing.
                 let _ = events.emit(EVENT, event);
-            });
+            };
+            let app = App::new(options, folder, storage, calls::system(), report);
             setup.manage(app.clone());
             setup.manage(Closing::default());
             open_window(&handle, webview_data)?;

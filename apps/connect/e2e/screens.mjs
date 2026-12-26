@@ -97,6 +97,17 @@ const screens = [
     await page.getByRole('heading', { name: 'Попроситься в контакты?' }).waitFor();
   }],
   ['calls', 'people', tab('Звонки')],
+  ['calls-unavailable', 'no-calls', tab('Звонки')],
+  ['calls-empty', 'empty', tab('Звонки')],
+  ['call-incoming', 'call-incoming'],
+  ['call-ringing', 'call-ringing'],
+  ['call-active', 'call-active'],
+  ['call-server', 'call-server'],
+  ['call-ended', 'call-ended'],
+  ['call-hidden', 'call-active', async (page) => {
+    await open('Свернуть звонок')(page);
+    await open('Марина')(page);
+  }],
   ['me', 'people', tab('Я')],
 ];
 
