@@ -37,6 +37,7 @@ import androidx.core.view.isVisible
 class CallActivity : AppCompatActivity() {
   private val main = Handler(Looper.getMainLooper())
   private var call: CallEngine? = null
+  private val showing = ::show
   private var held = 0
   private lateinit var turning: OrientationEventListener
   private val everySecond = object : Runnable {
@@ -96,7 +97,7 @@ class CallActivity : AppCompatActivity() {
       }
     }
     if (BuildConfig.DEBUG) shown = this
-    call.watcher = ::show
+    call.watcher = showing
     show()
     if (savedInstanceState == null && call.state.stage != Stage.INCOMING) ask(call)
   }
@@ -118,7 +119,7 @@ class CallActivity : AppCompatActivity() {
   override fun onDestroy() {
     super.onDestroy()
     if (shown === this) shown = null
-    call?.watcher = null
+    if (call?.watcher === showing) call?.watcher = null
   }
 
   // Permissions

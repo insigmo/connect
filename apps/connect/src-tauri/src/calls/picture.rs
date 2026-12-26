@@ -1,7 +1,7 @@
 //! The two formats of video, which the chips of the phones encode and decode.
 
 /// How pictures are encoded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum VideoCodec {
     /// H.265, half the size for the same picture.

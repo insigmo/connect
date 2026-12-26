@@ -78,6 +78,7 @@ pub(crate) struct CopiedIn {
 
 /// What this phone can do with video.
 #[derive(Debug, Deserialize)]
+#[allow(dead_code, reason = "until the signalling exists, only trials use it")]
 pub(crate) struct VideoCodecs {
     pub(crate) encode: Vec<VideoCodec>,
     pub(crate) decode: Vec<VideoCodec>,

@@ -48,7 +48,7 @@ fn with_slot<'a>(
 ///
 /// Nobody else may use the memory during `'b`. The Kotlin side keeps every
 /// buffer to one thread, which waits for the function that uses this.
-unsafe fn memory<'b>(env: &Env, buffer: &'b JByteBuffer) -> Result<&'b mut [u8]> {
+unsafe fn memory<'b>(env: &Env, buffer: &'b mut JByteBuffer) -> Result<&'b mut [u8]> {
     let start = env.get_direct_buffer_address(buffer)?;
     let len = env.get_direct_buffer_capacity(buffer)?;
     // SAFETY: Java gives a valid address and the length for a direct buffer, and
@@ -61,7 +61,7 @@ unsafe fn memory<'b>(env: &Env, buffer: &'b JByteBuffer) -> Result<&'b mut [u8]>
 /// # Safety
 ///
 /// See [`memory`].
-unsafe fn samples<'b>(env: &Env, buffer: &'b JByteBuffer) -> Result<&'b mut [i16]> {
+unsafe fn samples<'b>(env: &Env, buffer: &'b mut JByteBuffer) -> Result<&'b mut [i16]> {
     // SAFETY: as demanded from the caller.
     let bytes = unsafe { memory(env, buffer)? };
     // SAFETY: every pattern of bits is a valid number.
@@ -153,7 +153,7 @@ extern "system" fn Java_dev_connect_messenger_CallCore_sendSound(
     env: EnvUnowned,
     _class: JClass,
     id: jlong,
-    buffer: JByteBuffer,
+    mut buffer: JByteBuffer,
     age_us: jlong,
 ) -> jint {
     with_slot(env, id, |env, slot| {
@@ -161,7 +161,7 @@ extern "system" fn Java_dev_connect_messenger_CallCore_sendSound(
             None
         } else {
             // SAFETY: only the recording thread, which waits here, uses it.
-            Some(unsafe { samples(env, &buffer)? })
+            Some(unsafe { samples(env, &mut buffer)? })
         };
         slot.send_sound(samples, age(age_us));
         Ok(NOTHING)
@@ -174,11 +174,11 @@ extern "system" fn Java_dev_connect_messenger_CallCore_playSound(
     env: EnvUnowned,
     _class: JClass,
     id: jlong,
-    buffer: JByteBuffer,
+    mut buffer: JByteBuffer,
 ) -> jint {
     with_slot(env, id, |env, slot| {
         // SAFETY: only the playing thread, which waits here, uses it.
-        slot.play_sound(unsafe { samples(env, &buffer)? });
+        slot.play_sound(unsafe { samples(env, &mut buffer)? });
         Ok(NOTHING)
     })
 }
@@ -233,7 +233,7 @@ extern "system" fn Java_dev_connect_messenger_CallCore_sendPicture(
     env: EnvUnowned,
     _class: JClass,
     id: jlong,
-    buffer: JByteBuffer,
+    mut buffer: JByteBuffer,
     len: jint,
     keyframe: jboolean,
     age_us: jlong,
@@ -241,7 +241,7 @@ extern "system" fn Java_dev_connect_messenger_CallCore_sendPicture(
     with_slot(env, id, |env, slot| {
         // SAFETY: the encoder has given this buffer to the thread that waits
         // here, and gets it back afterwards.
-        let memory = unsafe { memory(env, &buffer)? };
+        let memory = unsafe { memory(env, &mut buffer)? };
         let frame = memory
             .get(..len as usize)
             .ok_or(Error::NullPtr("the whole picture"))?;
@@ -281,7 +281,7 @@ extern "system" fn Java_dev_connect_messenger_CallCore_takePicture(
     env: EnvUnowned,
     _class: JClass,
     id: jlong,
-    buffer: JByteBuffer,
+    mut buffer: JByteBuffer,
 ) -> jint {
     with_slot(env, id, |env, slot| {
         if buffer.is_null() {
@@ -290,7 +290,7 @@ extern "system" fn Java_dev_connect_messenger_CallCore_takePicture(
         }
         // SAFETY: the decoder has given this buffer to the thread that waits
         // here.
-        let memory = unsafe { memory(env, &buffer)? };
+        let memory = unsafe { memory(env, &mut buffer)? };
         Ok(slot.take_picture(memory).unwrap_or(0) as jint)
     })
 }

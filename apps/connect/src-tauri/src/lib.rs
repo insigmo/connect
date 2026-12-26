@@ -211,7 +211,7 @@ fn open_window(handle: &AppHandle, webview_data: PathBuf) -> tauri::Result<()> {
         .min_inner_size(375.0, 480.0)
         .data_directory(webview_data);
     #[cfg(mobile)]
-    let _ = webview_data;
+    drop(webview_data);
     window.build()?;
     Ok(())
 }

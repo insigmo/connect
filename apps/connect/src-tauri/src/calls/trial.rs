@@ -158,7 +158,7 @@ fn report() -> Value {
     };
     let stats = slot.stats();
     let probe = lock(&slot.probe);
-    let millis = |delay: &Duration| delay.as_micros() as f64 / 1000.0;
+    let millis = |delay: &Duration| delay.as_secs_f64() * 1000.0;
     report["stage"] = format!("{:?}", *slot.stage.borrow()).into();
     report["clicks"] = json!({
         "delays_ms": probe.delays.iter().map(millis).collect::<Vec<_>>(),
