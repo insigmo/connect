@@ -1,6 +1,8 @@
 //! Two apps without windows in one process, connected over loopback and a relay
 //! on this computer. The key storage is one in memory.
 
+mod backup;
+
 use std::{fs, net::Ipv4Addr, path::Path};
 
 use iroh_relay::server::{RelayConfig, Server, ServerConfig};

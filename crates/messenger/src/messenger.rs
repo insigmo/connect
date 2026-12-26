@@ -206,6 +206,7 @@ impl Messenger {
             followed: Notify::new(),
             greetings: Mutex::new(contacts),
             is_locked: watch::Sender::new(is_locked),
+            backing_up: Arc::default(),
         });
         let (stop, stop_signal) = watch::channel(false);
         let (finished_signal, finished) = watch::channel(false);

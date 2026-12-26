@@ -3,14 +3,10 @@
 //!
 //! This knows nothing about how the content travels. A backup is one way.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    io::Read,
-    path::PathBuf,
-};
+use std::{collections::HashMap, io::Read, path::PathBuf};
 
 use connect_core::{
-    content_store::{self, ContentHash, ContentStore, OwnerId},
+    content_store::{self, ContentHash, ContentStore},
     identity::ProfileId,
 };
 use connect_store::{DatabaseKey, FileState, FileUse, Store, StoreError};
@@ -142,6 +138,3 @@ impl Assembly {
         self.store
     }
 }
-
-#[expect(dead_code, reason = "keeps the names in documentation resolvable")]
-type Unused = (BTreeMap<(), ()>, OwnerId);

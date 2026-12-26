@@ -42,7 +42,19 @@ export type ErrorCode =
   | 'badLink'
   | 'noCalls'
   | 'inCall'
-  | 'unknownCall';
+  | 'unknownCall'
+  | 'noPhrase'
+  | 'wordCount'
+  | 'wrongWords'
+  | 'wrongPhrase'
+  | 'noBackupFolder'
+  | 'noBackup'
+  | 'backupDamaged'
+  | 'backupFilesDamaged'
+  | 'backupTooNew'
+  | 'backupStorage'
+  | 'backupInUse'
+  | 'backupRunning';
 
 export type Delivery = 'waiting' | 'delivered' | 'read';
 
@@ -240,6 +252,33 @@ export interface Settings {
   publicRelays: boolean;
 }
 
+export interface LastBackup {
+  at: number;
+  /** Files that this device could not read. */
+  unreadableFiles: number;
+}
+
+export interface BackupState {
+  /** Whether this system has a place for backups yet. */
+  available: boolean;
+  hasPhrase: boolean;
+  /** Name of the folder, without the way to it. */
+  folder: string | null;
+  last: LastBackup | null;
+}
+
+/** A new recovery phrase. It is never kept outside of the dialog that shows it. */
+export interface NewPhrase {
+  words: string[];
+  /** Which words to ask for, counted from 0. */
+  repeated: number[];
+}
+
+/** `unknownWord`: a misspelt word, counted from 1. */
+export type FoundBackup =
+  | { result: 'found'; createdAt: number; size: number }
+  | { result: 'unknownWord'; number: number };
+
 /**
  * `none`: no servers are configured. `intercepted`: something else answered in
  * the place of a server. `wrongClock`: a server's certificate is not valid now.
@@ -260,7 +299,8 @@ export type AppEvent =
   | { type: 'network'; network: Network }
   | { type: 'inviteOpened' }
   | { type: 'filesDropped'; files: PickedFile[] }
-  | { type: 'call'; call: Call };
+  | { type: 'call'; call: Call }
+  | { type: 'backupProgress'; done: number; total: number };
 
 export type Theme = 'system' | 'light' | 'dark';
 
@@ -319,6 +359,22 @@ export interface Backend {
   setCallCamera(id: string, camera: boolean): Promise<void>;
   /** Newest first. */
   callHistory(before: number | null): Promise<Found[]>;
+
+  backup(): Promise<BackupState>;
+  /** It counts only after `confirmPhrase`. */
+  newPhrase(): Promise<NewPhrase>;
+  forgetPhrase(): Promise<void>;
+  /** Takes the words asked for, in their order. */
+  confirmPhrase(words: string[]): Promise<void>;
+  /** Asks for a folder. Returns `false` if the user cancelled. */
+  chooseBackupFolder(): Promise<boolean>;
+  /** Returns when the backup is complete. */
+  backUp(): Promise<LastBackup>;
+  /** Returns the name of the folder, or nothing if the user cancelled. */
+  chooseRestoreFolder(): Promise<string | null>;
+  findBackup(phrase: string): Promise<FoundBackup>;
+  /** Restores what was found. Returns how many files could not be had. */
+  restoreBackup(withoutDamaged: boolean): Promise<number>;
 
   settings(): Promise<Settings>;
   setName(name: string): Promise<void>;

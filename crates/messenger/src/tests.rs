@@ -3,6 +3,7 @@
 //!
 //! The tests wait for conditions. [`LIMIT`] only ends a test that has failed.
 
+mod backup;
 mod calls;
 mod connections;
 mod delivery;

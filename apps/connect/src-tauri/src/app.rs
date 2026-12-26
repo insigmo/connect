@@ -1,6 +1,8 @@
 //! What the app does, without any window. The commands in [`crate::commands`]
 //! only pass on to this.
 
+pub(crate) mod backup;
+
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
@@ -61,6 +63,7 @@ struct State {
     /// The media that were given to the devices last. One call can have several in a
     /// row, if its connection broke before anything was heard.
     served: Weak<Call>,
+    backup: backup::Pending,
 }
 
 /// The app without its window.
@@ -95,6 +98,7 @@ impl App {
             opened_invite: options.invite.take(),
             last_retry: None,
             served: Weak::new(),
+            backup: backup::Pending::default(),
         };
         Arc::new(Self {
             options,

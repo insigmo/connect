@@ -29,6 +29,12 @@
 //! Everything else is done here: ringing, agreeing on the codec, hanging up, the
 //! path, and the history.
 //!
+//! # Backups
+//!
+//! [`Messenger::back_up`] writes what has changed into an encrypted backup.
+//! [`FoundBackup`] opens one on a new device and puts the profile together again,
+//! before there is a messenger. The format is that of [`storage`].
+//!
 //! # Threads
 //!
 //! The database and the content store each run on a thread of their own, so
@@ -42,6 +48,7 @@
 //! that grow up to an hour. [`Messenger::retry_now`] ends the pauses: call it
 //! when the network is back or the application comes to the foreground.
 
+mod backup;
 mod calls;
 mod context;
 mod error;
@@ -52,14 +59,18 @@ mod network;
 mod peers;
 mod protocol;
 mod session;
+mod snapshot;
 mod transfer;
 mod worker;
 
 #[cfg(test)]
 mod tests;
 
+pub use backup::{BackupProgress, BackupSummary, FoundBackup, LostFiles, Restored};
 pub use calls::{CallEnd, CallId, CallPhase, CallSources, CallState, CallSupport, VideoCodec};
+pub use connect_backup as storage;
 pub use connect_call as call;
 pub use error::Error;
 pub use events::{Event, Events};
 pub use messenger::{Config, Draft, Messenger, OutgoingFile};
+pub use snapshot::Destination;

@@ -342,6 +342,11 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .waiting > .i { width: 48px; height: 48px; color: var(--accent-ink); }
 .waiting h1 { font-size: 1.75rem; }
 
+.hello .field { height: auto; font-weight: 400; font-size: 1.0625rem; line-height: 1.5; }
+.phrase { list-style: none; counter-reset: word; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0; margin: 0; user-select: none; }
+.phrase li { counter-increment: word; padding: 10px 14px; border-radius: 14px; background: var(--surface); font: 600 1.0625rem/1.3 var(--display); overflow-wrap: anywhere; }
+.phrase li::before { content: counter(word) '. '; color: var(--muted); font-weight: 400; }
+
 /* ---------- Contact ---------- */
 .share { padding: 4px 16px 18px; display: grid; gap: 14px; align-content: start; }
 .panel { display: grid; gap: 12px; align-content: center; min-height: 356px; background: var(--surface); border-radius: 28px; padding: 18px; }

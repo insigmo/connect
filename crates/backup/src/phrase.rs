@@ -163,11 +163,9 @@ mod tests {
     fn a_standard_phrase_is_read_in_any_layout() {
         let phrase = Phrase::parse(KNOWN).unwrap();
         assert_eq!(*phrase.0, [0x7F; ENTROPY_LEN]);
-        let mut numbered = String::new();
-        for (index, word) in KNOWN.split(' ').enumerate() {
-            numbered += &format!("{}. {},\r\n", index + 1, word.to_uppercase());
-        }
-        let again = Phrase::parse(&numbered).unwrap();
+        let lines = KNOWN.split(' ').zip(1..);
+        let lines = lines.map(|(word, number)| format!("{number}. {},", word.to_uppercase()));
+        let again = Phrase::parse(&lines.collect::<Vec<_>>().join("\r\n")).unwrap();
         assert_eq!(again.secret().as_bytes(), phrase.secret().as_bytes());
     }
 

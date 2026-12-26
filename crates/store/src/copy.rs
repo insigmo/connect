@@ -13,7 +13,7 @@ use std::path::Path;
 use connect_core::identity::ProfileId;
 use rusqlite::{
     Connection, ToSql, Transaction, params_from_iter,
-    types::{ToSqlOutput, ValueRef},
+    types::{Assign, ValueRef},
 };
 use serde::{Deserialize, Serialize};
 
@@ -87,13 +87,14 @@ impl Cell {
 }
 
 impl ToSql for Cell {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::Borrowed(match self {
+    fn to_sql(&self, target: Assign) -> rusqlite::Result<()> {
+        match self {
             Self::Null => ValueRef::Null,
             Self::Integer(number) => ValueRef::Integer(*number),
             Self::Text(text) => ValueRef::Text(text.as_bytes()),
             Self::Blob(bytes) => ValueRef::Blob(bytes),
-        }))
+        }
+        .to_sql(target)
     }
 }
 

@@ -257,6 +257,37 @@ impl DeviceRecord {
         Ok(Self::issue(key, node, generation, issued_at))
     }
 
+    /// Signs the record of a device on which the profile was restored from a backup.
+    ///
+    /// `generation` is the one that was current when the backup was made. The
+    /// profile may have moved on since then without the backup knowing, so the next
+    /// number could be taken already. The new generation is therefore at least the
+    /// time in Unix seconds, which grows faster than anybody changes devices: the
+    /// record is newer than those before the backup, after it, and of an earlier
+    /// restoring. `backed_up_at` is the time of the backup and helps if this
+    /// device's clock is behind it.
+    ///
+    /// If the clock is wrong by more than that, contacts may know a newer record.
+    /// They say so, and the device locks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SuccessorError::GenerationExhausted`] if the generation cannot
+    /// grow any more.
+    pub fn issue_after_restore(
+        key: &ProfileKey,
+        node: NodeId,
+        generation: u64,
+        backed_up_at: u64,
+        now: u64,
+    ) -> Result<Self, SuccessorError> {
+        let next = generation
+            .max(backed_up_at)
+            .checked_add(1)
+            .ok_or(SuccessorError::GenerationExhausted)?;
+        Ok(Self::issue(key, node, next.max(now), now))
+    }
+
     /// Bytes to send or store.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
