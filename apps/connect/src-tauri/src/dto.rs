@@ -237,6 +237,10 @@ impl From<CallEnd> for CallEndDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts for the interface"
+)]
 pub(crate) struct CallDto {
     pub(crate) id: String,
     pub(crate) contact: String,

@@ -156,7 +156,7 @@ async function run() {
     for (const person of people) {
       await screen(person).getByText('Напрямую').waitFor();
       // Frames really travel: the numbers come from the running call.
-      await screen(person).getByText(/\\d+p, задержка \\d+/).waitFor();
+      await screen(person).getByText(/\d+p, задержка \d+/).waitFor();
       await screen(person).getByText('камера и звук не настоящие').waitFor();
     }
     step('a video call rings, is answered and runs over the direct path');
@@ -174,8 +174,8 @@ async function run() {
     await screen(ira).getByText('Собеседник завершил разговор').waitFor();
     await ira.button('Закрыть').click();
     await oleg.message('Пишу во время звонка').waitFor();
-    await events(ira).getByText(/Исходящий видеозвонок, \\d+/).waitFor();
-    await events(oleg).getByText(/Входящий видеозвонок, \\d+/).waitFor();
+    await events(ira).getByText(/Исходящий видеозвонок, \d+/).waitFor();
+    await events(oleg).getByText(/Входящий видеозвонок, \d+/).waitFor();
     step('microphone and camera states, a message during the call, and the history');
 
     await oleg.button('Позвонить').click();
