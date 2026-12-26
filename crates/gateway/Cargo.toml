@@ -1,0 +1,43 @@
+[package]
+name = "connect-gateway"
+description = "Server that wakes a phone through FCM and APNs for Connect"
+version.workspace = true
+edition.workspace = true
+# As for the network crate.
+rust-version = "1.91"
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+blake3 = "1.8.9"
+bytes = "1.11"
+clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+connect-push = { path = "../push" }
+http-body-util = "0.1.5"
+hyper = { version = "1.13", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+# Without a cryptography provider of its own: it gets the one of rustls below.
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls-no-provider"] }
+ring = "0.17.14"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0.24"
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "1.2"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "registry", "std"] }
+webpki-roots = "1.0"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+# Makes the RSA key of an imitated service account.
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+hyper = { version = "1.13", features = ["http1", "http2", "server"] }
+rcgen = "0.14"
+tempfile = "3.27.0"
+tokio-rustls = { version = "0.26", default-features = false }
