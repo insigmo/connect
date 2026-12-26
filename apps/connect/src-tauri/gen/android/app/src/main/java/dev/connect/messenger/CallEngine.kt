@@ -4,6 +4,8 @@ import android.Manifest.permission.CAMERA
 import android.Manifest.permission.RECORD_AUDIO
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -52,6 +54,10 @@ internal class CallEngine(
     changed = { change { copy(route = it) } },
   )
   private var sound: CallSound? = null
+  /** Between small packets the radio of a phone sleeps, which delays sound by up to 100 ms. */
+  private val radio = context.getSystemService(WifiManager::class.java)
+    .createWifiLock(wakefulRadio(), "connect:call")
+    .apply { setReferenceCounted(false) }
   private var isVisible = false
   private var isClosed = false
   /** Whether the messenger was told that the camera is on. */
@@ -181,6 +187,7 @@ internal class CallEngine(
     toldCamera = null
     applyCamera()
     if (sound != null) return
+    radio.acquire()
     routes.open()
     sound = CallSound(id).apply {
       isMuted = state.isMuted
@@ -218,6 +225,7 @@ internal class CallEngine(
 
   private fun close() {
     isClosed = true
+    radio.release()
     ended?.invoke()
     // The threads end by themselves within a moment, which the screen should not
     // wait for.
@@ -228,6 +236,11 @@ internal class CallEngine(
       main.post(routes::close)
     }.start()
   }
+
+  @Suppress("DEPRECATION") // Before Android 10 there is nothing else.
+  private fun wakefulRadio() =
+    if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+    else WifiManager.WIFI_MODE_FULL_HIGH_PERF
 
   private inline fun change(new: CallState.() -> CallState) {
     val next = state.new()

@@ -18,7 +18,7 @@ use std::{
     env,
     fs::File,
     io::Write,
-    net::Ipv4Addr,
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -209,6 +209,23 @@ impl Peer {
     }
 }
 
+/// Whether an address is in the same local network as this computer. A phone also
+/// has addresses of its VPN and of the mobile network.
+fn is_near(address: &SocketAddr) -> bool {
+    let IpAddr::V4(there) = address.ip() else {
+        return false;
+    };
+    // This sends nothing, but chooses the address of ours that would be used.
+    let ours = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|socket| {
+        socket.connect(address)?;
+        socket.local_addr()
+    });
+    let Ok(IpAddr::V4(here)) = ours.map(|ours| ours.ip()) else {
+        return false;
+    };
+    there.is_private() && there.octets()[..2] == here.octets()[..2]
+}
+
 /// Connects, and returns the bad network if there has to be one.
 async fn connect(options: &Options) -> Result<(Endpoint, Connection, Option<Path>), Error> {
     let key = DeviceKey::generate();
@@ -224,13 +241,11 @@ async fn connect(options: &Options) -> Result<(Endpoint, Connection, Option<Path
     if options.relay {
         config.paths = Paths::RelayOnly;
     } else if let Some((_, mbits)) = options.rates.first() {
-        // Only an address of the local network leads there from every computer.
-        let is_near = |ip: Ipv4Addr| ip.is_private() && ip.octets()[0] == 192;
         let phone = ticket
             .direct()
             .iter()
-            .find(|address| matches!(address.ip(), std::net::IpAddr::V4(ip) if is_near(ip)))
-            .ok_or("the phone has no address in a local network")?;
+            .find(|address| is_near(address))
+            .ok_or("the phone is not in the network of this computer")?;
         let good = options.shape(*mbits);
         let bad = Path::new(*phone, good, good, 1);
         address = PeerAddress::new(ticket.node(), vec![], vec![bad.entrance]);
