@@ -1,32 +1,38 @@
 import { useState } from 'preact/hooks';
-import type { Message, MessageFile, Person } from '../backend/types';
+import type { Message, MessageFile } from '../backend/types';
 import { fileSize, messageTime, plain } from '../format';
 import { t } from '../i18n';
 import { split } from '../links';
 import { emptyComposition, progressKey, useStore, useValue } from '../store';
+import { authorName, type Talk } from '../talk';
 import { Confirm, DeliveryMark, Dialog, Icon, IconButton, Name } from '../ui';
 
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 interface MessageRowProps {
   message: Message;
-  person: Person;
+  talk: Talk;
+  /** The other person. In a group every message names its author. */
+  name: string;
+  isOnline: boolean;
   isHighlighted: boolean;
   onSelect: () => void;
   onQuote: (position: number) => void;
 }
 
-export function MessageRow({ message, person, isHighlighted, onSelect, onQuote }: MessageRowProps) {
-  const { mine, deleted, delivery, text, files, reactions, replyTo } = message;
-  const isWaiting = mine && !deleted && delivery === 'waiting';
-  const author = mine ? t.chat.fromMe : t.chat.from(plain(person.name));
+export function MessageRow({ message, talk, name, isOnline, isHighlighted, onSelect, onQuote }: MessageRowProps) {
+  const { mine, deleted, hidden, delivery, text, files, reactions, replyTo } = message;
+  // Nobody else may be in the group yet.
+  const isWaiting = mine && !deleted && delivery === 'waiting' && message.recipients !== 0;
+  const sender = message.author ? authorName(message.author) : plain(name);
+  const author = mine ? t.chat.fromMe : t.chat.from(sender);
   const place = { 'data-key': (mine ? 'm' : 't') + message.id, 'data-position': message.position };
-  if (deleted) {
+  if (deleted || hidden) {
     return (
       <div class={mine ? 'row me' : 'row'} {...place}>
         <p class="m gone">
           <span class="vh">{author} </span>
-          {t.chat.deleted}
+          {hidden ? t.group.hidden : t.chat.deleted}
         </p>
       </div>
     );
@@ -35,7 +41,13 @@ export function MessageRow({ message, person, isHighlighted, onSelect, onQuote }
   return (
     <div class={classes} {...place} onContextMenu={(event) => openMenu(event, onSelect)}>
       <div class={isWaiting ? 'm wait' : 'm'}>
-        <span class="vh">{author} </span>
+        {talk.isGroup && !mine ? (
+          <p class="author">
+            <bdi>{sender}</bdi>
+          </p>
+        ) : (
+          <span class="vh">{author} </span>
+        )}
         {replyTo && (
           <button
             type="button"
@@ -44,23 +56,28 @@ export function MessageRow({ message, person, isHighlighted, onSelect, onQuote }
             disabled={replyTo.position === null}
             onClick={() => replyTo.position !== null && onQuote(replyTo.position)}
           >
-            <strong>{replyTo.mine ? t.chat.me : <Name>{person.name}</Name>}</strong>
+            <strong>{replyTo.mine ? t.chat.me : <Name>{replyTo.author ? authorName(replyTo.author) : talk.isGroup ? '' : name}</Name>}</strong>
             <span>{quoteText(replyTo)}</span>
           </button>
         )}
         {files.map((file) => (
-          <FileView key={file.hash} file={file} message={message} contact={person.id} />
+          <FileView key={file.hash} file={file} message={message} talk={talk} />
         ))}
         {text && <TextView text={text} />}
-        <Footer message={message} isWaiting={isWaiting} isOnline={person.online} />
+        <Footer message={message} isWaiting={isWaiting} isOnline={isOnline} />
       </div>
       <IconButton icon="more" class="plain more" label={t.chat.actions} onClick={onSelect} />
       {reactions.length > 0 && (
         <p class="reactions">
-          {reactions.map(({ mine: isMine, reaction }) => {
+          {reactions.map(({ mine: isMine, reaction, author: from }) => {
             const shown = plain(reaction);
+            const label = isMine
+              ? t.chat.myReaction(shown)
+              : from
+                ? t.group.reactionOf(authorName(from), shown)
+                : t.chat.theirReaction(shown);
             return (
-              <span key={String(isMine)} role="img" aria-label={(isMine ? t.chat.myReaction : t.chat.theirReaction)(shown)}>
+              <span key={from?.id ?? String(isMine)} role="img" aria-label={label} title={from ? label : undefined}>
                 {shown}
               </span>
             );
@@ -86,8 +103,9 @@ export const quoteText = (quote: { state: string; text: string; fileName: string
 };
 
 function Footer({ message, isWaiting, isOnline }: { message: Message; isWaiting: boolean; isOnline: boolean }) {
-  const { mine, delivery, edited, sentAt, storedAt } = message;
-  const state = isWaiting ? (isOnline ? t.chat.sending : t.chat.waiting) : t.chat[delivery];
+  const { mine, delivery, edited, sentAt, storedAt, received, recipients } = message;
+  const inGroup = recipients ? t.group.received(received ?? 0, recipients) : t.group.nobodyYet;
+  const state = recipients !== undefined ? inGroup : isWaiting ? (isOnline ? t.chat.sending : t.chat.waiting) : t.chat[delivery];
   return (
     <div class="st">
       {edited && <span>{t.chat.edited}</span>}
@@ -179,10 +197,10 @@ export function useSaveFile() {
   };
 }
 
-function FileView({ file, message, contact }: { file: MessageFile; message: Message; contact: string }) {
+function FileView({ file, message, talk }: { file: MessageFile; message: Message; talk: Talk }) {
   const store = useStore();
   const save = useSaveFile();
-  const received = useValue((state) => state.progress[progressKey(contact, file.hash)]);
+  const received = useValue((state) => state.progress[progressKey(talk.key, file.hash)]);
   const [isBroken, setBroken] = useState(false);
   const [isOpen, setOpen] = useState(false);
   const name = plain(file.name);
@@ -207,7 +225,7 @@ function FileView({ file, message, contact }: { file: MessageFile; message: Mess
     );
   }
 
-  const fetchFile = () => void store.attempt(store.backend.requestFile(contact, message.id, file.hash));
+  const fetchFile = () => void store.attempt(talk.requestFile(message.id, file.hash));
   const isLoading = file.state === 'wanted' && received !== undefined;
   const note = {
     present: null,
@@ -247,26 +265,28 @@ function FileView({ file, message, contact }: { file: MessageFile; message: Mess
 
 interface SheetProps {
   message: Message;
-  person: Person;
+  talk: Talk;
   canChange: boolean;
+  onRecipients?: ((message: Message) => void) | undefined;
   onClose: () => void;
 }
 
-export function MessageSheet({ message, person, canChange, onClose }: SheetProps) {
+export function MessageSheet({ message, talk, canChange, onRecipients, onClose }: SheetProps) {
   const store = useStore();
   const [isRemoving, setRemoving] = useState(false);
   const { backend } = store;
-  const contact = person.id;
+  const { key } = talk;
   const reference = { mine: message.mine, id: message.id };
   const own = message.reactions.find((entry) => entry.mine)?.reaction;
+  const remove = talk.isGroup ? t.group.removeMessage : t.chat.remove;
 
   if (isRemoving) {
     return (
       <Confirm
-        title={t.chat.removeTitle}
-        text={t.chat.removeText}
-        action={t.chat.remove}
-        onConfirm={() => void store.attempt(backend.remove(contact, message.id))}
+        title={talk.isGroup ? t.group.removeMessageTitle : t.chat.removeTitle}
+        text={talk.isGroup ? t.group.removeMessageText : t.chat.removeText}
+        action={remove}
+        onConfirm={() => void store.attempt(talk.remove(message.id))}
         onClose={onClose}
       />
     );
@@ -279,12 +299,13 @@ export function MessageSheet({ message, person, canChange, onClose }: SheetProps
   const reply = () => {
     const { text, position } = message;
     const fileName = message.files[0]?.name ?? null;
-    store.compose(contact, { replyTo: { ...reference, state: 'known', text, fileName, position }, editing: null });
+    const quote = { ...reference, state: 'known' as const, text, fileName, position, author: message.author ?? null };
+    store.compose(key, { replyTo: quote, editing: null });
   };
   const edit = () => {
     // Files that were chosen for a new message would be lost unnoticed.
-    void backend.forgetFiles(store.composition(contact).files.map((file) => file.token)).catch(() => {});
-    store.compose(contact, { ...emptyComposition, text: message.text, editing: reference });
+    void backend.forgetFiles(store.composition(key).files.map((file) => file.token)).catch(() => {});
+    store.compose(key, { ...emptyComposition, text: message.text, editing: reference });
   };
   return (
     <Dialog title={t.chat.actions} onClose={onClose}>
@@ -297,7 +318,7 @@ export function MessageSheet({ message, person, canChange, onClose }: SheetProps
               aria-pressed={reaction === own}
               aria-label={(reaction === own ? t.chat.unreact : t.chat.react)(reaction)}
               onClick={then(
-                () => void store.attempt(backend.react(contact, reference, reaction === own ? null : reaction)),
+                () => void store.attempt(talk.react(reference, reaction === own ? null : reaction)),
               )}
             >
               {reaction}
@@ -322,6 +343,14 @@ export function MessageSheet({ message, person, canChange, onClose }: SheetProps
             </button>
           </li>
         )}
+        {message.mine && message.recipients !== undefined && onRecipients && (
+          <li>
+            <button type="button" onClick={then(() => onRecipients(message))}>
+              <Icon name="people" />
+              {t.group.recipients}
+            </button>
+          </li>
+        )}
         {canChange && message.mine && (
           <>
             <li>
@@ -333,7 +362,7 @@ export function MessageSheet({ message, person, canChange, onClose }: SheetProps
             <li>
               <button type="button" onClick={() => setRemoving(true)}>
                 <Icon name="trash" />
-                {t.chat.remove}
+                {remove}
               </button>
             </li>
           </>

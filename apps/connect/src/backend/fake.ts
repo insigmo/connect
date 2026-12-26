@@ -12,7 +12,9 @@ import {
   type CallRecord,
   type Calls,
   type FailureCode,
+  type Group,
   type Invite,
+  type Member,
   type Message,
   type Network,
   type OutgoingMove,
@@ -140,6 +142,93 @@ let invites: Invite[] = [
   { link: sampleLink('b'), kind: 'permanent', expiresAt: null },
   { link: sampleLink('c'), kind: 'oneTime', expiresAt: now + 30_000 },
 ];
+// Scenes `groups`, `group` and `group-info` show groups; `groups` has an invitation.
+const HIKING = id('3');
+const CHOIR = id('6');
+const VERA = id('9');
+const author = (personId: string, name: string | null) => ({ id: personId, name });
+const member = (personId: string, name: string, more: Partial<Member> = {}): Member => ({
+  ...author(personId, name),
+  mine: false,
+  role: 'member',
+  joined: true,
+  waiting: false,
+  blocked: false,
+  contact: true,
+  split: false,
+  ...more,
+});
+const me = member(id('7'), 'Ира', { mine: true, contact: false, role: 'creator' });
+const inGroup = (from: Member, text: string, at: number, more: Partial<Message> = {}) =>
+  message(from.mine, text, at, {
+    author: author(from.id, from.name),
+    hidden: false,
+    received: from.mine ? 3 : 0,
+    recipients: from.mine ? 5 : 0,
+    delivery: 'delivered',
+    ...more,
+  });
+const timur = member(TIMUR, 'Тимур', { role: 'admin' });
+const marina = member(MARINA, 'Марина');
+const vera = member(VERA, 'Вера', { contact: false });
+const idea = inGroup(vera, 'Может, на озеро в субботу?', today(17, 2));
+let groups: Group[] = scene.startsWith('group')
+  ? [
+      {
+        id: HIKING,
+        name: 'Поход в субботу',
+        standing: 'joined',
+        role: 'creator',
+        invitedBy: [],
+        members: [
+          me,
+          timur,
+          marina,
+          vera,
+          member(GRANDPA, 'Дедушка', { joined: false }),
+          member(id('4'), 'Константин', { contact: false, blocked: true }),
+        ],
+        unread: 2,
+        last: null,
+        addedAt: now - 86_400,
+      },
+      {
+        id: CHOIR,
+        name: 'Хор на Пушкинской',
+        standing: 'invited',
+        role: 'member',
+        invitedBy: [author(MARINA, 'Марина')],
+        members: [member(MARINA, 'Марина', { role: 'creator' }), member(VERA, 'Вера', { contact: false }), { ...me, role: 'member', joined: false }],
+        unread: 0,
+        last: null,
+        addedAt: now,
+      },
+    ]
+  : [];
+const groupMessages: Record<string, Message[]> = {
+  [HIKING]: [
+    inGroup(timur, 'Куда идём?', today(17, 0)),
+    idea,
+    inGroup(me, 'Я за! Электричка в 8:40', today(17, 5), {
+      replyTo: { ...quoteOf(idea), author: author(VERA, 'Вера') },
+      reactions: [
+        { mine: false, reaction: '👍', author: author(TIMUR, 'Тимур') },
+        { mine: false, reaction: '❤️', author: author(MARINA, 'Марина') },
+      ],
+    }),
+    inGroup(member(id('4'), 'Константин'), '', today(17, 6), { hidden: true }),
+    inGroup(marina, '', today(17, 9), { files: [file('Карта.png', 482_130, 'present', 'picture')] }),
+    inGroup(me, 'Беру чай и котелок', today(18, 1), { received: 0, delivery: 'waiting' }),
+  ],
+};
+const findGroup = (group: string) => {
+  const found = groups.find((entry) => entry.id === group);
+  if (!found) throw new BackendError('unknownGroup');
+  return found;
+};
+const inGroupOf = (group: string) => (groupMessages[group] ??= []);
+const groupChanged = (group: string) => emit({ type: 'group', group });
+
 const settings: Settings = {
   id: id('7'),
   name: 'Ира',
@@ -288,7 +377,14 @@ export const backend: Backend = {
       const fileName = last.files[0]?.name ?? null;
       return { ...entry, last: { mine, text, deleted, delivery, fileName, call: past, at: last.storedAt } };
     });
-    return structuredClone({ people: withLast, requests, followed });
+    const groupsWithLast = groups.map((group) => {
+      const last = inGroupOf(group.id).at(-1);
+      if (!last) return group;
+      const { mine, text, deleted, hidden = false, author: from = me } = last;
+      const fileName = last.files[0]?.name ?? null;
+      return { ...group, last: { mine, author: from, text, fileName, deleted, hidden, at: last.storedAt } };
+    });
+    return structuredClone({ people: withLast, requests, followed, groups: groupsWithLast });
   },
   async approveRequest(personId) {
     requests = requests.map((entry) => (entry.id === personId ? { ...entry, approved: true } : entry));
@@ -395,6 +491,110 @@ export const backend: Backend = {
   async markRead(contact) {
     find(contact).unread = 0;
     emit({ type: 'people' });
+  },
+
+  async createGroup(name, members) {
+    if (!name.trim()) throw new BackendError('invalidName');
+    const group = Math.random().toString(16).slice(2).padEnd(64, '0');
+    const invited = members.map((personId) => member(personId, find(personId).name, { joined: false }));
+    groups.push({
+      id: group,
+      name,
+      standing: 'joined',
+      role: 'creator',
+      invitedBy: [],
+      members: [me, ...invited],
+      unread: 0,
+      last: null,
+      addedAt: Math.floor(Date.now() / 1000),
+    });
+    emit({ type: 'groups' });
+    return group;
+  },
+  async addToGroup(group, contact) {
+    findGroup(group).members.push(member(contact, find(contact).name, { joined: false }));
+    groupChanged(group);
+  },
+  async removeFromGroup(group, removed) {
+    const found = findGroup(group);
+    found.members = found.members.filter((entry) => entry.id !== removed);
+    groupChanged(group);
+  },
+  async setGroupAdmin(group, changedMember, admin) {
+    const found = findGroup(group).members.find((entry) => entry.id === changedMember);
+    if (found) found.role = admin ? 'admin' : 'member';
+    groupChanged(group);
+  },
+  async renameGroup(group, name) {
+    findGroup(group).name = name;
+    groupChanged(group);
+  },
+  async joinGroup(group) {
+    findGroup(group).standing = 'joined';
+    emit({ type: 'groups' });
+  },
+  async leaveGroup(group) {
+    const found = findGroup(group);
+    if (found.standing === 'invited') groups = groups.filter((entry) => entry !== found);
+    else Object.assign(found, { standing: 'gone', role: null, members: found.members.filter((entry) => !entry.mine) });
+    emit({ type: 'groups' });
+  },
+  async deleteGroup(group) {
+    groups = groups.filter((entry) => entry.id !== group);
+    emit({ type: 'groups' });
+  },
+  async groupMessages(group, start, limit) {
+    findGroup(group);
+    const all = inGroupOf(group);
+    if (start.from === 'newest') return structuredClone(all.slice(-limit));
+    const isInside = (entry: Message) =>
+      start.from === 'before' ? entry.position < start.position : entry.position > start.position;
+    const part = all.filter(isInside);
+    return structuredClone(start.from === 'before' ? part.slice(-limit) : part.slice(0, limit));
+  },
+  async sendToGroup(group, draft) {
+    const original = inGroupOf(group).find((entry) => entry.id === draft.replyTo?.id);
+    const sent = inGroup(me, draft.text, Math.floor(Date.now() / 1000), {
+      delivery: 'waiting',
+      received: 0,
+      recipients: findGroup(group).members.length - 1,
+      replyTo: original ? { ...quoteOf(original), author: original.author ?? null } : null,
+      files: draft.files.map((token) => file(token, 1_234_567, 'present')),
+    });
+    inGroupOf(group).push(sent);
+    groupChanged(group);
+  },
+  async editInGroup(group, messageId, text) {
+    const found = inGroupOf(group).find((entry) => entry.id === messageId);
+    if (found) Object.assign(found, { text, edited: true });
+    groupChanged(group);
+  },
+  async deleteInGroup(group, messageId) {
+    const found = inGroupOf(group).find((entry) => entry.id === messageId);
+    if (found) Object.assign(found, { text: '', files: [], reactions: [], deleted: true });
+    groupChanged(group);
+  },
+  async reactInGroup(group, messageId, reaction) {
+    const found = inGroupOf(group).find((entry) => entry.id === messageId);
+    if (found) {
+      found.reactions = found.reactions.filter((entry) => !entry.mine);
+      if (reaction) found.reactions.push({ mine: true, reaction, author: author(me.id, me.name) });
+    }
+    groupChanged(group);
+  },
+  async markGroupRead(group) {
+    findGroup(group).unread = 0;
+    emit({ type: 'groups' });
+  },
+  requestGroupFile: async () => {},
+  groupRecipients: async (group) =>
+    findGroup(group)
+      .members.filter((entry) => !entry.mine)
+      .map(({ id: personId, name, joined }, index) => ({ id: personId, name, received: joined && index < 3 })),
+  groupGaps: async (group) => (group === HIKING ? [{ ...author(VERA, 'Вера'), count: 3 }] : []),
+  async setMemberBlocked(personId, blocked) {
+    for (const entry of groups.flatMap((group) => group.members)) if (entry.id === personId) entry.blocked = blocked;
+    emit({ type: 'groups' });
   },
 
   pickFiles: async () => [{ token: 'Смета.xlsx', name: 'Смета.xlsx', size: 1_234_567 }],

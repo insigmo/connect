@@ -24,7 +24,10 @@ use connect_store::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app::moving::{ArrivalDto, MoveDto},
+    app::{
+        groups::GroupDto,
+        moving::{ArrivalDto, MoveDto},
+    },
     error::{Code, Failure},
 };
 
@@ -145,6 +148,18 @@ pub(crate) enum AppEvent {
     },
     Progress {
         contact: String,
+        hash: String,
+        received: u64,
+        size: u64,
+    },
+    /// The list of groups.
+    Groups,
+    /// Messages, members or receipts in one group.
+    Group {
+        group: String,
+    },
+    GroupProgress {
+        group: String,
         hash: String,
         received: u64,
         size: u64,
@@ -489,6 +504,7 @@ pub(crate) struct Overview {
     pub(crate) people: Vec<PersonDto>,
     pub(crate) requests: Vec<RequestDto>,
     pub(crate) followed: Vec<FollowedDto>,
+    pub(crate) groups: Vec<GroupDto>,
 }
 
 impl Overview {
@@ -513,6 +529,7 @@ impl Overview {
         Ok(Self {
             requests,
             followed: followed.into_iter().map(Into::into).collect(),
+            groups: GroupDto::read_all(store)?,
             people: contacts
                 .into_iter()
                 .filter(|contact| contact.state != ContactState::Request)
@@ -690,7 +707,7 @@ fn first_file(message: &Message) -> Option<String> {
     first.map(|file| file.file_name.clone())
 }
 
-fn shortened(text: &str) -> String {
+pub(crate) fn shortened(text: &str) -> String {
     text.chars().take(QUOTE_LEN).collect()
 }
 

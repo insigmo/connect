@@ -4,6 +4,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 pub(crate) mod backup;
+pub(crate) mod groups;
 pub(crate) mod moving;
 
 #[cfg(desktop)]
@@ -82,6 +83,24 @@ macro_rules! handler {
             crate::commands::set_call_muted,
             crate::commands::set_call_camera,
             crate::commands::call_history,
+            crate::commands::groups::create_group,
+            crate::commands::groups::add_to_group,
+            crate::commands::groups::remove_from_group,
+            crate::commands::groups::set_group_admin,
+            crate::commands::groups::rename_group,
+            crate::commands::groups::join_group,
+            crate::commands::groups::leave_group,
+            crate::commands::groups::delete_group,
+            crate::commands::groups::group_messages,
+            crate::commands::groups::send_to_group,
+            crate::commands::groups::edit_in_group,
+            crate::commands::groups::delete_in_group,
+            crate::commands::groups::react_in_group,
+            crate::commands::groups::mark_group_read,
+            crate::commands::groups::request_group_file,
+            crate::commands::groups::group_recipients,
+            crate::commands::groups::group_gaps,
+            crate::commands::groups::set_member_blocked,
             crate::commands::backup::backup,
             crate::commands::backup::new_phrase,
             crate::commands::backup::forget_phrase,
