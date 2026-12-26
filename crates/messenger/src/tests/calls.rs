@@ -309,6 +309,98 @@ async fn both_calling_at_once_become_one_call() {
     );
 }
 
+/// The answer goes to a connection that ends at the same moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_is_given_again() {
+    let (relay, _server) = relay().await;
+    let mut phone = Phone::new(1, "Phone", &relay).await;
+    let rogue = Rogue::new(2, &relay).await;
+    rogue.befriend(&phone).await;
+    let accepted = async |conn: &Connection| {
+        loop {
+            if let Signal::Accept(accept) = hear_signal(conn).await {
+                return accept.number;
+            }
+        }
+    };
+    // The offer is repeated before the old connection is gone, and after that.
+    for (id, is_early) in [(1, true), (2, false)] {
+        let first = rogue.join(&phone).await;
+        signal(&first, &Signal::Offer(offer(id, 1))).await;
+        let incoming = phone.until_phase(CallPhase::Incoming).await;
+        phone.messenger.accept_call(incoming.id, false).unwrap();
+        assert_eq!(accepted(&first).await, 1);
+        if !is_early {
+            first.close();
+        }
+        let second = rogue.join(&phone).await;
+        signal(&second, &Signal::Offer(offer(id, 7))).await;
+        if is_early {
+            sleep(SHORT).await;
+            first.close();
+        }
+        assert_eq!(accepted(&second).await, 7);
+        let state = phone.messenger.current_call().unwrap();
+        assert_eq!((state.id, state.phase), (incoming.id, CallPhase::Active));
+        until("the new media", async || {
+            phone.messenger.call_media(incoming.id).is_some()
+        })
+        .await;
+        signal(&second, &end([id; 16], reason::HUNG_UP)).await;
+        assert_eq!(phone.until_ended().await, CallEnd::HungUpByPeer);
+        second.close();
+        until("the end of the connections", async || {
+            phone.messenger.context.peers.count(&rogue.id()) == 0
+        })
+        .await;
+    }
+}
+
+/// Both connect when their apps start, and one of the two connections is closed. A
+/// call that has begun on it must not end with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_duplicate_connection_does_not_end_a_call() {
+    let (relay, _server) = relay().await;
+    let phone_id = profile_key(1).public();
+    let is_smaller = |seed: &u8| profile_key(*seed).public() < phone_id;
+    let smaller = (2..50).find(is_smaller).unwrap();
+    let larger = (2..50).find(|seed| !is_smaller(seed)).unwrap();
+    let mut phone = Phone::new(1, "Phone", &relay).await;
+    for seed in [larger, smaller] {
+        let rogue = Rogue::new(seed, &relay).await;
+        rogue.befriend(&phone).await;
+        let first = rogue.join(&phone).await;
+        signal(&first, &Signal::Offer(offer(seed, 1))).await;
+        let incoming = phone.until_phase(CallPhase::Incoming).await;
+        phone.messenger.accept_call(incoming.id, false).unwrap();
+        phone.until_phase(CallPhase::Active).await;
+
+        let second = rogue.join(&phone).await;
+        until("the second connection", async || {
+            phone.messenger.context.peers.count(&rogue.id()) == 2
+        })
+        .await;
+        sleep(SHORT).await;
+        let state = phone.messenger.current_call().unwrap();
+        assert_eq!((state.id, state.phase), (incoming.id, CallPhase::Active));
+        let event = text_event("on the new one");
+        tell_event(&second, &event).await;
+        hear_acknowledgement(&second, &event).await;
+
+        phone.messenger.end_call(incoming.id).unwrap();
+        phone.until_ended().await;
+        // The end is told before the connection goes.
+        let is_end = |signal: &Signal| matches!(signal, Signal::End(_));
+        while !is_end(&hear_signal(&first).await) {}
+        if seed == larger {
+            until_closed(&first).await;
+        } else {
+            first.close();
+        }
+        second.close();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn devices_agree_on_a_codec_or_do_without_video() {
     let (relay, _server) = relay().await;

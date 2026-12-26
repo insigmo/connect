@@ -5,6 +5,9 @@
 //! what they think is the duplicate, they could close both connections. So only
 //! the one with the smaller profile id closes: it keeps the newest connection.
 //! The other side uses the newest too and waits for its peer to decide.
+//!
+//! A connection with a call is spared until the call is over: the media cannot move
+//! to another one.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -45,7 +48,8 @@ pub(crate) struct Session {
     pub(crate) is_outdated: Notify,
     /// Whether anything was delivered in either direction.
     pub(crate) has_progress: AtomicBool,
-    /// Whether a call uses this connection. Files give way then.
+    /// Whether a call uses this connection, also while it rings. Files give way
+    /// then, and the connection is not closed as a duplicate.
     pub(crate) is_in_call: watch::Sender<bool>,
     signals: mpsc::Sender<Vec<u8>>,
     signal_queue: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
@@ -178,6 +182,16 @@ impl Peers {
         }
     }
 
+    /// Closes a duplicate that was spared because of a call.
+    pub(crate) fn close_duplicate(&self, session: &Arc<Session>) {
+        // Under the lock, so that it is not the one in use a moment later.
+        let _state = self.state();
+        let is_needed = *session.is_current.borrow() || *session.is_in_call.borrow();
+        if self.own < session.contact && !is_needed {
+            session.conn.close();
+        }
+    }
+
     /// Closes every connection of a contact.
     pub(crate) fn close(&self, contact: &ProfileId) {
         for session in self.state().sessions.get(contact).into_iter().flatten() {
@@ -220,7 +234,7 @@ impl Entry {
         self.session.is_established.store(true, Ordering::Relaxed);
         for other in sessions.iter().filter(|s| !Arc::ptr_eq(s, &self.session)) {
             other.is_current.send_replace(false);
-            if self.peers.own < contact {
+            if self.peers.own < contact && !*other.is_in_call.borrow() {
                 other.conn.close();
             }
         }

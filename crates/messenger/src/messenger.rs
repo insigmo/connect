@@ -814,6 +814,9 @@ impl Messenger {
     /// The media of an active call. One set of devices has to serve them: take
     /// frames and events from it, and feed it with sound for every 20 ms, silence
     /// included. It ends by itself together with the call.
+    ///
+    /// Ask on every [`Event::Call`]: if the connection breaks before anything was
+    /// heard, the same call gets other media.
     #[must_use]
     pub fn call_media(&self, id: CallId) -> Option<Arc<Call>> {
         self.context.calls.media(id)

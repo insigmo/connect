@@ -130,6 +130,15 @@ pub fn run() {
             let options = options.unwrap_or_else(|_| fallback_options());
             let events = handle.clone();
             let report = move |event: AppEvent| {
+                #[cfg(desktop)]
+                if let AppEvent::Call { call } = &event
+                    && call.phase == dto::CallPhaseDto::Incoming
+                    && let Some(window) = events.get_webview_window(WINDOW)
+                {
+                    // The app has no sound of its own yet, so the taskbar has to do.
+                    let attention = Some(tauri::UserAttentionType::Critical);
+                    let _ = window.request_user_attention(attention);
+                }
                 // It fails only while the app is closing.
                 let _ = events.emit(EVENT, event);
             };

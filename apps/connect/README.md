@@ -55,6 +55,15 @@ npm run screens
 npm run e2e
 ```
 
+Calls need a camera, a microphone and codecs, which the app cannot use on any system yet. A program without them says so.
+To try everything around a call, build it with imitated devices, which a release refuses:
+
+```
+cargo build -p connect-app --features tauri/custom-protocol,imitated-calls
+```
+
+`e2e` needs such a program. Real devices are added in `src-tauri/src/calls.rs`.
+
 `screens` takes pictures of all screens with invented people and checks contrast, names and sizes. `e2e` runs two real apps
 with new profiles against a relay on this computer, on Windows only; see the top of `e2e/two-profiles.mjs`.
 

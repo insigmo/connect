@@ -3,12 +3,12 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
 use connect_core::{content_store::ContentHash, identity::ProfileId, invite::Invite};
-use connect_messenger::{CallId, CallPhase, CallState, Draft, Error, Event, Events, Messenger};
+use connect_messenger::{CallState, Draft, Error, Event, Events, Messenger, call::Call};
 use connect_net::{RelayState, Relays};
 use connect_store::{ContactState, MessageRef, Position, Store};
 use tokio::{
@@ -58,8 +58,9 @@ struct State {
     folder: Option<Arc<Folder>>,
     opened_invite: Option<String>,
     last_retry: Option<Instant>,
-    /// The last call whose media were given to the devices.
-    served: Option<CallId>,
+    /// The media that were given to the devices last. One call can have several in a
+    /// row, if its connection broke before anything was heard.
+    served: Weak<Call>,
 }
 
 /// The app without its window.
@@ -93,7 +94,7 @@ impl App {
             folder: None,
             opened_invite: options.invite.take(),
             last_retry: None,
-            served: None,
+            served: Weak::new(),
         };
         Arc::new(Self {
             options,
@@ -262,11 +263,12 @@ impl App {
         let Some(devices) = &self.devices else {
             return;
         };
-        if state.phase == CallPhase::Active
-            && self.state().served.replace(state.id) != Some(state.id)
-            && let Some(media) = messenger.call_media(state.id)
-        {
-            devices.serve(media, state);
+        if let Some(media) = messenger.call_media(state.id) {
+            let media_now = Arc::downgrade(&media);
+            let before = std::mem::replace(&mut self.state().served, media_now.clone());
+            if !before.ptr_eq(&media_now) {
+                devices.serve(media, state);
+            }
         }
         devices.changed(state);
     }

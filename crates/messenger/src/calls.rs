@@ -10,6 +10,9 @@
 //! the offer on the new one, and the other side recognises it by its id. The
 //! media follow a change of the path by themselves, but end with the connection.
 //!
+//! The answer may be lost together with the connection. Then the caller goes on
+//! calling, and the called side answers the repeated offer by itself.
+//!
 //! # Both at once
 //!
 //! If two people call each other at the same time, the offer of the one with the
@@ -39,7 +42,7 @@ use connect_store::{CallOutcome, CallRecord, MessageId, OpenCall, Store, StoreEr
 use tokio::{
     select,
     sync::Notify,
-    time::{Instant, sleep_until},
+    time::{Instant, sleep, sleep_until},
 };
 
 use crate::{
@@ -253,8 +256,10 @@ struct Current {
     session: Option<Arc<Session>>,
     /// Of an incoming call.
     offer: Option<Offer>,
-    /// Accept as soon as there is a connection again. With this camera state.
+    /// Accept as soon as there is a connection again.
     accepted: bool,
+    /// Where the caller has repeated the offer although it was accepted here.
+    repeated_on: Option<Arc<Session>>,
     /// When to give up.
     deadline: Option<Instant>,
     dial_at: Option<Instant>,
@@ -263,6 +268,14 @@ struct Current {
     answered: Option<Instant>,
     /// Datagrams received so far, and when their number last changed.
     heard: (u64, Instant),
+}
+
+impl Current {
+    /// Whether anything of the contact's media has arrived.
+    fn has_heard(&self) -> bool {
+        let media = self.media.as_ref();
+        media.is_some_and(|media| media.stats().datagrams_received > 0)
+    }
 }
 
 #[derive(Default)]
@@ -283,6 +296,9 @@ pub(crate) struct Calls {
 fn end_signal(id: WireId, reason: u8) -> Signal {
     Signal::End(End { id, reason })
 }
+
+/// How long a connection stays after a call has left it, for the last signals.
+const LEAVING: Duration = Duration::from_millis(500);
 
 impl Calls {
     pub(crate) fn new(support: Option<CallSupport>) -> Self {
@@ -360,6 +376,7 @@ impl Context {
             session: None,
             offer: None,
             accepted: false,
+            repeated_on: None,
             deadline: Some(Instant::now() + support.ring_time),
             dial_at: Some(Instant::now()),
             media: None,
@@ -481,8 +498,20 @@ impl Context {
         if !current.session.as_ref().is_some_and(is_used) {
             return;
         }
-        current.session = None;
+        self.use_session(current, None);
         match current.state.phase {
+            CallPhase::Active if current.accepted && !current.has_heard() => {
+                // The answer may never have arrived.
+                if let Some(media) = current.media.take() {
+                    tokio::spawn(async move { media.hang_up().await });
+                }
+                current.answered = None;
+                current.deadline = Some(Instant::now() + RECONNECTING);
+                if let Some(other) = current.repeated_on.take() {
+                    self.use_session(current, Some(other));
+                    self.begin_as_called(&mut state);
+                }
+            }
             CallPhase::Active => return self.finish(&mut state, None, CallEnd::ConnectionLost),
             CallPhase::Incoming => {
                 // The caller repeats the offer when it is back.
@@ -560,7 +589,7 @@ impl Context {
         };
         session.signal(&Signal::Offer(offer.clone()));
         current.offer = Some(offer);
-        current.session = Some(session);
+        self.use_session(current, Some(session));
         current.dial_at = None;
     }
 
@@ -577,8 +606,11 @@ impl Context {
             && current.wire == offer.id
         {
             // Repeated on a new connection.
-            if current.state.phase == CallPhase::Incoming {
-                current.session = Some(session.clone());
+            if current.media.is_some() {
+                current.offer = Some(offer);
+                current.repeated_on = Some(session.clone());
+            } else if current.accepted || current.state.phase == CallPhase::Incoming {
+                self.use_session(current, Some(session.clone()));
                 current.offer = Some(offer);
                 if let Some(support) = &self.calls.support {
                     let limit = support.ring_time + CALLER_IS_LATE;
@@ -629,6 +661,7 @@ impl Context {
 
         let has_video = offer.video && common_codec(support, &offer.codecs).is_some();
         let wire = offer.id;
+        session.set_in_call(true);
         state.current = Some(Current {
             state: CallState {
                 id: CallId(wire),
@@ -654,6 +687,7 @@ impl Context {
             session: Some(session.clone()),
             offer: Some(offer),
             accepted: false,
+            repeated_on: None,
             deadline: Some(Instant::now() + support.ring_time + CALLER_IS_LATE),
             dial_at: None,
             media: None,
@@ -678,7 +712,8 @@ impl Context {
         };
         let own = std::mem::replace(&mut current.wire, offer.id);
         session.signal(&end_signal(own, reason::REPLACED));
-        current.session = Some(session.clone());
+        self.use_session(current, Some(session.clone()));
+        current.accepted = true;
         current.state.peer.camera = offer.video;
         current.offer = Some(offer);
         forget(state, own);
@@ -761,7 +796,7 @@ impl Context {
         let Some(current) = &mut state.current else {
             return false;
         };
-        current.session = Some(session.clone());
+        self.use_session(current, Some(session.clone()));
         let config = media::Config {
             best_video,
             ..media::Config::new(number)
@@ -781,8 +816,27 @@ impl Context {
         current.heard = (0, Instant::now());
         current.deadline = None;
         current.dial_at = None;
-        session.set_in_call(true);
         true
+    }
+
+    /// Moves a call to another connection, or away from all of them.
+    fn use_session(self: &Arc<Self>, current: &mut Current, next: Option<Arc<Session>>) {
+        if let Some(session) = &next {
+            session.set_in_call(true);
+        }
+        let before = std::mem::replace(&mut current.session, next);
+        let is_kept = |old: &Arc<Session>| {
+            let now = current.session.as_ref();
+            now.is_some_and(|now| Arc::ptr_eq(now, old))
+        };
+        if let Some(old) = before.filter(|old| !is_kept(old)) {
+            old.set_in_call(false);
+            let context = self.clone();
+            tokio::spawn(async move {
+                sleep(LEAVING).await;
+                context.peers.close_duplicate(&old);
+            });
+        }
     }
 
     /// Tells everyone that the call has begun.
@@ -813,12 +867,10 @@ impl Context {
             return;
         };
         forget(state, current.wire);
-        if let Some(session) = &current.session {
-            if let Some(reason) = tell {
-                session.signal(&end_signal(current.wire, reason));
-            }
-            session.set_in_call(false);
+        if let (Some(session), Some(reason)) = (&current.session, tell) {
+            session.signal(&end_signal(current.wire, reason));
         }
+        self.use_session(&mut current, None);
         if let Some(media) = current.media.take() {
             tokio::spawn(async move { media.hang_up().await });
         }
@@ -933,6 +985,7 @@ impl Context {
             let (reason, end) = match current.state.phase {
                 CallPhase::Incoming => (reason::TIMEOUT, CallEnd::Missed),
                 CallPhase::Ringing => (reason::TIMEOUT, CallEnd::NoAnswer),
+                CallPhase::Active => (reason::HUNG_UP, CallEnd::ConnectionLost),
                 _ => (reason::TIMEOUT, CallEnd::Unreachable),
             };
             self.finish(&mut state, Some(reason), end);
