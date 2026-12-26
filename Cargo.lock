@@ -1062,6 +1062,7 @@ dependencies = [
 name = "connect-messenger"
 version = "0.1.0"
 dependencies = [
+ "connect-backup",
  "connect-call",
  "connect-core",
  "connect-net",

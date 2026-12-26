@@ -3,6 +3,7 @@ import { fileSize, fingerprint, plain } from '../format';
 import { t } from '../i18n';
 import { useStore, useValue } from '../store';
 import { Choice, Icon } from '../ui';
+import { BackupBox } from './backup';
 import { NameField } from './person';
 
 const MIB = 1024 * 1024;
@@ -46,13 +47,7 @@ export function MePage() {
           <Icon name="next" />
         </button>
 
-        <section class="box warn">
-          <h2>
-            <Icon name="warning" />
-            {t.me.backup}
-          </h2>
-          <p>{t.me.backupText}</p>
-        </section>
+        <BackupBox />
 
         <section class="box">
           <NameField label={t.me.name} name={settings.name} onSave={rename} />

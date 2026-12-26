@@ -4,6 +4,7 @@ import { errorText, t } from '../i18n';
 import { initial } from '../format';
 import { useStore } from '../store';
 import { Icon } from '../ui';
+import { Restore } from './backup';
 
 /** As many letters as fit the smallest limit on names, 128 bytes. */
 export const NAME_LENGTH = 40;
@@ -26,6 +27,7 @@ export function FirstLaunch() {
   const [name, setName] = useState('');
   const [isBusy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [isRestoring, setRestoring] = useState(false);
   const trimmed = name.trim();
 
   const submit = async (event: Event) => {
@@ -41,6 +43,7 @@ export function FirstLaunch() {
     }
   };
 
+  if (isRestoring) return <Restore onBack={() => setRestoring(false)} />;
   return (
     <main class="start">
       <form class="hello" onSubmit={submit}>
@@ -77,11 +80,18 @@ export function FirstLaunch() {
           {isBusy ? t.start.beginning : t.start.begin}
         </button>
         <div class="alt">
-          {[t.start.move, t.start.restore].map((label) => (
-            <button key={label} type="button" disabled>
-              {label} <span>({t.start.notYet})</span>
+          <button type="button" disabled>
+            {t.start.move} <span>({t.start.notYet})</span>
+          </button>
+          {store.backend.isPhone() ? (
+            <button type="button" disabled>
+              {t.start.restore} <span>({t.start.notYet})</span>
             </button>
-          ))}
+          ) : (
+            <button type="button" disabled={isBusy} onClick={() => setRestoring(true)}>
+              {t.start.restore}
+            </button>
+          )}
         </div>
       </form>
     </main>

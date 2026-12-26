@@ -289,6 +289,7 @@ impl Repository {
             profile: Zeroizing::new(*profile),
             generation,
             sequence,
+            previous: previous.map(|previous| previous.content),
             stored: stored.collect(),
             summary: Summary::default(),
         })
@@ -443,12 +444,19 @@ pub struct Writer<'a> {
     generation: u64,
     /// Number of the newest backup so far.
     sequence: Option<u64>,
+    previous: Option<Content>,
     /// Sizes of the stored objects.
     stored: HashMap<String, u64>,
     summary: Summary,
 }
 
 impl Writer<'_> {
+    /// The newest backup so far, if there is one that can be read.
+    #[must_use]
+    pub fn previous(&self) -> Option<&Content> {
+        self.previous.as_ref()
+    }
+
     /// Whether every part of the blob is stored already, as far as names and
     /// sizes tell.
     #[must_use]

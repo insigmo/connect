@@ -163,6 +163,11 @@ pub(crate) enum AppEvent {
     Call {
         call: CallDto,
     },
+    /// Bytes written or read.
+    BackupProgress {
+        done: u64,
+        total: u64,
+    },
 }
 
 /// What calls can do on this device.

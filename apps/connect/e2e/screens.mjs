@@ -28,10 +28,18 @@ const rowMenu = async (page) => {
   await row.getByRole('button', { name: 'Действия с сообщением' }).click();
 };
 
-/** Name, scene and the way to the screen. */
+/** Name, scene, the way to the screen, and the only size if phones do not have it. */
 const screens = [
   ['start', 'new', async (page) => page.getByRole('textbox').fill('Ира')],
   ['start-empty', 'new'],
+  ['restore', 'new', open('Восстановить по фразе'), 'wide'],
+  ['restore-found', 'new', async (page) => {
+    await open('Восстановить по фразе')(page);
+    await open('Выбрать папку с копией')(page);
+    await page.getByRole('textbox').fill('legal winner thank');
+    await open('Найти копию')(page);
+    await page.getByRole('button', { name: 'Восстановить', exact: true }).waitFor();
+  }, 'wide'],
   ['failed', 'failed'],
   ['people', 'people'],
   ['people-empty', 'empty'],
@@ -109,11 +117,25 @@ const screens = [
     await open('Марина')(page);
   }],
   ['me', 'people', tab('Я')],
+  ['backup', 'backup', tab('Я')],
+  ['backup-phrase', 'people', async (page) => {
+    await tab('Я')(page);
+    await open('Создать фразу восстановления')(page);
+    await open('Показать фразу')(page);
+    await page.locator('.phrase').waitFor();
+  }],
+  ['backup-repeat', 'people', async (page) => {
+    await tab('Я')(page);
+    await open('Создать фразу восстановления')(page);
+    await open('Показать фразу')(page);
+    await open('Фраза записана')(page);
+  }],
 ];
 
 const sizes = { narrow: { width: 375, height: 760 }, wide: { width: 1280, height: 800 } };
 const problems = [];
 let count = 0;
+let planned = 0;
 
 async function take(size, colorScheme) {
   const context = await browser.newContext({ viewport: sizes[size], colorScheme, reducedMotion: 'reduce', locale: 'ru' });
@@ -122,7 +144,9 @@ async function take(size, colorScheme) {
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(`${size}: ${message.text()}`);
   });
-  for (const [name, scene, go] of screens) {
+  for (const [name, scene, go, only] of screens) {
+    if (only && only !== size) continue;
+    planned += 1;
     const file = `${name}-${size}-${colorScheme}`;
     try {
       await page.goto(`http://127.0.0.1:5199/?scene=${scene}`);
@@ -146,6 +170,6 @@ try {
   await browser.close();
   await server.close();
 }
-console.log(`${count} of ${screens.length * 4} pictures in ${folder}`);
+console.log(`${count} of ${planned} pictures in ${folder}`);
 for (const problem of new Set(problems)) console.log(`- ${problem}`);
 process.exitCode = problems.length > 0 ? 1 : 0;

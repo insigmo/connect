@@ -54,6 +54,8 @@ pub(crate) struct Context {
     /// learn that this device is online.
     pub(crate) greetings: Mutex<HashSet<ProfileId>>,
     pub(crate) is_locked: watch::Sender<bool>,
+    /// Held while a backup is written.
+    pub(crate) backing_up: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Context {

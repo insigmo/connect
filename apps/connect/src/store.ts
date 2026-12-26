@@ -65,6 +65,9 @@ export interface State {
   call: Call | null;
   /** The user looks at something else during the call. */
   isCallHidden: boolean;
+  isBackingUp: boolean;
+  /** Bytes of the backup that is being written or restored. */
+  backupProgress: { done: number; total: number } | null;
 }
 
 /** How long the end of a call is shown, in milliseconds. */
@@ -98,6 +101,8 @@ export class Store {
     calls: 'unavailable',
     call: null,
     isCallHidden: false,
+    isBackingUp: false,
+    backupProgress: null,
   };
 
   readonly #subscribers = new Set<() => void>();
@@ -198,6 +203,9 @@ export class Store {
       case 'call':
         this.#showCall(event.call);
         break;
+      case 'backupProgress':
+        this.set({ backupProgress: { done: event.done, total: event.total } });
+        break;
       case 'filesDropped': {
         const page = this.state.pages.at(-1);
         if (page?.kind === 'chat') this.addFiles(page.contact, event.files);
@@ -224,6 +232,14 @@ export class Store {
   async startCall(contact: string, video: boolean) {
     if (this.state.calls === 'unavailable') this.toast(t.calls.unavailable);
     else await this.attempt(this.backend.startCall(contact, video));
+  }
+
+  /** It goes on while the user looks at something else. */
+  async backUp() {
+    if (this.state.isBackingUp) return;
+    this.set({ isBackingUp: true, backupProgress: null });
+    if (await this.attempt(this.backend.backUp())) this.toast(t.backup.done);
+    this.set({ isBackingUp: false });
   }
 
   /** Goes back to the messages during a call. Before an answer it stays. */

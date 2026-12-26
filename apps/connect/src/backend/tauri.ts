@@ -63,6 +63,16 @@ export const backend: Backend = {
   setCallCamera: (id, camera) => call('set_call_camera', { id, camera }),
   callHistory: (before) => call('call_history', { before }),
 
+  backup: () => call('backup'),
+  newPhrase: () => call('new_phrase'),
+  forgetPhrase: () => call('forget_phrase'),
+  confirmPhrase: (words) => call('confirm_phrase', { words }),
+  chooseBackupFolder: () => call('choose_backup_folder'),
+  backUp: () => call('back_up'),
+  chooseRestoreFolder: () => call('choose_restore_folder'),
+  findBackup: (phrase) => call('find_backup', { phrase }),
+  restoreBackup: (withoutDamaged) => call('restore_backup', { withoutDamaged }),
+
   settings: () => call('settings'),
   setName: (name) => call('set_name', { name }),
   setDownloadLimit: (bytes) => call('set_download_limit', { bytes }),

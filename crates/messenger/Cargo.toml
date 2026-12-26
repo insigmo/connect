@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+connect-backup = { path = "../backup" }
 connect-call = { path = "../call" }
 connect-core = { path = "../core" }
 connect-net = { path = "../net" }

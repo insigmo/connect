@@ -3,6 +3,8 @@
 // Tauri hands over every argument by value.
 #![allow(clippy::needless_pass_by_value)]
 
+pub(crate) mod backup;
+
 #[cfg(desktop)]
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -79,6 +81,15 @@ macro_rules! handler {
             crate::commands::set_call_muted,
             crate::commands::set_call_camera,
             crate::commands::call_history,
+            crate::commands::backup::backup,
+            crate::commands::backup::new_phrase,
+            crate::commands::backup::forget_phrase,
+            crate::commands::backup::confirm_phrase,
+            crate::commands::backup::choose_backup_folder,
+            crate::commands::backup::back_up,
+            crate::commands::backup::choose_restore_folder,
+            crate::commands::backup::find_backup,
+            crate::commands::backup::restore_backup,
             #[cfg(debug_assertions)]
             crate::commands::test_path,
         ]
