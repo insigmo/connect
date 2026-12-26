@@ -140,7 +140,7 @@ CREATE TABLE open_call (
 ) STRICT;
 ";
 
-fn version(conn: &Connection) -> Result<i64, StoreError> {
+pub(crate) fn version(conn: &Connection) -> Result<i64, StoreError> {
     Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
 }
 
@@ -159,6 +159,19 @@ pub(crate) fn check_version(conn: &Connection) -> Result<(), StoreError> {
 /// Brings the database to the newest version.
 pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     run(conn, MIGRATIONS)
+}
+
+/// Brings an empty database to an older version, whose rows are about to be added.
+pub(crate) fn create_version(conn: &mut Connection, version: i64) -> Result<(), StoreError> {
+    let supported = version_after(MIGRATIONS.len());
+    if version > supported {
+        return Err(StoreError::NewerVersion {
+            found: version,
+            supported,
+        });
+    }
+    let steps = usize::try_from(version).map_err(|_| StoreError::Damaged)?;
+    run(conn, &MIGRATIONS[..steps])
 }
 
 /// Runs the missing steps, each in its own transaction.

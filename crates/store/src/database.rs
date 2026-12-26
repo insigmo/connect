@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 
 use crate::{StoreError, schema};
 
-const OWNER: &str = "owner";
+pub(crate) const OWNER: &str = "owner";
 
 /// The name under which `SQLCipher` knows AWS-LC.
 const CIPHER_PROVIDER: &str = "aws-lc";
@@ -84,24 +84,21 @@ impl Store {
     /// log that lost its database, is there. Returns other errors if the files
     /// cannot be written.
     pub fn create(path: &Path, key: &DatabaseKey, owner: ProfileId) -> Result<Self, StoreError> {
-        if path.try_exists()? || with_suffix(path, "-wal").try_exists()? {
-            return Err(StoreError::AlreadyExists);
-        }
-        // Leftovers of an interrupted attempt. They were never in use.
+        Self::create_with(path, key, owner, schema::migrate)
+    }
+
+    /// Like [`create`](Self::create), with tables and content that `fill` makes.
+    pub(crate) fn create_with<E: From<StoreError>>(
+        path: &Path,
+        key: &DatabaseKey,
+        owner: ProfileId,
+        fill: impl FnOnce(&mut Connection) -> Result<(), E>,
+    ) -> Result<Self, E> {
         let unfinished = with_suffix(path, ".new");
-        remove_if_exists(&with_suffix(&unfinished, "-journal"))?;
-        remove_if_exists(&unfinished)?;
-
-        let mut conn = connect(&unfinished, key, OpenFlags::SQLITE_OPEN_CREATE)?;
-        configure(&conn)?;
-        schema::migrate(&mut conn)?;
-        set_meta(&conn, OWNER, owner.as_bytes())?;
-        conn.close().map_err(|(_, error)| error)?;
-
-        fs::write(key_check_path(path), key.check_value())?;
-        fs::rename(&unfinished, path)?;
-        sync_parent(path)?;
-        Self::open(path, key, owner)
+        let mut conn = begin(path, &unfinished, key)?;
+        fill(&mut conn)?;
+        finish(conn, path, &unfinished, key, owner)?;
+        Ok(Self::open(path, key, owner)?)
     }
 
     /// Opens the existing database of the profile `owner` and brings it to the
@@ -186,6 +183,33 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
+}
+
+/// Makes an empty database at `unfinished`, which gets the name `path` later.
+fn begin(path: &Path, unfinished: &Path, key: &DatabaseKey) -> Result<Connection, StoreError> {
+    if path.try_exists()? || with_suffix(path, "-wal").try_exists()? {
+        return Err(StoreError::AlreadyExists);
+    }
+    // Leftovers of an interrupted attempt. They were never in use.
+    remove_if_exists(&with_suffix(unfinished, "-journal"))?;
+    remove_if_exists(unfinished)?;
+    let conn = connect(unfinished, key, OpenFlags::SQLITE_OPEN_CREATE)?;
+    configure(&conn)?;
+    Ok(conn)
+}
+
+fn finish(
+    conn: Connection,
+    path: &Path,
+    unfinished: &Path,
+    key: &DatabaseKey,
+    owner: ProfileId,
+) -> Result<(), StoreError> {
+    set_meta(&conn, OWNER, owner.as_bytes())?;
+    conn.close().map_err(|(_, error)| error)?;
+    fs::write(key_check_path(path), key.check_value())?;
+    fs::rename(unfinished, path)?;
+    Ok(sync_parent(path)?)
 }
 
 impl fmt::Debug for Store {

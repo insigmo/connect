@@ -3,6 +3,7 @@
 mod calls;
 mod contacts;
 mod conversation;
+mod copy;
 mod crash;
 mod files;
 mod queue;

@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Keeps the names apart from those that this crate uses itself.
-const PREFIX: &str = "setting/";
+pub(crate) const PREFIX: &str = "setting/";
 
 impl Store {
     /// A value stored by [`set_setting`](Self::set_setting), or nothing.

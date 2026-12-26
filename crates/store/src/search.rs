@@ -69,6 +69,11 @@ pub(crate) fn create_index(tx: &Transaction<'_>) -> Result<(), StoreError> {
              DELETE FROM message_search WHERE rowid = old.id;
          END;",
     )?;
+    index_all(tx)
+}
+
+/// Fills the empty index.
+pub(crate) fn index_all(tx: &Transaction<'_>) -> Result<(), StoreError> {
     let messages: Vec<i64> = tx
         .prepare("SELECT id FROM messages WHERE position IS NOT NULL AND deleted = 0")?
         .query_map([], |row| row.get(0))?
