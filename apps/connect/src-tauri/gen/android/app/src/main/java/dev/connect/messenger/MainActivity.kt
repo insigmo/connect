@@ -59,6 +59,9 @@ class MainActivity : TauriActivity() {
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     showTheme()
+    // A theme that was chosen in the app reaches the activity but not its views,
+    // and the page would still see the old one when it asks for the theme.
+    webView?.dispatchConfigurationChanged(resources.configuration)
   }
 
   /**
