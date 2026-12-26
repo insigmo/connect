@@ -117,6 +117,12 @@ export class Person {
     await this.message(text).waitFor();
   }
 
+  /** The interface shows no ids, so this one comes from the app. */
+  async contactId(name) {
+    const overview = await this.page.evaluate(() => window.__TAURI_INTERNALS__.invoke('overview'));
+    return overview.people.find((person) => person.name === name)?.id;
+  }
+
   message(text) {
     return this.page.locator('.row', { hasText: text }).last();
   }

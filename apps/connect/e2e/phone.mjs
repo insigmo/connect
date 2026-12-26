@@ -110,6 +110,10 @@ class Phone extends Person {
     this.checkErrors();
     await this.browser?.close();
     this.browser = undefined;
+    this.closePort();
+  }
+
+  closePort() {
     if (this.port) adb(['forward', '--remove', `tcp:${this.port}`]);
     this.port = undefined;
   }
@@ -133,11 +137,6 @@ class Phone extends Person {
 
   async path(id) {
     return this.page.evaluate((contact) => window.__TAURI_INTERNALS__.invoke('test_path', { id: contact }), id);
-  }
-
-  async contactId(name) {
-    const overview = await this.page.evaluate(() => window.__TAURI_INTERNALS__.invoke('overview'));
-    return overview.people.find((person) => person.name === name)?.id;
   }
 }
 
@@ -307,6 +306,7 @@ async function run() {
     await stopAll();
     computer.deleteKeys();
     try {
+      phone.closePort();
       shell(`am force-stop ${app}`);
       // Removes the profile, its keys and the test settings.
       shell(`pm clear ${app}`);
