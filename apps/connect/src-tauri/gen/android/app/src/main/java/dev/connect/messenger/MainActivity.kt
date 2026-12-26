@@ -34,8 +34,20 @@ class MainActivity : TauriActivity() {
 
   override fun onStart() {
     super.onStart()
-    // The one that was added last is asked first, and Tauri adds its own while
-    // the plugins are loaded.
+    askBackFirst()
+  }
+
+  /** Also called for the first page, and by then all plugins are loaded. */
+  override fun onWebViewHistoryChanged(webView: WebView) {
+    super.onWebViewHistoryChanged(webView)
+    askBackFirst()
+  }
+
+  /**
+   * The callback that was added last is asked first. Tauri adds its own with the
+   * plugins, and that one knows the history of the page but not its dialogs.
+   */
+  private fun askBackFirst() {
     back.remove()
     onBackPressedDispatcher.addCallback(this, back)
   }

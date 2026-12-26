@@ -83,6 +83,32 @@ class Phone extends Person {
     }
   }
 
+  /**
+   * The webview of a phone takes a picture when it draws the next frame, and a
+   * page where nothing moves has none. So one invisible point changes meanwhile.
+   */
+  async shoot(name) {
+    await this.page.evaluate(() => {
+      const point = document.body.appendChild(document.createElement('i'));
+      point.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:.01;background:#777';
+      let isOdd = false;
+      const change = () => {
+        point.style.width = (isOdd = !isOdd) ? '2px' : '1px';
+        window.testFrames = requestAnimationFrame(change);
+      };
+      window.testPoint = point;
+      change();
+    });
+    try {
+      await super.shoot(name);
+    } finally {
+      await this.page.evaluate(() => {
+        cancelAnimationFrame(window.testFrames);
+        window.testPoint.remove();
+      });
+    }
+  }
+
   /** Whether our app is on the screen. Asks for nothing about other apps. */
   isInFront() {
     return shell(`dumpsys activity activities | grep -c 'ResumedActivity.*${app}/' || true`).trim() !== '0';
@@ -121,6 +147,17 @@ class Phone extends Person {
   press(key) {
     if (!this.isInFront()) fail('another app is in front');
     shell(`input keyevent ${key}`);
+  }
+
+  hasKeyboard() {
+    return shell("dumpsys input_method | grep -c 'mInputShown=true' || true").trim() !== '0';
+  }
+
+  /** The first press of the back button belongs to an open keyboard. */
+  async closeKeyboard() {
+    if (!this.hasKeyboard()) return;
+    this.press('KEYCODE_BACK');
+    await until('the closed keyboard', () => !this.hasKeyboard());
   }
 
   async kill() {
@@ -220,8 +257,10 @@ async function run() {
     step(`the way between them: ${path}`);
 
     // To the background with the button of the phone, and back.
+    await phone.closeKeyboard();
+    await phone.page.getByRole('textbox', { name: 'Сообщение' }).waitFor();
     phone.press('KEYCODE_BACK');
-    await phone.page.getByRole('heading', { name: 'Люди' }).waitFor();
+    await phone.page.getByRole('textbox', { name: 'Сообщение' }).waitFor({ state: 'detached' });
     if (!phone.isInFront()) fail('the first press left the app');
     const pid = phone.pid();
     phone.press('KEYCODE_BACK');
@@ -279,6 +318,7 @@ async function run() {
     await until('the picture on the phone', () => own.evaluate((image) => image.complete && image.naturalWidth > 0));
     step('a picture from the phone, twice: one copy on each side');
 
+    await phone.closeKeyboard();
     await phone.picture('chat');
     await own.click();
     await phone.page.locator('dialog[open]').waitFor();
@@ -304,14 +344,22 @@ async function run() {
     step('done');
   } finally {
     await stopAll();
-    computer.deleteKeys();
-    try {
-      phone.closePort();
-      shell(`am force-stop ${app}`);
+    // adb does not remove a port while a connection uses it.
+    await phone.browser?.close().catch(() => {});
+    const last = [
+      () => computer.deleteKeys(),
+      () => shell(`am force-stop ${app}`),
       // Removes the profile, its keys and the test settings.
-      shell(`pm clear ${app}`);
-    } finally {
-      adb(['reverse', '--remove', `tcp:${port}`]);
+      () => shell(`pm clear ${app}`),
+      () => phone.closePort(),
+      () => adb(['reverse', '--remove', `tcp:${port}`]),
+    ];
+    for (const clean of last) {
+      try {
+        clean();
+      } catch (error) {
+        console.error(`not cleaned up: ${error.message}`);
+      }
     }
   }
 }

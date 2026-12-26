@@ -133,11 +133,15 @@ export class Person {
     return (await this.page.locator('.url').textContent()).trim();
   }
 
+  async shoot(name) {
+    await this.page.screenshot({ path: join(this.pictures, `${name}.png`) });
+  }
+
   /** A picture in both themes, and the checks that a picture does not show. */
   async picture(name) {
     for (const colorScheme of ['light', 'dark']) {
       await this.page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-      await this.page.screenshot({ path: join(this.pictures, `${name}-${colorScheme}.png`) });
+      await this.shoot(`${name}-${colorScheme}`);
       const problems = await this.page.evaluate(checkPage);
       if (problems.length > 0) fail(`${name}, ${colorScheme}: ${problems.join('; ')}`);
     }
