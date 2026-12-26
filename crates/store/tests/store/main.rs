@@ -1,5 +1,6 @@
 //! Behaviour of the encrypted store, through its public API.
 
+mod calls;
 mod contacts;
 mod conversation;
 mod crash;

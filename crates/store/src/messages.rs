@@ -6,8 +6,8 @@ use connect_core::{content_store::ContentHash, identity::ProfileId};
 use rusqlite::{Connection, Row, params};
 
 use crate::{
-    Attachment, Change, Event, FileState, InvalidContent, MAX_READ_MESSAGES, MessageContent,
-    MessageId, MessageRef, Store, StoreError,
+    Attachment, CallRecord, Change, Event, FileState, InvalidContent, MAX_READ_MESSAGES,
+    MessageContent, MessageId, MessageRef, Store, StoreError,
     contacts::{ContactState, approved_contact, find_contact},
     database::{array_from_db, time_from_db, time_to_db},
     event::{Redacted, validate},
@@ -118,6 +118,10 @@ pub struct Message {
     /// Whether each file in `content.attachments` is on this device, in the
     /// same order.
     pub file_states: Vec<FileState>,
+    /// Set if this is a call and not a message. The author is who called, and the
+    /// content is empty. A call can only be read: nobody can answer, change or
+    /// delete it.
+    pub call: Option<CallRecord>,
 }
 
 /// Which part of a conversation to read.
@@ -181,6 +185,7 @@ pub enum Rejection {
 /// a reaction arrived first.
 struct Slot {
     id: i64,
+    is_call: bool,
     arrived: bool,
     deleted: bool,
     revision: u32,
@@ -345,17 +350,20 @@ impl Store {
     ) -> Result<usize, StoreError> {
         let tx = self.transaction()?;
         let (contact_id, state) = find_contact(&tx, contact)?.ok_or(StoreError::UnknownContact)?;
+        // The contact knows no ids of calls, and that a call was seen is nobody
+        // else's business.
         let unread: Vec<MessageId> = tx
             .prepare_cached(
                 "SELECT message_id FROM messages
                  WHERE contact = ?1 AND outgoing = 0 AND status < 2 AND position <= ?2
+                   AND call IS NULL
                  ORDER BY position",
             )?
             .query_map(params![contact_id, through.0], |row| {
                 row.get(0).map(MessageId::from_bytes)
             })?
             .collect::<Result<_, _>>()?;
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE messages SET status = 2
              WHERE contact = ?1 AND outgoing = 0 AND status < 2 AND position <= ?2",
             params![contact_id, through.0],
@@ -369,7 +377,7 @@ impl Store {
             }
         }
         tx.commit()?;
-        Ok(unread.len())
+        Ok(changed)
     }
 
     /// Stores an event that `from` sent. The caller must know from the
@@ -499,7 +507,7 @@ impl Store {
             "SELECT messages.id, contacts.profile, messages.outgoing, messages.message_id,
                     messages.position, messages.text, messages.reply_outgoing, messages.reply_id,
                     messages.sent_at, messages.stored_at, messages.revision, messages.deleted,
-                    messages.status
+                    messages.status, messages.call, messages.call_video, messages.call_duration
              FROM messages JOIN contacts ON contacts.id = messages.contact {rest}"
         ))?;
         let mut rows = statement.query(params)?;
@@ -554,6 +562,7 @@ impl Store {
             status: MessageStatus::from_db(row.get(12)?)?,
             reactions,
             file_states,
+            call: CallRecord::from_db(row.get(13)?, row.get(14)?, row.get(15)?)?,
         })
     }
 }
@@ -578,7 +587,12 @@ fn apply(
         if target.author != *from {
             return Ok(Err(Rejection::NotAuthor));
         }
-        create_slot(conn, contact_id, false, target.id).map(Ok)
+        let slot = create_slot(conn, contact_id, false, target.id)?;
+        Ok(if slot.is_call {
+            Err(Rejection::UnknownMessage)
+        } else {
+            Ok(slot)
+        })
     };
     let applied = match &event.change {
         Change::Message { id, content } => {
@@ -620,12 +634,12 @@ fn apply(
             reaction,
         } => {
             let slot = if target.author == *owner {
-                match find_slot(conn, contact_id, true, target.id)? {
-                    Some(slot) => slot,
-                    None => return Ok(Err(Rejection::UnknownMessage)),
-                }
+                find_slot(conn, contact_id, true, target.id)?
             } else {
-                create_slot(conn, contact_id, false, target.id)?
+                Some(create_slot(conn, contact_id, false, target.id)?)
+            };
+            let Some(slot) = slot.filter(|slot| !slot.is_call) else {
+                return Ok(Err(Rejection::UnknownMessage));
             };
             apply_reaction(conn, &slot, false, *revision, reaction.as_deref())?
         }
@@ -651,7 +665,7 @@ fn find_slot(
     id: MessageId,
 ) -> Result<Option<Slot>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, position IS NOT NULL, deleted, revision FROM messages
+        "SELECT id, position IS NOT NULL, deleted, revision, call IS NOT NULL FROM messages
          WHERE contact = ?1 AND outgoing = ?2 AND message_id = ?3",
     )?;
     let mut rows = statement.query(params![contact_id, outgoing, id.as_bytes()])?;
@@ -662,6 +676,7 @@ fn find_slot(
                 arrived: row.get(1)?,
                 deleted: row.get(2)?,
                 revision: row.get(3)?,
+                is_call: row.get(4)?,
             })
         })
         .transpose()
@@ -694,7 +709,7 @@ fn visible_message(
         return Err(StoreError::UnknownMessage);
     }
     find_slot(conn, contact_id, target.author == *owner, target.id)?
-        .filter(|slot| slot.arrived)
+        .filter(|slot| slot.arrived && !slot.is_call)
         .ok_or(StoreError::UnknownMessage)
 }
 

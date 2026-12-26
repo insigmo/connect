@@ -14,6 +14,7 @@ const MIGRATIONS: &[Migration] = &[
     |tx| Ok(tx.execute_batch(VERSION_1)?),
     search::create_index,
     |tx| Ok(tx.execute_batch(VERSION_3)?),
+    |tx| Ok(tx.execute_batch(VERSION_4)?),
 ];
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
@@ -121,6 +122,22 @@ CREATE TABLE followed_invites (
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
+";
+
+/// `messages.call` is a `CallOutcome` for a call and nothing for a message.
+const VERSION_4: &str = "
+ALTER TABLE messages ADD COLUMN call INTEGER;
+ALTER TABLE messages ADD COLUMN call_video INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN call_duration INTEGER;
+CREATE INDEX calls_by_position ON messages (position) WHERE call IS NOT NULL;
+
+CREATE TABLE open_call (
+    contact INTEGER NOT NULL REFERENCES contacts ON DELETE CASCADE,
+    outgoing INTEGER NOT NULL,
+    video INTEGER NOT NULL,
+    answered INTEGER NOT NULL,
+    started_at INTEGER NOT NULL
+) STRICT;
 ";
 
 fn version(conn: &Connection) -> Result<i64, StoreError> {
