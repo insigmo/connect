@@ -25,8 +25,9 @@ use tokio::{net::UdpSocket, time::timeout};
 
 use crate::{
     ALPN, BindError, CloseReason, Config, ConnectError, Connection, DatagramError, DeviceKey,
-    Endpoint, InvalidAddress, MAX_ADDRESS_TEXT_LEN, MAX_MESSAGE_LEN, MessageError, PathKind, Paths,
-    PeerAddress, Rates, RelayState, RelayUrl, Relays, connection::write_frame, key,
+    Endpoint, InvalidAddress, MAX_ADDRESS_TEXT_LEN, MAX_MESSAGE_LEN, MAX_SIGNAL_LEN, MessageError,
+    PathKind, Paths, PeerAddress, Rates, RelayState, RelayUrl, Relays, connection::write_frame,
+    key,
 };
 
 const SOON: Duration = Duration::from_secs(10);
@@ -178,6 +179,47 @@ async fn messages_arrive_complete_and_in_order() {
 }
 
 #[tokio::test]
+async fn signals_overtake_messages() {
+    let (a, _) = start_direct().await;
+    let (b, _) = start_direct().await;
+    let (at_a, at_b) = connect_pair(&a, &b).await;
+
+    // A message that never ends holds up only the other messages.
+    let mut stream = at_a.inner.open_uni().await.unwrap();
+    stream.write_all(&[0, 0, 0, 9, 1, 2]).await.unwrap();
+    at_a.send_message(b"behind it").await.unwrap();
+    let signals: Vec<Vec<u8>> = (0..50u8).map(|n| vec![n; 20]).collect();
+    let send = async {
+        for signal in &signals {
+            at_a.send_signal(signal).await.unwrap();
+        }
+    };
+    let receive = async {
+        for signal in &signals {
+            assert_eq!(&at_b.recv_signal().await.unwrap(), signal);
+        }
+    };
+    timeout(SOON, async { tokio::join!(send, receive) })
+        .await
+        .unwrap();
+    at_b.send_signal(b"back").await.unwrap();
+    assert_eq!(at_a.recv_signal().await.unwrap(), b"back");
+
+    let max = MAX_SIGNAL_LEN;
+    let large = vec![0; max + 1];
+    let refused = Err(MessageError::TooLarge { max });
+    assert_eq!(at_a.send_signal(&large).await, refused);
+    let (mut stream, _) = at_a.inner.open_bi().await.unwrap();
+    stream.write_all(&u32::MAX.to_be_bytes()).await.unwrap();
+    let refused = Err(MessageError::TooLarge { max });
+    assert_eq!(at_b.recv_signal().await, refused);
+    at_a.send_signal(b"still works").await.unwrap();
+    assert_eq!(at_b.recv_signal().await.unwrap(), b"still works");
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
 async fn a_bad_message_does_not_break_the_connection() {
     let (a, _) = start_direct().await;
     let (b, _) = start_direct().await;
@@ -248,6 +290,7 @@ async fn a_call_controls_the_rate_and_gives_messages_the_smaller_one() {
         alone: ALONE,
         shared: SHARED,
         messages: 1_000_000,
+        files: 0,
     };
     let (a, _) = start_direct().await;
     let (b, _) = start_direct().await;

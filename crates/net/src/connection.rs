@@ -31,6 +31,12 @@ pub(crate) const DATAGRAM_BUFFER: usize = 256 * 1024;
 /// Messages a peer may have in flight at the same time.
 const MAX_MESSAGE_STREAMS: u32 = 16;
 
+/// Largest signal, in bytes.
+pub const MAX_SIGNAL_LEN: usize = 1024;
+
+/// Signals a peer may have in flight at the same time.
+const MAX_SIGNAL_STREAMS: u32 = 8;
+
 pub(crate) const CLOSE_DONE: VarInt = VarInt::from_u32(0);
 pub(crate) const CLOSE_REFUSED: VarInt = VarInt::from_u32(1);
 const STOP_TOO_LARGE: VarInt = VarInt::from_u32(1);
@@ -222,6 +228,7 @@ impl Connection {
         media: Arc<Shared>,
     ) -> Self {
         inner.set_max_concurrent_uni_streams(VarInt::from_u32(MAX_MESSAGE_STREAMS));
+        inner.set_max_concurrent_bi_streams(VarInt::from_u32(MAX_SIGNAL_STREAMS));
         Self {
             inner,
             record,
@@ -253,8 +260,8 @@ impl Connection {
     ///
     /// Returns when the message is queued, which is no proof of delivery:
     /// closing the connection right after discards it. Waits while the peer has
-    /// too many unread messages, and during a call for its turn. If the call is cancelled, the peer drops the
-    /// partial message.
+    /// too many unread messages, and during a call for its turn. If the caller
+    /// stops waiting, the peer drops the partial message.
     ///
     /// # Errors
     ///
@@ -296,6 +303,54 @@ impl Connection {
     pub async fn recv_message(&self) -> Result<Vec<u8>, MessageError> {
         let mut stream = self.inner.accept_uni().await?;
         read_frame(&mut stream, MAX_MESSAGE_LEN).await
+    }
+
+    /// Waits until `len` bytes of a file may be sent, and counts them as sent.
+    ///
+    /// Without a call that is at once. During one, files get only what
+    /// [`Rates::files`](crate::Rates::files) grants. Ask before a part of a file
+    /// is begun: a part that has begun holds up the messages behind it, so it is
+    /// not slowed down any more. Can be cancelled; then nothing is counted.
+    pub async fn file_turn(&self, len: usize) {
+        while let Err(wait) = self.media.admit_file(len, Instant::now()) {
+            sleep(wait).await;
+        }
+    }
+
+    /// Sends a few bytes, at most [`MAX_SIGNAL_LEN`], that do not wait behind
+    /// messages: neither here, nor on the way, nor at the peer. For the control of
+    /// a call, which has to work while a file is on its way.
+    ///
+    /// The peer has to know about signals: an older one never reads them. As with
+    /// messages, success is no proof of delivery.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MessageError`] as [`send_message`](Self::send_message) does.
+    pub async fn send_signal(&self, signal: &[u8]) -> Result<(), MessageError> {
+        if signal.len() > MAX_SIGNAL_LEN {
+            return Err(MessageError::TooLarge {
+                max: MAX_SIGNAL_LEN,
+            });
+        }
+        // Messages use streams of the other kind, so the two cannot be confused
+        // and have separate limits.
+        let (mut stream, _) = self.inner.open_bi().await?;
+        // Fails only if the connection has ended, which writing reports.
+        let _ = stream.set_priority(1);
+        write_frame(&mut stream, signal).await
+    }
+
+    /// Waits for the next signal. They arrive in the order in which the peer began
+    /// to send them. As for [`recv_message`](Self::recv_message), call it from one
+    /// loop that is not cancelled.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MessageError`]. Only [`MessageError::Closed`] is final.
+    pub async fn recv_signal(&self) -> Result<Vec<u8>, MessageError> {
+        let (_, mut stream) = self.inner.accept_bi().await?;
+        read_frame(&mut stream, MAX_SIGNAL_LEN).await
     }
 
     /// Queues a datagram, which may be lost, delayed or reordered on the way.

@@ -85,6 +85,7 @@ async fn stream(
             change(pair, elapsed);
             if let Some(control) = &mut control {
                 control.set_rates(Rates {
+                    files: 0,
                     alone: (mbits * 1.5e6) as u64,
                     shared: (mbits * 1.5e6) as u64,
                     messages: 0,
@@ -295,19 +296,31 @@ async fn changes() {
 #[ignore = "takes a minute"]
 async fn files() {
     let runs = [10.0, 3.0, 0.5, 0.2].into_iter().flat_map(|mbits| {
-        [false, true].map(move |transfer| async move {
+        ["nothing", "messages", "files"].map(move |transfer| async move {
             let shape = Shape::new(mbits, 60);
             let pair = Pair::new(1, &[shape]).await;
             let message = vec![7; MAX_MESSAGE_LEN];
             let received = AtomicUsize::new(0);
             let file = async {
-                let send = async { while pair.a.send_message(&message).await.is_ok() {} };
+                // Parts of a file wait for their turn, as in the messenger.
+                let is_file = transfer == "files";
+                let len = if is_file { 4096 } else { message.len() };
+                let send = async {
+                    loop {
+                        if is_file {
+                            pair.a.file_turn(len).await;
+                        }
+                        if pair.a.send_message(&message[..len]).await.is_err() {
+                            break;
+                        }
+                    }
+                };
                 let receive = async {
                     while let Ok(message) = pair.b.recv_message().await {
                         received.fetch_add(message.len(), Ordering::Relaxed);
                     }
                 };
-                if transfer {
+                if transfer != "nothing" {
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     tokio::join!(send, receive);
                 }
@@ -326,7 +339,7 @@ async fn files() {
     });
     for (mbits, transfer, talk, files, all) in Box::pin(join_all(runs)).await {
         let name = format!(
-            "{mbits} Mbit/s, files {transfer}: files got {files:.2} Mbit/s, everything {all:.2}"
+            "{mbits} Mbit/s with {transfer}: they got {files:.3} Mbit/s, everything {all:.2}"
         );
         show(&name, &talk, &[("steady", 15, 40)]);
     }

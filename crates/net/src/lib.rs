@@ -52,8 +52,8 @@ mod tests;
 pub use address::{InvalidAddress, MAX_ADDRESS_TEXT_LEN, PeerAddress};
 pub use bytes::Bytes;
 pub use connection::{
-    CloseReason, Connection, DatagramError, MAX_MESSAGE_LEN, MessageError, PathChanges, PathInfo,
-    PathKind,
+    CloseReason, Connection, DatagramError, MAX_MESSAGE_LEN, MAX_SIGNAL_LEN, MessageError,
+    PathChanges, PathInfo, PathKind,
 };
 pub use endpoint::{BindError, Config, ConnectError, Endpoint, Incoming, Paths, Relays};
 pub use invite_endpoint::{
