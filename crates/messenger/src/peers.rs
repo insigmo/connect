@@ -10,19 +10,26 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
     },
 };
 
 use connect_core::identity::{NodeId, ProfileId};
 use connect_net::Connection;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
-use crate::events::{Event, Reporter};
+use crate::{
+    events::{Event, Reporter},
+    protocol::Signal,
+};
 
 /// Connections of one contact beyond this number are too many to be the result
 /// of a coincidence. The oldest is closed.
 const MAX_SESSIONS: usize = 4;
+
+/// Signals that wait to be sent. There are few in a call, so more of them mean that
+/// the peer does not read, or causes answers without end.
+const MAX_SIGNALS: usize = 32;
 
 /// One connection to an approved contact.
 pub(crate) struct Session {
@@ -38,7 +45,53 @@ pub(crate) struct Session {
     pub(crate) is_outdated: Notify,
     /// Whether anything was delivered in either direction.
     pub(crate) has_progress: AtomicBool,
+    /// Whether a call uses this connection. Files give way then.
+    pub(crate) is_in_call: watch::Sender<bool>,
+    signals: mpsc::Sender<Vec<u8>>,
+    signal_queue: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
+    /// The version of the peer's protocol, known since its hello.
+    version: AtomicU16,
+    /// The number of the last call on this connection, whoever made it.
+    last_call: AtomicU16,
     is_established: AtomicBool,
+}
+
+impl Session {
+    pub(crate) fn version(&self) -> u16 {
+        self.version.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_version(&self, version: u16) {
+        self.version.store(version, Ordering::Relaxed);
+    }
+
+    /// A number that no earlier call on this connection had.
+    pub(crate) fn next_call(&self) -> u16 {
+        self.last_call
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
+    }
+
+    pub(crate) fn saw_call(&self, number: u16) {
+        self.last_call.store(number, Ordering::Relaxed);
+    }
+
+    /// Queues a signal without waiting.
+    pub(crate) fn signal(&self, signal: &Signal) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.signals.try_send(signal.encode()) {
+            self.conn.close();
+        }
+    }
+
+    /// What [`signal`](Self::signal) queues. Only once.
+    pub(crate) fn take_signals(&self) -> Option<mpsc::Receiver<Vec<u8>>> {
+        let mut queue = self.signal_queue.lock();
+        queue.as_mut().map_or(None, |queue| queue.take())
+    }
+
+    pub(crate) fn set_in_call(&self, is_in_call: bool) {
+        self.is_in_call.send_replace(is_in_call);
+    }
 }
 
 #[derive(Default)]
@@ -79,6 +132,7 @@ impl Peers {
     }
 
     pub(crate) fn register(self: &Arc<Self>, conn: Connection, reporter: Arc<Reporter>) -> Entry {
+        let (signals, signal_queue) = mpsc::channel(MAX_SIGNALS);
         let session = Arc::new(Session {
             contact: conn.profile(),
             conn,
@@ -87,6 +141,11 @@ impl Peers {
             files_changed: Notify::new(),
             is_outdated: Notify::new(),
             has_progress: AtomicBool::new(false),
+            is_in_call: watch::Sender::new(false),
+            signals,
+            signal_queue: Mutex::new(Some(signal_queue)),
+            version: AtomicU16::new(0),
+            last_call: AtomicU16::new(0),
             is_established: AtomicBool::new(false),
         });
         let mut state = self.state();

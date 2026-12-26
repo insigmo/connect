@@ -19,13 +19,26 @@
 //! | `0x0200` | [`FileRequest`] | Asks for a part of a file |
 //! | `0x0201` | [`FilePart`] | The answer |
 //! | `0x0202` | [`FileUnavailable`] | The other answer, without a reason |
-//! | `0x03..` | | Kept for calls |
 //! | `0x04..` | | Kept for groups |
+//!
+//! The control of calls follows the same rules, but travels as signals, see
+//! [`Connection::send_signal`], so that it does not wait behind files:
+//!
+//! | Kind | Signal | Meaning |
+//! |---|---|---|
+//! | `0x0300` | [`Offer`] | The sender calls |
+//! | `0x0301` | [`Signal::Ringing`] | The other device has told its owner |
+//! | `0x0302` | [`Accept`] | The call begins |
+//! | `0x0303` | [`End`] | The call is over, or was refused, with the reason |
+//! | `0x0304` | [`Sources`] | Whether microphone and camera are on |
+//!
+//! Version 1 knows no signals and never reads them, so nothing is sent to it.
 //!
 //! The recipient of a file always asks for it, so nothing is transferred that
 //! it does not need. Parts are answered in the order of the requests.
 //!
 //! [`Connection::send_message`]: connect_net::Connection::send_message
+//! [`Connection::send_signal`]: connect_net::Connection::send_signal
 
 use connect_core::content_store::ContentHash;
 use connect_store::EventId;
@@ -33,7 +46,13 @@ use serde::{Deserialize, Serialize};
 
 /// Number of this protocol. It grows when a new kind or field appears that the
 /// other side should know about before it is used.
-pub(crate) const VERSION: u16 = 1;
+pub(crate) const VERSION: u16 = 2;
+
+/// The first version that can make calls.
+pub(crate) const FIRST_WITH_CALLS: u16 = 2;
+
+/// More codecs than this in an offer are ignored.
+const MAX_CODECS: usize = 16;
 
 /// Largest part of a file in one message.
 pub(crate) const MAX_PART_LEN: u32 = 64 * 1024;
@@ -52,6 +71,11 @@ const ACKNOWLEDGEMENT: u16 = 0x0101;
 const FILE_REQUEST: u16 = 0x0200;
 const FILE_PART: u16 = 0x0201;
 const FILE_UNAVAILABLE: u16 = 0x0202;
+const OFFER: u16 = 0x0300;
+const RINGING: u16 = 0x0301;
+const ACCEPT: u16 = 0x0302;
+const END: u16 = 0x0303;
+const SOURCES: u16 = 0x0304;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Hello {
@@ -110,6 +134,104 @@ pub(crate) enum Message {
     FileRequest(FileRequest),
     FilePart(FilePart),
     FileUnavailable(FileUnavailable),
+}
+
+/// Names a call on the way. The caller picks it at random.
+pub(crate) type WireId = [u8; 16];
+
+/// Codecs and pictures are plain numbers, so that a newer version can add some.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Offer {
+    pub id: WireId,
+    /// Tells the datagrams of this call from those of earlier ones on the
+    /// connection: `Config::call`.
+    pub number: u16,
+    pub video: bool,
+    /// What the caller can both encode and decode, the best first.
+    pub codecs: Vec<u8>,
+    /// The largest picture for which the caller has a decoder.
+    pub best_video: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Accept {
+    pub id: WireId,
+    /// Repeats the number of the offer that is meant, in case there were several.
+    pub number: u16,
+    /// Whether the camera of the called person is on.
+    pub video: bool,
+    /// One of the offered codecs, or 0 if there is none in common.
+    pub codec: u8,
+    pub best_video: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct End {
+    pub id: WireId,
+    /// One of [`reason`]. An unknown one ends the call as well.
+    pub reason: u8,
+}
+
+/// Why a call is over.
+pub(crate) mod reason {
+    /// One of the two hung up.
+    pub(crate) const HUNG_UP: u8 = 1;
+    pub(crate) const DECLINED: u8 = 2;
+    /// The called person is in another call.
+    pub(crate) const BUSY: u8 = 3;
+    /// The caller gave up.
+    pub(crate) const CANCELLED: u8 = 4;
+    pub(crate) const TIMEOUT: u8 = 5;
+    /// The device cannot make calls.
+    pub(crate) const UNSUPPORTED: u8 = 6;
+    /// Both called at once, and the call of the recipient goes on.
+    pub(crate) const REPLACED: u8 = 7;
+    pub(crate) const FAILED: u8 = 8;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Sources {
+    pub id: WireId,
+    pub muted: bool,
+    pub camera: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Signal {
+    Offer(Offer),
+    Ringing(WireId),
+    Accept(Accept),
+    End(End),
+    Sources(Sources),
+}
+
+impl Signal {
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        match self {
+            Self::Offer(body) => frame(OFFER, body),
+            Self::Ringing(id) => frame(RINGING, id),
+            Self::Accept(body) => frame(ACCEPT, body),
+            Self::End(body) => frame(END, body),
+            Self::Sources(body) => frame(SOURCES, body),
+        }
+    }
+
+    /// Returns nothing for a signal that a newer version may understand.
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Option<Self>, Violation> {
+        let (kind, body) = bytes.split_first_chunk().ok_or(Violation)?;
+        Ok(Some(match u16::from_be_bytes(*kind) {
+            OFFER => {
+                let mut offer: Offer = read(body)?;
+                offer.codecs.truncate(MAX_CODECS);
+                Self::Offer(offer)
+            }
+            RINGING => Self::Ringing(read(body)?),
+            ACCEPT => Self::Accept(read(body)?),
+            END => Self::End(read(body)?),
+            SOURCES => Self::Sources(read(body)?),
+            _ => return Ok(None),
+        }))
+    }
 }
 
 /// The peer sent something that no version of this protocol allows.
@@ -191,6 +313,53 @@ mod tests {
         assert_eq!(bytes[..2], [0x02, 0x00]);
         bytes.extend([1, 2, 3]);
         assert_eq!(Message::decode(&bytes), Ok(Some(request(10))));
+    }
+
+    #[test]
+    fn signals_follow_the_same_rules() {
+        let id = [7; 16];
+        let offer = Offer {
+            id,
+            number: 3,
+            video: true,
+            codecs: vec![1; 300],
+            best_video: 6,
+        };
+        let mut shortened = offer.clone();
+        shortened.codecs.truncate(MAX_CODECS);
+        let accept = Accept {
+            id,
+            number: 3,
+            video: false,
+            codec: 1,
+            best_video: 6,
+        };
+        let (muted, camera) = (true, false);
+        let cases = [
+            (Signal::Offer(offer), Signal::Offer(shortened)),
+            (Signal::Ringing(id), Signal::Ringing(id)),
+            (Signal::Accept(accept.clone()), Signal::Accept(accept)),
+            (
+                Signal::End(End { id, reason: 99 }),
+                Signal::End(End { id, reason: 99 }),
+            ),
+            (
+                Signal::Sources(Sources { id, muted, camera }),
+                Signal::Sources(Sources { id, muted, camera }),
+            ),
+        ];
+        for (signal, expected) in cases {
+            let mut bytes = signal.encode();
+            assert!(bytes.len() <= connect_net::MAX_SIGNAL_LEN);
+            for len in [0, 1, 2, bytes.len() - 1] {
+                assert_eq!(Signal::decode(&bytes[..len]), Err(Violation), "{len}");
+            }
+            bytes.extend([1, 2, 3]);
+            assert_eq!(Signal::decode(&bytes), Ok(Some(expected)));
+        }
+        assert_eq!(Signal::decode(&[0x03, 0xff, 1]), Ok(None));
+        // As a message it is one of an unknown kind.
+        assert_eq!(Message::decode(&Signal::Ringing(id).encode()), Ok(None));
     }
 
     #[test]
