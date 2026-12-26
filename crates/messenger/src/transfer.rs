@@ -41,6 +41,11 @@ const TARGET_DELAY: Duration = Duration::from_millis(400);
 /// A contact that does not answer a request for this long will not answer.
 const ANSWER_LIMIT: Duration = Duration::from_mins(2);
 
+/// Length of the parts during a call. They come slowly then, and a new text has to
+/// wait for the end of one.
+const PART_IN_CALL: u32 = 4 * 1024;
+const WINDOW_IN_CALL: u32 = 2 * PART_IN_CALL;
+
 const MIN_WINDOW: u32 = 16 * 1024;
 const MAX_WINDOW: u32 = 1024 * 1024;
 
@@ -260,11 +265,18 @@ impl Fetcher<'_> {
         let mut received = start;
         let mut requested = start;
         let mut on_the_way: VecDeque<(u64, u32, Instant)> = VecDeque::new();
+        let mut answered_at = Instant::now();
         while received < size {
+            let is_in_call = *self.session.is_in_call.borrow();
+            let (part_len, most) = if is_in_call {
+                (PART_IN_CALL, WINDOW_IN_CALL)
+            } else {
+                (window.part_len(), window.0)
+            };
             loop {
-                let len = size_of_next(size - requested, window.part_len());
+                let len = size_of_next(size - requested, part_len);
                 let ahead = requested - received + u64::from(len);
-                if len == 0 || (ahead > u64::from(window.0) && !on_the_way.is_empty()) {
+                if len == 0 || (ahead > u64::from(most) && !on_the_way.is_empty()) {
                     break;
                 }
                 let request = FileRequest {
@@ -280,8 +292,10 @@ impl Fetcher<'_> {
                 return Ok(Collected::Unavailable);
             };
 
+            // Many requests may have been on the way when a call slowed them down.
+            let limit = asked_at.max(answered_at) + ANSWER_LIMIT;
             let answer = select! {
-                answer = timeout_at(asked_at + ANSWER_LIMIT, self.answers.recv()) => answer,
+                answer = timeout_at(limit, self.answers.recv()) => answer,
                 () = self.session.files_changed.notified() => {
                     if self.waiting_messages(hash).await?.is_empty() {
                         return Ok(Collected::Unwanted);
@@ -304,7 +318,10 @@ impl Fetcher<'_> {
                 return Ok(Collected::Unavailable);
             }
             on_the_way.pop_front();
-            window.adjust(asked_at.elapsed());
+            answered_at = Instant::now();
+            if !is_in_call {
+                window.adjust(asked_at.elapsed());
+            }
             file = write(file, offset, part.data).await?;
             received += u64::from(len);
             self.session.has_progress.store(true, Ordering::Relaxed);

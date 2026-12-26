@@ -19,6 +19,7 @@
 use std::{slice, sync::Arc, time::Duration};
 
 use connect_call::media::PathKind;
+use connect_messenger::{CallEnd, CallPhase, VideoCodec};
 use jni::{
     Env, EnvUnowned,
     errors::{Error, Result, ThrowRuntimeExAndDefault},
@@ -26,7 +27,7 @@ use jni::{
     sys::{jboolean, jint, jlong},
 };
 
-use super::{Action, Ending, ScreenEvent, Slot, Stage, VideoCodec, find, sound::FRAME};
+use super::{Action, ScreenEvent, Slot, find, sound::FRAME};
 
 /// The call is no longer on the screen.
 const GONE: jint = -1;
@@ -82,18 +83,26 @@ fn codec_number(codec: VideoCodec) -> i64 {
     }
 }
 
-fn stage_number(stage: Stage) -> i64 {
-    match stage {
-        Stage::Calling => 0,
-        Stage::Ringing => 1,
-        Stage::Incoming => 2,
-        Stage::Active => 3,
-        Stage::Ended(Ending::HungUp) => 10,
-        Stage::Ended(Ending::Declined) => 11,
-        Stage::Ended(Ending::Busy) => 12,
-        Stage::Ended(Ending::NoAnswer) => 13,
-        Stage::Ended(Ending::Unreachable) => 14,
-        Stage::Ended(Ending::Lost) => 15,
+fn phase_number(phase: CallPhase) -> i64 {
+    match phase {
+        CallPhase::Calling => 0,
+        CallPhase::Ringing => 1,
+        CallPhase::Incoming => 2,
+        CallPhase::Active => 3,
+        CallPhase::Ended(end) => match end {
+            CallEnd::HungUp => 10,
+            CallEnd::HungUpByPeer => 11,
+            CallEnd::Declined => 12,
+            CallEnd::DeclinedByPeer => 13,
+            CallEnd::Busy => 14,
+            CallEnd::Cancelled => 15,
+            CallEnd::Missed => 16,
+            CallEnd::NoAnswer => 17,
+            CallEnd::Unreachable => 18,
+            CallEnd::Unsupported => 19,
+            CallEnd::ConnectionLost => 20,
+            CallEnd::Failed => 21,
+        },
     }
 }
 
@@ -109,8 +118,16 @@ extern "system" fn Java_dev_connect_messenger_CallCore_nextEvent(
     with_slot(env, id, |env, slot| {
         let (kind, numbers) = match slot.runtime.block_on(slot.next_event()) {
             ScreenEvent::Nothing => (NOTHING, [0; 4]),
-            ScreenEvent::Stage(stage) => (1, [stage_number(stage), 0, 0, 0]),
-            ScreenEvent::Connected(codec) => (2, [codec_number(codec), 0, 0, 0]),
+            ScreenEvent::View(view) => (
+                1,
+                [
+                    phase_number(view.phase),
+                    view.peer_muted.into(),
+                    view.interrupted.into(),
+                    view.can_video.into(),
+                ],
+            ),
+            ScreenEvent::Connected(codec) => (2, [codec.map_or(0, codec_number), 0, 0, 0]),
             ScreenEvent::Encoder(None) => (3, [0; 4]),
             ScreenEvent::Encoder(Some(video)) => (
                 3,
@@ -129,7 +146,7 @@ extern "system" fn Java_dev_connect_messenger_CallCore_nextEvent(
     })
 }
 
-/// The user pressed something: 1 answers, 2 hangs up.
+/// The user pressed something. An unknown number does nothing.
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_connect_messenger_CallCore_act(
     env: EnvUnowned,
@@ -138,11 +155,17 @@ extern "system" fn Java_dev_connect_messenger_CallCore_act(
     action: jint,
 ) -> jint {
     with_slot(env, id, |_, slot| {
-        slot.act(if action == 1 {
-            Action::Answer
-        } else {
-            Action::HangUp
-        });
+        let action = match action {
+            1 => Action::Answer { video: false },
+            2 => Action::Answer { video: true },
+            3 => Action::HangUp,
+            4 => Action::Mute(true),
+            5 => Action::Mute(false),
+            6 => Action::Camera(true),
+            7 => Action::Camera(false),
+            _ => return Ok(NOTHING),
+        };
+        slot.act(action);
         Ok(NOTHING)
     })
 }
@@ -194,22 +217,6 @@ extern "system" fn Java_dev_connect_messenger_CallCore_setOutputDelay(
     with_slot(env, id, |_, slot| {
         if let Some(call) = slot.call() {
             call.set_audio_output_delay(age(delay_us));
-        }
-        Ok(NOTHING)
-    })
-}
-
-/// Turns the video of this side on or off.
-#[unsafe(no_mangle)]
-extern "system" fn Java_dev_connect_messenger_CallCore_setVideoOn(
-    env: EnvUnowned,
-    _class: JClass,
-    id: jlong,
-    on: jboolean,
-) -> jint {
-    with_slot(env, id, |_, slot| {
-        if let Some(call) = slot.call() {
-            call.set_video_enabled(on);
         }
         Ok(NOTHING)
     })

@@ -34,8 +34,24 @@ internal object DeviceCodecs {
     return usable.find(::isHardware) ?: usable.firstOrNull { format == VideoFormat.H264 }
   }
 
-  /** The best one first. */
-  fun formats(isEncoder: Boolean) = VideoFormat.entries.filter { find(it, isEncoder) != null }
+  /** What the device both encodes and decodes, the best one first. */
+  fun formats() = VideoFormat.entries.filter { find(it, true) != null && find(it, false) != null }
+
+  /** Lines and pictures per second of the best picture that the device manages both ways at once. */
+  fun best(format: VideoFormat, isCameraFast: Boolean): Pair<Int, Int> {
+    val codecs = listOfNotNull(find(format, true), find(format, false))
+    val steps = listOf(Pair(1080, 60), Pair(1080, 30), Pair(720, 30), Pair(540, 30), Pair(360, 30))
+    return steps.firstOrNull { (lines, perSecond) ->
+      val isPossible = perSecond <= 30 || isCameraFast
+      isPossible && codecs.all { codec ->
+        val abilities = codec.getCapabilitiesForType(format.mime).videoCapabilities
+        listOf(true, false).all { isTall ->
+          val size = pictureSize(lines, isTall)
+          abilities?.areSizeAndRateSupported(size.width, size.height, perSecond.toDouble()) == true
+        }
+      }
+    } ?: Pair(180, 15)
+  }
 
   private fun isHardware(codec: MediaCodecInfo) =
     if (Build.VERSION.SDK_INT >= 29) codec.isHardwareAccelerated

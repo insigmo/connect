@@ -27,6 +27,15 @@ pub enum Error {
     /// The message has no such file, or the file is there already.
     #[error("there is no such file to fetch")]
     UnknownFile,
+    /// This device cannot make calls.
+    #[error("this device cannot make calls")]
+    NoCalls,
+    /// There is a call with someone else.
+    #[error("there is another call")]
+    InCall,
+    /// The call is over, or not in the phase for the command.
+    #[error("no such call")]
+    UnknownCall,
     /// The network could not be set up.
     #[error(transparent)]
     Network(#[from] BindError),

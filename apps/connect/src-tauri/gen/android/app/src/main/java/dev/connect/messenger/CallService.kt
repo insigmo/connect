@@ -23,15 +23,17 @@ import androidx.core.content.ContextCompat
  */
 class CallService : Service() {
   private var screenOff: PowerManager.WakeLock? = null
+  private var lastStart = 0
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    lastStart = startId
     val call = engine
     if (intent?.action == HANG_UP) call?.hangUp()
     // Android demands this after every start, even if the call is over already.
     showNotification(call)
-    if (engine == null) stopSelf()
+    if (engine == null) stopSelf(startId)
     return START_NOT_STICKY
   }
 
@@ -103,23 +105,34 @@ class CallService : Service() {
     internal var engine: CallEngine? = null
       private set
 
-    /** Shows a call that the Rust side has begun. The app has to be in front. */
+    /** Shows a call that the Rust side has begun, or shows it again. */
     internal fun open(context: Context, id: Long, name: String, isVideoCall: Boolean) {
-      val app = context.applicationContext
-      val call = CallEngine(app, id, name, isVideoCall)
-      engine = call
-      call.ended = {
-        if (engine === call) engine = null
-        app.stopService(Intent(app, CallService::class.java))
+      if (engine?.id != id) {
+        val call = CallEngine(context.applicationContext, id, name, isVideoCall)
+        // The one before has ended, but its end may not have been noticed yet.
+        engine?.ended = null
+        engine = call
+        call.ended = {
+          if (engine === call) engine = null
+          // Only the last start: Android ends the app if one is never answered. That
+          // one finds no call and stops by itself.
+          running?.let { it.stopSelf(it.lastStart) }
+        }
+        call.start()
+        refresh(context)
       }
-      call.start()
-      refresh(app)
       context.startActivity(CallActivity.intent(context))
     }
 
-    /** Again after a permission was given. */
+    /** Again after a permission was given or the screen came back. */
     internal fun refresh(context: Context) {
-      if (engine != null) ContextCompat.startForegroundService(context, Intent(context, CallService::class.java))
+      if (engine == null) return
+      try {
+        ContextCompat.startForegroundService(context, Intent(context, CallService::class.java))
+      } catch (error: IllegalStateException) {
+        // The app is not in front. The call screen tries again.
+        Log.w("ConnectCall", "no service in the background", error)
+      }
     }
 
     internal fun setAtEar(on: Boolean) {

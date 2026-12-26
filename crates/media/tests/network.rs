@@ -115,6 +115,29 @@ fn an_outage_unknown_to_the_caller_is_survived() {
     assert!(video.longest_gap < 2000.0, "{video:?}");
 }
 
+/// A mobile network or a busy device delays datagrams by tens of milliseconds, up
+/// and down, without any queue. The rate must not sink to its floor then.
+#[test]
+fn jitter_is_not_taken_for_a_queue() {
+    for jitter in [40, 80, 120] {
+        let mean = |seed| {
+            let shape = Shape::new(6.0, 40).jitter(jitter * MS);
+            let mut world = World::call(seed, shape, Direct);
+            world.run(10 * SECOND);
+            let targets = (0..60).map(|_| {
+                world.run(SECOND / 2);
+                let device = &world.calls[0][0];
+                let stats = device.session.stats(device.clock(world.now));
+                stats.target_bitrate / 60.0
+            });
+            targets.sum::<f64>() / 1e6
+        };
+        let means = [1, 2, 3, 4].map(mean);
+        println!("{jitter} ms of jitter: {means:.2?} of 6 Mbit/s");
+        assert!(means.iter().sum::<f64>() / 4.0 > 2.0, "{means:?}");
+    }
+}
+
 #[test]
 fn calls_share_a_link() {
     for count in [2, 3] {

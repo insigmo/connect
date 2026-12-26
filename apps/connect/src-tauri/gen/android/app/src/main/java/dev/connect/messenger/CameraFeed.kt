@@ -298,8 +298,22 @@ internal class CameraFeed(context: Context, private val call: Long, private val 
     Timings.add("camera to drawn", (now - taken) / 1e6)
   }
 
-  private companion object {
-    const val TAG = "ConnectCall"
-    const val MOST_AGE_NS = 1_000_000_000L
+  companion object {
+    private const val TAG = "ConnectCall"
+    private const val MOST_AGE_NS = 1_000_000_000L
+
+    /** Whether the front camera takes 60 full pictures per second. */
+    fun isFast(context: Context): Boolean = try {
+      val manager = context.getSystemService(CameraManager::class.java)
+      val front = manager.cameraIdList.map(manager::getCameraCharacteristics)
+        .find { it[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_FRONT }
+      val shortest = front?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        ?.getOutputMinFrameDuration(SurfaceTexture::class.java, Size(1920, 1080)) ?: 0L
+      val ranges = front?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty()
+      shortest in 1..1_000_000_000L / 59 && ranges.any { it.upper == 60 }
+    } catch (error: Exception) {
+      Log.w(TAG, "the cameras do not answer", error)
+      false
+    }
   }
 }

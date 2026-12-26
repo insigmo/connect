@@ -23,7 +23,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
-import { config, exited, fail, sleep, start, startRelay, stopAll, until } from './people.mjs';
+import { callScreen, config, exited, fail, sleep, start, startRelay, stopAll, until } from './people.mjs';
 
 const { values: options } = parseArgs({
   options: { serial: { type: 'string' }, only: { type: 'string' }, keep: { type: 'boolean' } },
@@ -40,19 +40,9 @@ mkdirSync(pictures, { recursive: true });
 const adb = (args, more = {}) =>
   execFileSync(process.env.ADB ?? 'adb', ['-s', options.serial, ...args], { encoding: 'utf8', timeout: 60_000, ...more });
 const shell = (command, more) => adb(['shell', command], more);
-const PERMISSIONS = ['CAMERA', 'RECORD_AUDIO'].map((name) => `android.permission.${name}`);
+const { tell, report, press, stage, allow, forbid } = callScreen(shell);
 
-/** Says something to `CallTrialReceiver` and returns its answer. */
-function tell(what, extras = '') {
-  const answer = shell(`am broadcast -n ${app}/.CallTrialReceiver --es do ${what} ${extras}`);
-  const [, code, data] = /result=(-?\d+)(?:, data="([\s\S]*)")?/.exec(answer) ?? [];
-  if (code !== '-1') fail(`the phone refused "${what}": ${data ?? answer}`);
-  return data;
-}
-const report = () => JSON.parse(tell('report'));
-const press = (button) => tell('press', `--es button ${button}`);
-
-const front = () => shell("dumpsys activity activities | grep -m1 'ResumedActivity' || true").trim();
+const front = () => shell("dumpsys activity activities | grep 'ResumedActivity' || true").trim();
 const isOurs = () => front().includes(`${app}/`);
 const isFree = () => {
   const isLocked = shell("dumpsys window | grep -c 'isKeyguardShowing=true' || true").trim() !== '0';
@@ -88,8 +78,6 @@ function answer(ticket, more) {
   createInterface({ input: peer.stdout }).on('line', (line) => lines.push(JSON.parse(line)));
   return { peer, lines };
 }
-
-const stage = (wanted) => until(`the stage ${wanted}`, () => report().stage?.startsWith(wanted), 20_000);
 
 async function over() {
   await until('the closed call screen', () => report().screen === 'closed' && !front().includes('CallActivity'), 10_000);
@@ -152,7 +140,7 @@ const steps = {
 
   /** The same with the older format. */
   async h264() {
-    const file = join(pictures, 'camera.h264');
+    const file = join(pictures, 'camera.h265');
     const { peer } = answer(await begin('--ez h264 true'), ['--echo', '--seconds', '12', '--record', file]);
     await stage('Active');
     await sleep(9000);
@@ -165,7 +153,7 @@ const steps = {
 
   /** The link becomes narrow and wide again. */
   async narrow() {
-    const file = join(pictures, 'narrow.h265');
+    const file = join(pictures, 'camera.h265');
     const rates = ['--rates', '0:20,15:1.5,30:0.4,45:20', '--round-trip', '40'];
     const { peer, lines } = answer(await begin(), ['--seconds', '70', '--record', file, ...rates]);
     await stage('Active');
@@ -286,7 +274,7 @@ try {
   shell(`am force-stop ${app}`);
   adb(['reverse', `tcp:${port}`, `tcp:${port}`]);
   adb(['shell', `run-as ${app} sh -c 'cat > test-settings'`], { input: `CONNECT_RELAYS=${relay}\nKEEP_SCREEN_ON=1\n` });
-  for (const permission of PERMISSIONS) shell(`pm grant --user 0 ${app} ${permission}`);
+  allow();
   await openApp();
   for (const name of names) {
     console.log(`\n== ${name}`);
@@ -295,10 +283,13 @@ try {
   console.log(`\nall ${names.length} steps passed, pictures in ${pictures}`);
 } finally {
   await stopAll();
+  rmSync(join(pictures, 'camera.h265'), { force: true });
+  // Wireless debugging breaks off at times, and the camera must not stay allowed.
+  if (isSetUp) spawnSync(process.env.ADB ?? 'adb', ['-s', options.serial, 'wait-for-device'], { timeout: 300_000 });
   const last = isSetUp && !options.keep ? [
     () => shell(`am force-stop ${app}`),
     () => shell(`run-as ${app} rm -f test-settings`),
-    ...PERMISSIONS.map((permission) => () => shell(`pm revoke --user 0 ${app} ${permission}`)),
+    forbid,
     () => adb(['reverse', '--remove', `tcp:${port}`]),
   ] : [];
   for (const clean of last) {

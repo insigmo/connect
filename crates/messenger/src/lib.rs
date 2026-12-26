@@ -20,6 +20,15 @@
 //!   contact learns that the recipient has a file already only if the two have
 //!   exchanged it in this very conversation.
 //!
+//! # Calls
+//!
+//! [`Messenger::start_call`] calls a contact, and [`Event::Call`] tells every
+//! change of the call that is going on, in either direction. Once it is
+//! [active](CallPhase::Active), [`Messenger::call_media`] gives the running
+//! [`Call`](call::Call), which camera, microphone, codecs and screen have to serve.
+//! Everything else is done here: ringing, agreeing on the codec, hanging up, the
+//! path, and the history.
+//!
 //! # Threads
 //!
 //! The database and the content store each run on a thread of their own, so
@@ -33,6 +42,7 @@
 //! that grow up to an hour. [`Messenger::retry_now`] ends the pauses: call it
 //! when the network is back or the application comes to the foreground.
 
+mod calls;
 mod context;
 mod error;
 mod events;
@@ -48,6 +58,8 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+pub use calls::{CallEnd, CallId, CallPhase, CallSources, CallState, CallSupport, VideoCodec};
+pub use connect_call as call;
 pub use error::Error;
 pub use events::{Event, Events};
 pub use messenger::{Config, Draft, Messenger, OutgoingFile};

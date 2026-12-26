@@ -9,7 +9,7 @@
 //!
 //! - **Signalling** comes before and after: ringing, answering, agreeing on the
 //!   codec and on [`Config::call`](connect_media::Config::call), hanging up.
-//!   It uses the messages of the same connection. This crate never reads or sends
+//!   It uses the signals of the same connection. This crate never reads or sends
 //!   one, so [`Call::hang_up`] does not tell the peer.
 //! - **Camera, microphone and encoders** follow [`Call::next_event`] and deliver
 //!   to [`Call::send_video`] and [`Call::send_audio`].

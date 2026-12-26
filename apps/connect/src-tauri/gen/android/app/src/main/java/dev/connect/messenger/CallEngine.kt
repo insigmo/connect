@@ -19,6 +19,10 @@ internal data class CallState(
   val isFrontCamera: Boolean = true,
   val route: Route,
   val hasPeerVideo: Boolean = false,
+  val isPeerMuted: Boolean = false,
+  val isInterrupted: Boolean = false,
+  /** The devices have a video format in common. */
+  val canVideo: Boolean = true,
   val peerPicture: PictureSize? = null,
   /** By the clock of [SystemClock.elapsedRealtime]. */
   val since: Long? = null,
@@ -50,6 +54,8 @@ internal class CallEngine(
   private var sound: CallSound? = null
   private var isVisible = false
   private var isClosed = false
+  /** Whether the messenger was told that the camera is on. */
+  private var toldCamera: Boolean? = null
 
   /** Called after every change of [state]. */
   var watcher: (() -> Unit)? = null
@@ -72,7 +78,7 @@ internal class CallEngine(
   // What the user does
 
   fun answer() {
-    CallCore.act(id, CallCore.ANSWER)
+    CallCore.act(id, if (state.isCameraOn) CallCore.ANSWER_WITH_VIDEO else CallCore.ANSWER)
   }
 
   fun hangUp() {
@@ -85,6 +91,7 @@ internal class CallEngine(
   fun setMuted(on: Boolean) {
     sound?.isMuted = on
     change { copy(isMuted = on) }
+    CallCore.act(id, if (on) CallCore.MUTE else CallCore.UNMUTE)
   }
 
   fun setCameraOn(on: Boolean) {
@@ -142,9 +149,15 @@ internal class CallEngine(
           main.post { setStage(Stage.HUNG_UP) }
           return
         }
-        CallCore.STAGE -> {
+        CallCore.VIEW -> {
           val stage = Stage.of(details[0])
-          main.post { setStage(stage) }
+          val (isMuted, isInterrupted, canVideo) = details.drop(1).map { it == 1L }
+          main.post {
+            change { copy(isPeerMuted = isMuted, isInterrupted = isInterrupted) }
+            setStage(stage)
+            // Before the answer nobody knows.
+            if (stage == Stage.ACTIVE) allowVideo(canVideo)
+          }
           if (stage.isOver) return
         }
         CallCore.CONNECTED -> {
@@ -164,6 +177,8 @@ internal class CallEngine(
   private fun connected() {
     if (isClosed) return
     if (state.since == null) change { copy(since = SystemClock.elapsedRealtime()) }
+    // An answer decides about the camera as well, so it is told again.
+    toldCamera = null
     applyCamera()
     if (sound != null) return
     routes.open()
@@ -174,11 +189,19 @@ internal class CallEngine(
     }
   }
 
+  private fun allowVideo(canVideo: Boolean) {
+    change { copy(canVideo = canVideo, isCameraOn = isCameraOn && canVideo) }
+    applyCamera()
+  }
+
   private fun applyCamera() {
     if (isClosed) return
-    val on = state.isCameraOn && isVisible && may(CAMERA)
+    // Nobody is filmed before they have answered.
+    val on = state.isCameraOn && isVisible && state.stage != Stage.INCOMING && may(CAMERA)
     camera.setOn(on, state.isFrontCamera)
-    CallCore.setVideoOn(id, on)
+    if (on == toldCamera) return
+    toldCamera = on
+    CallCore.act(id, if (on) CallCore.CAMERA_ON else CallCore.CAMERA_OFF)
   }
 
   private fun cameraFailed() {

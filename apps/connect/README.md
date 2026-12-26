@@ -55,6 +55,15 @@ npm run screens
 npm run e2e
 ```
 
+Calls need a camera, a microphone and codecs, which the app cannot use on any system yet. A program without them says so.
+To try everything around a call, build it with imitated devices, which a release refuses:
+
+```
+cargo build -p connect-app --features tauri/custom-protocol,imitated-calls
+```
+
+`e2e` needs such a program. Real devices are added in `src-tauri/src/calls.rs`.
+
 `screens` takes pictures of all screens with invented people and checks contrast, names and sizes. `e2e` runs two real apps
 with new profiles against a relay on this computer, on Windows only; see the top of `e2e/two-profiles.mjs`.
 
@@ -82,14 +91,15 @@ A phone has no command line, so a development build reads the settings of the ta
 its private folder, one `NAME=value` per line. Only `adb shell run-as` can write there, and it refuses release builds,
 which do not contain the code for it either.
 
-`npm run e2e:phone -- --serial <serial>` does what two people would do, on a phone and on this computer. It deletes the
-profile of the app on the phone; see the top of `e2e/phone.mjs`.
+`npm run e2e:phone -- --serial <serial>` does what two people would do, on a phone and on this computer, calls included. It
+deletes the profile of the app on the phone; see the top of `e2e/phone.mjs`. The program for the computer needs the feature
+`imitated-calls`, as for `e2e`.
 
 ### Calls
 
-There is no signalling yet, so nobody can call anybody from the interface. A development build can be told by `adb` to begin a
-call with the example program `phone_peer` of `crates/call`, which sends back what it gets. From the root and then in
-`apps/connect`, with `ffprobe` in the path and the phone on its home screen in the same network:
+For measurements, a development build can be told by `adb` to begin a call without profiles and contacts, with the example
+program `phone_peer` of `crates/call`, which sends back what it gets. From the root and then in `apps/connect`, with
+`ffprobe` in the path and the phone on its home screen in the same network:
 
 ```
 cargo build -p connect-call --example phone_peer
@@ -102,9 +112,10 @@ one of the steps; their names are in `e2e/phone-call.mjs`.
 
 | Part | Where |
 |---|---|
-| What the signalling uses: `Phone::open_call`, `CallScreen` | `src-tauri/src/calls.rs` |
-| Opus, and which format a picture has | `src-tauri/src/calls/sound.rs`, `picture.rs` |
-| Functions that the Kotlin side calls | `src-tauri/src/calls/bridge.rs`, `CallCore.kt` |
+| Joins the messenger and the call screen | `src-tauri/src/calls/on_screen.rs` |
+| A call as the screen sees it | `src-tauri/src/calls/screen.rs` |
+| Opus, and which format a picture has | `sound.rs` and `picture.rs` in `src-tauri/src/calls/screen` |
+| Functions that the Kotlin side calls | `src-tauri/src/calls/screen/bridge.rs`, `CallCore.kt` |
 | State of a call, its threads | `CallEngine.kt`, `CallService.kt` |
 | Camera, drawing, video encoder | `CameraFeed.kt`, `Painter.kt`, `VideoEncoder.kt` |
 | Video decoder | `PeerPicture.kt` |
@@ -140,9 +151,11 @@ paths of one computer (`local.properties`) and keys for signing.
 - **Opus** comes with the app. Android has an encoder for it only since version 10, cannot change its bitrate during a call
   and has no way to conceal a lost frame.
 - **The picture is turned before it is encoded**, so the other side always gets it upright and needs no angle.
-- **The call screen is an activity of its own** above the web page, and the call lives in a service. The back button hides the
-  app instead of returning to the chat: the notification of a call is not visible without a permission that we do not ask for,
-  so nothing else would lead back to the call.
+- **The call screen is an activity of its own** above the web page, and the call lives in a service. The back button returns
+  to the page, where a bar leads back to the call. The notification of a call is not visible without a permission that we do
+  not ask for.
+- **An incoming call** opens its screen only while the app is in front, and without any sound of ringing. The rest needs push
+  messages and a full-screen notification.
 
 ## iPhone
 

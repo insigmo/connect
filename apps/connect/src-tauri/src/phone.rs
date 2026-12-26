@@ -23,7 +23,7 @@ use tauri::{
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    calls::{Party, VideoCodec},
+    calls::Party,
     dto::{bytes_from_hex, hex},
     error::{Code, Failure},
     secrets::{SecretStorage, Unavailable},
@@ -77,11 +77,15 @@ pub(crate) struct CopiedIn {
 }
 
 /// What this phone can do with video.
-#[derive(Debug, Deserialize)]
-#[allow(dead_code, reason = "until the signalling exists, only trials use it")]
-pub(crate) struct VideoCodecs {
-    pub(crate) encode: Vec<VideoCodec>,
-    pub(crate) decode: Vec<VideoCodec>,
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VideoAbilities {
+    /// Names of the formats that it both encodes and decodes, the best first.
+    pub(crate) codecs: Vec<String>,
+    /// The largest picture that camera and codecs manage: lines, and pictures per
+    /// second.
+    pub(crate) lines: u32,
+    pub(crate) per_second: u32,
 }
 
 /// The plugin answers with an empty object if there is nothing to say.
@@ -144,12 +148,10 @@ impl Phone {
         done.await.map(drop).map_err(|_| Failure::Internal.into())
     }
 
-    /// The formats of video that the chips of this phone handle, the best one
-    /// first. For the agreement with the other device before a call.
-    #[allow(dead_code, reason = "until the signalling exists, only trials use it")]
-    pub(crate) async fn video_codecs(&self) -> Result<VideoCodecs, Code> {
-        let codecs = self.0.run_mobile_plugin_async("videoCodecs", ());
-        codecs.await.map_err(|_| Failure::Internal.into())
+    /// What the chips of this phone can do. Blocks the thread for a moment.
+    pub(crate) fn video_abilities(&self) -> Result<VideoAbilities, Code> {
+        let abilities = self.0.run_mobile_plugin("videoAbilities", ());
+        abilities.map_err(|_| Failure::Internal.into())
     }
 
     async fn tell(&self, command: &str, text: &str) -> Result<(), Code> {

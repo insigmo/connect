@@ -3,6 +3,7 @@ import { useStore, useValue, type Page, type Tab } from './store';
 import { Icon, IconButton, type IconName } from './ui';
 import { Chat } from './screens/chat';
 import { AddPage } from './screens/add';
+import { CallsPage, CallView } from './screens/call';
 import { MePage } from './screens/me';
 import { PeoplePage } from './screens/people';
 import { PersonPage } from './screens/person';
@@ -18,6 +19,7 @@ export function App() {
       {status.phase === 'new' && <FirstLaunch />}
       {status.phase === 'failed' && <Failed code={status.code} />}
       {status.phase === 'ready' && <Main />}
+      {status.phase === 'ready' && <CallView />}
       <ToastView />
     </>
   );
@@ -68,19 +70,6 @@ const Nothing = () => (
     </svg>
     <p>{t.chat.choose}</p>
   </div>
-);
-
-const CallsPage = () => (
-  <>
-    <div class="head">
-      <h1>{t.calls.title}</h1>
-    </div>
-    <div class="empty">
-      <Icon name="phone" />
-      <h2>{t.calls.later}</h2>
-      <p>{t.calls.text}</p>
-    </div>
-  </>
 );
 
 const tabs: { tab: Tab; icon: IconName }[] = [

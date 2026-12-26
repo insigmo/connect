@@ -45,17 +45,26 @@ async fn news(slot: &Slot) -> ScreenEvent {
     timeout(LIMIT, next).await.expect("an event")
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn there_is_one_call_and_its_end_is_final() {
-    let reserve = |stage| CallScreen::reserve(Handle::current(), stage);
-    let mut screen = reserve(Stage::Incoming).unwrap();
-    assert_eq!(reserve(Stage::Calling).err(), Some(Busy));
-    let slot = find(screen.id).unwrap();
-    assert!(find(screen.id + 1).is_none());
+fn view(phase: CallPhase) -> View {
+    View {
+        phase,
+        peer_muted: false,
+        interrupted: false,
+        can_video: true,
+    }
+}
 
-    assert_eq!(news(&slot).await, ScreenEvent::Stage(Stage::Incoming));
-    slot.act(Action::Answer);
-    assert_eq!(screen.next_action().await, Action::Answer);
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_call_is_final() {
+    let incoming = view(CallPhase::Incoming);
+    let (screen, mut actions) = CallScreen::new(Handle::current(), incoming);
+    let slot = find(screen.id).unwrap();
+    assert!(find(i64::MAX).is_none());
+
+    assert_eq!(news(&slot).await, ScreenEvent::View(incoming));
+    let answer = Action::Answer { video: true };
+    slot.act(answer);
+    assert_eq!(actions.next().await, Some(answer));
     // Before there is any media, sound is neither sent nor heard.
     slot.send_sound(Some(&mut [1; FRAME]), Duration::ZERO);
     let mut samples = [1; FRAME];
@@ -63,19 +72,46 @@ async fn there_is_one_call_and_its_end_is_final() {
     assert_eq!(samples, [0; FRAME]);
 
     slot.act(Action::HangUp);
-    let over = Stage::Ended(Ending::HungUp);
-    assert_eq!(news(&slot).await, ScreenEvent::Stage(over));
-    screen.set_stage(Stage::Active);
-    screen.set_stage(Stage::Ended(Ending::Lost));
-    assert_eq!(*slot.stage.borrow(), over);
-    assert_eq!(screen.next_action().await, Action::HangUp);
+    let over = view(CallPhase::Ended(CallEnd::HungUp));
+    assert_eq!(news(&slot).await, ScreenEvent::View(over));
+    screen.set_view(view(CallPhase::Active));
+    screen.set_view(view(CallPhase::Ended(CallEnd::ConnectionLost)));
+    assert_eq!(*slot.view.borrow(), over);
+    // What was pressed before the end still counts.
+    assert_eq!(actions.next().await, Some(Action::HangUp));
+    assert_eq!(actions.next().await, None);
 
-    // The next one takes the place, and dropping it ends it.
-    let next = reserve(Stage::Calling).unwrap();
-    assert!(find(screen.id).is_none());
-    let slot = find(next.id).unwrap();
-    drop(next);
-    assert!(slot.is_over());
+    // Whoever loses interest ends the call. The screen can still read why.
+    let (other, mut actions) = CallScreen::new(Handle::current(), incoming);
+    let (id, slot) = (other.id, find(other.id).unwrap());
+    drop(other);
+    assert!(slot.is_over() && find(id).is_some());
+    assert_eq!(actions.next().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_media_take_the_place_of_the_first() {
+    let (endpoints, [a, b]) = connections().await;
+    let (screen, _actions) = CallScreen::new(Handle::current(), view(CallPhase::Active));
+    let slot = find(screen.id).unwrap();
+    let first = call(&a);
+    screen.connect(first.clone(), None);
+    first.hang_up().await;
+    let config = Config::new(2);
+    let [here, there] = [&a, &b].map(|conn| Call::start(conn.clone(), config).unwrap());
+    screen.connect(Arc::new(here), Some(VideoCodec::H264));
+    let connected =
+        async { while news(&slot).await != ScreenEvent::Connected(Some(VideoCodec::H264)) {} };
+    timeout(LIMIT, connected).await.expect("the second media");
+    there
+        .send_video(Instant::now(), true, &[0, 0, 1, 0x67, 1, 2])
+        .unwrap();
+    let arrives = async { while slot.next_picture().await.is_none() {} };
+    timeout(LIMIT, arrives).await.expect("a picture");
+    drop(screen);
+    for endpoint in &endpoints {
+        endpoint.close().await;
+    }
 }
 
 /// Two screens that talk, without going through the reservation.
@@ -88,12 +124,12 @@ impl Talk {
     async fn new() -> Self {
         let (endpoints, connections) = connections().await;
         let slots = connections.each_ref().map(|connection| {
-            let (slot, _) = Slot::new(Handle::current(), Stage::Calling);
+            let (slot, _) = Slot::new(Handle::current(), view(CallPhase::Calling));
             slot.media.send_replace(Some(Media {
                 call: call(connection),
-                codec: VideoCodec::H265,
+                codec: Some(VideoCodec::H265),
             }));
-            slot.set_stage(Stage::Active);
+            slot.set_view(view(CallPhase::Active));
             slot
         });
         Self { slots, endpoints }
@@ -101,7 +137,7 @@ impl Talk {
 
     async fn close(self) {
         for slot in &self.slots {
-            slot.set_stage(Stage::Ended(Ending::HungUp));
+            slot.set_end(CallEnd::HungUp);
         }
         for endpoint in &self.endpoints {
             endpoint.close().await;
@@ -151,8 +187,12 @@ async fn sound_goes_there_and_a_muted_phone_is_silent() {
 async fn pictures_go_there_and_events_come_back() {
     let talk = Talk::new().await;
     let [one, other] = &talk.slots;
-    assert_eq!(news(one).await, ScreenEvent::Stage(Stage::Active));
-    assert_eq!(news(one).await, ScreenEvent::Connected(VideoCodec::H265));
+    let active = ScreenEvent::View(view(CallPhase::Active));
+    assert_eq!(news(one).await, active);
+    assert_eq!(
+        news(one).await,
+        ScreenEvent::Connected(Some(VideoCodec::H265))
+    );
     let target = async {
         loop {
             if let ScreenEvent::Encoder(target) = one.next_event().await {
@@ -189,14 +229,14 @@ async fn pictures_go_there_and_events_come_back() {
 
     // The one who receives knows what itself has sent, for measurements.
     assert!(lock(&one.probe).picture_came_back(&frame).is_some());
-    assert_eq!(news(other).await, ScreenEvent::Stage(Stage::Active));
+    assert_eq!(news(other).await, active);
     assert!(other.stats().received_bitrate > 0.0);
     talk.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_picture_that_does_not_fit_is_dropped() {
-    let (slot, _actions) = Slot::new(Handle::current(), Stage::Active);
+    let (slot, _actions) = Slot::new(Handle::current(), view(CallPhase::Active));
     *lock(&slot.waiting) = Some(VideoFrame {
         data: vec![1; 10],
         keyframe: false,

@@ -19,7 +19,6 @@
 //! release would separate users from their profiles.
 
 mod app;
-#[cfg(any(test, target_os = "android"))]
 mod calls;
 mod commands;
 mod dto;
@@ -130,12 +129,23 @@ pub fn run() {
             // With unusable options the app only says so.
             let options = options.unwrap_or_else(|_| fallback_options());
             #[cfg(all(target_os = "android", debug_assertions))]
-            calls::trial::prepare(&handle, options.relays.clone());
+            calls::prepare_trials(&handle, options.relays.clone());
+            let devices = calls::system(&handle);
             let events = handle.clone();
-            let app = App::new(options, folder, storage, move |event: AppEvent| {
+            let report = move |event: AppEvent| {
+                #[cfg(desktop)]
+                if let AppEvent::Call { call } = &event
+                    && call.phase == dto::CallPhaseDto::Incoming
+                    && let Some(window) = events.get_webview_window(WINDOW)
+                {
+                    // The app has no sound of its own yet, so the taskbar has to do.
+                    let attention = Some(tauri::UserAttentionType::Critical);
+                    let _ = window.request_user_attention(attention);
+                }
                 // It fails only while the app is closing.
                 let _ = events.emit(EVENT, event);
-            });
+            };
+            let app = App::new(options, folder, storage, devices, report);
             setup.manage(app.clone());
             setup.manage(Closing::default());
             open_window(&handle, webview_data)?;

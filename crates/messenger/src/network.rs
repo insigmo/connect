@@ -12,13 +12,17 @@ use connect_store::{ContactState, FollowState, FollowedInvite, Store, StoreError
 use tokio::{select, sync::watch, task::JoinSet, time::sleep};
 
 use crate::{
-    Event,
+    Event, calls,
     context::{Context, Network, now},
     session::{self, is_conflict},
 };
 
 /// Longest sleep, in case the clock was changed or the device was suspended.
 const MAX_SLEEP: Duration = Duration::from_mins(1);
+
+/// Closing a connection discards what is on its way. The end of a call gets this
+/// long to reach the contact.
+const LAST_WORDS: Duration = Duration::from_millis(300);
 
 /// Runs everything until the messenger is stopped or dropped, then closes the
 /// storage.
@@ -32,6 +36,7 @@ pub(crate) async fn supervise(
         let mut tasks = JoinSet::new();
         tasks.spawn(accept(context.clone(), network.endpoint.clone()));
         tasks.spawn(deliver(context.clone()));
+        tasks.spawn(calls::watch(context.clone()));
         if let Some(invites) = &network.invites {
             tasks.spawn(receive_strangers(context.clone(), invites.clone()));
             tasks.spawn(follow_invites(context.clone(), invites.clone()));
@@ -40,6 +45,9 @@ pub(crate) async fn supervise(
         select! {
             _ = stop.wait_for(|stop| *stop) => {}
             _ = is_locked.wait_for(|locked| *locked) => {}
+        }
+        if context.leave_call() {
+            sleep(LAST_WORDS).await;
         }
         tasks.shutdown().await;
         close(network).await;

@@ -34,8 +34,6 @@ class MainActivity : TauriActivity() {
 
   override fun onStart() {
     super.onStart()
-    // Android may have dropped the call screen while the call went on.
-    if (CallService.engine != null) startActivity(CallActivity.intent(this))
     askBackFirst()
   }
 

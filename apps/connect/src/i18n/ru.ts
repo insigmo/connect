@@ -71,7 +71,24 @@ const errors: Partial<Record<ErrorCode, string>> = {
   fileUnavailable: 'Файл не читается. Возможно, его переместили или удалили.',
   storage: 'Не удалось сохранить. Проверьте, есть ли место на диске.',
   badLink: 'Эту ссылку открыть нельзя.',
+  noCalls: 'На этом устройстве звонки пока не работают.',
+  inCall: 'Сначала завершите разговор, который идёт сейчас.',
+  unknownCall: 'Этот звонок уже закончился.',
 };
+
+/** 252 becomes «4 мин 12 с». */
+const duration = (seconds: number) => {
+  const parts = [
+    [Math.floor(seconds / 3600), 'ч'],
+    [Math.floor(seconds / 60) % 60, 'мин'],
+    [seconds % 60, 'с'],
+  ] as const;
+  const shown = parts.filter(([value]) => value > 0).slice(0, 2);
+  return shown.length > 0 ? shown.map(([value, unit]) => `${value}\u00a0${unit}`).join(' ') : '0\u00a0с';
+};
+
+const unavailable =
+  'Звонить с этого устройства пока нельзя: приложение ещё не умеет работать с его камерой и звуком. Переписка работает.';
 
 export const ru = {
   locale: 'ru',
@@ -254,8 +271,66 @@ export const ru = {
 
   calls: {
     title: 'Звонки',
-    text: 'Здесь будет история звонков.',
-    later: 'Звонки появятся позже. Пока можно только переписываться.',
+    empty: 'Звонков пока не было',
+    emptyText: 'Здесь появятся входящие, исходящие и пропущенные.',
+    unavailable,
+    imitated: 'Пробная сборка: камера и звук не настоящие, собеседник вас не услышит.',
+    kinds: { audio: 'звонок', video: 'видеозвонок' },
+    duration,
+    /** The history, when the user called. */
+    outgoing: {
+      answered: (kind: string) => `Исходящий ${kind}`,
+      unanswered: (kind: string) => `Исходящий ${kind}, нет ответа`,
+      declined: (kind: string) => `Исходящий ${kind} отклонён`,
+      busy: (kind: string) => `Исходящий ${kind}, линия занята`,
+      cancelled: (kind: string) => `Вы отменили ${kind}`,
+      failed: (kind: string) => `Исходящий ${kind} не состоялся`,
+    },
+    /** The history, when the other person called. */
+    incoming: {
+      answered: (kind: string) => `Входящий ${kind}`,
+      unanswered: (kind: string) => `Пропущенный ${kind}`,
+      declined: (kind: string) => `Вы отклонили ${kind}`,
+      busy: (kind: string) => `Пропущенный ${kind}: шёл другой разговор`,
+      cancelled: (kind: string) => `Пропущенный ${kind}`,
+      failed: (kind: string) => `Пропущенный ${kind}: здесь звонки пока не работают`,
+    },
+    calling: 'Соединяемся…',
+    ringing: 'Ждём ответа…',
+    isCalling: (kind: string) => `Входящий ${kind}`,
+    answer: 'Ответить',
+    answerWithoutVideo: 'Ответить без видео',
+    decline: 'Отклонить',
+    cancel: 'Отменить',
+    hangUp: 'Завершить',
+    mute: 'Без звука',
+    withoutVideo: 'Без видео',
+    hide: 'Свернуть звонок',
+    back: 'Вернуться',
+    lasts: (time: string) => `Разговор длится ${time}`,
+    direct: 'Напрямую',
+    throughServer: 'Через сервер, зашифровано',
+    searching: 'Выбираем путь…',
+    interrupted: 'Связь прервалась, ждём…',
+    lines: (height: number) => `${height}p`,
+    delay: (millis: number) => `задержка ${millis}\u00a0мс`,
+    peerMuted: 'Микрофон собеседника выключен',
+    peerWithoutVideo: 'Камера собеседника выключена',
+    noCommonVideo: 'У ваших устройств нет общего формата видео, поэтому только звук',
+    ends: {
+      hungUp: 'Разговор закончен',
+      hungUpByPeer: 'Собеседник завершил разговор',
+      declined: 'Вы отклонили звонок',
+      declinedByPeer: 'Собеседник отклонил звонок',
+      busy: 'Линия занята: идёт другой разговор',
+      cancelled: 'Звонок отменён',
+      missed: 'Звонок пропущен',
+      noAnswer: 'Нет ответа',
+      unreachable: 'Не получилось связаться: устройство собеседника не в сети',
+      unsupported: 'На устройстве собеседника звонки пока не работают',
+      connectionLost: 'Связь прервалась',
+      failed: 'Не получилось начать разговор',
+    },
   },
 
   share: {

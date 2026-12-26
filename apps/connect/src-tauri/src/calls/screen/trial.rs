@@ -1,15 +1,15 @@
-//! Calls for tests, before there is any signalling. Only in development builds.
+//! Calls for tests without profiles and contacts. Only in development builds.
 //!
 //! `CallTrialReceiver.kt` starts a call when `adb` tells it to. The app then waits
 //! at an address of its own, with new keys, for `phone_peer`, an example program
-//! of `connect-call`, and does what a user of the real signalling would do.
+//! of `connect-call`, and does what the messenger would do.
 //!
 //! The peer can send two commands as messages: `keyframe`, because the decoder
 //! that sees the pictures is not where they are asked for, and `ceiling <bits>`.
 
 #![allow(unsafe_code, reason = "exported functions")]
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use connect_call::media;
 use connect_core::identity::{DeviceRecord, ProfileKey};
@@ -24,7 +24,8 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, async_runtime};
 
 use super::{
-    Action, Call, CallScreen, Duration, Ending, Party, Stage, VideoCodec, find, lock, probe::Way,
+    Action, Actions, CALLS, Call, CallEnd, CallPhase, CallScreen, Duration, Handle, Party, Slot,
+    VideoCodec, View, lock, probe::Way,
 };
 use crate::phone::Phone;
 
@@ -43,14 +44,12 @@ struct Setting {
 struct Trial {
     ticket: Option<String>,
     error: Option<String>,
-    call: Option<i64>,
 }
 
 static SETTING: OnceLock<Setting> = OnceLock::new();
 static TRIAL: Mutex<Trial> = Mutex::new(Trial {
     ticket: None,
     error: None,
-    call: None,
 });
 
 /// Has to be called once before the first trial.
@@ -61,9 +60,6 @@ pub(crate) fn prepare(handle: &AppHandle, relays: Relays) {
 
 async fn run(video: bool, incoming: bool, codec: VideoCodec) -> Result<(), Error> {
     let setting = SETTING.get().ok_or("the app has not started yet")?;
-    let codecs = setting.phone.video_codecs().await;
-    eprintln!("video codecs of this phone: {codecs:?}");
-
     let key = DeviceKey::generate();
     let record = DeviceRecord::issue(&ProfileKey::generate()?, key.node_id(), 1, 0);
     let endpoint = Endpoint::bind(key, &record, Config::new(setting.relays.clone())).await?;
@@ -76,16 +72,16 @@ async fn run(video: bool, incoming: bool, codec: VideoCodec) -> Result<(), Error
         name: "Тимур".into(),
         video,
     };
-    let stage = if incoming {
-        Stage::Incoming
+    let phase = if incoming {
+        CallPhase::Incoming
     } else {
-        Stage::Calling
+        CallPhase::Calling
     };
-    let opened = setting.phone.open_call(&party, stage).await;
-    let mut screen = opened.map_err(|_| "there is a call already")?;
-    lock(&TRIAL).call = Some(screen.id);
-    let ending = talk(&endpoint, &mut screen, incoming, codec).await;
-    screen.set_stage(Stage::Ended(ending));
+    let (screen, mut actions) = CallScreen::new(Handle::current(), view(phase));
+    let shown = setting.phone.show_call(screen.id, &party).await;
+    shown.map_err(|_| "the screen did not open")?;
+    let end = talk(&endpoint, &screen, &mut actions, incoming, codec).await;
+    screen.set_view(view(CallPhase::Ended(end)));
     // The end of the call needs a moment to reach the peer.
     tokio::time::sleep(Duration::from_millis(300)).await;
     endpoint.close().await;
@@ -94,41 +90,51 @@ async fn run(video: bool, incoming: bool, codec: VideoCodec) -> Result<(), Error
 
 async fn talk(
     endpoint: &Endpoint,
-    screen: &mut CallScreen,
+    screen: &CallScreen,
+    actions: &mut Actions,
     incoming: bool,
     codec: VideoCodec,
-) -> Ending {
-    if incoming && screen.next_action().await == Action::HangUp {
-        return Ending::HungUp;
-    }
-    let connection = tokio::select! {
-        action = screen.next_action() => {
-            eprintln!("{action:?} before anybody was there");
-            return Ending::HungUp;
+) -> CallEnd {
+    let mut camera = false;
+    let mut is_waiting = incoming;
+    let connection = loop {
+        tokio::select! {
+            action = actions.next() => match action {
+                None | Some(Action::HangUp) => return CallEnd::HungUp,
+                Some(Action::Answer { .. }) => is_waiting = false,
+                Some(Action::Camera(on)) => camera = on,
+                Some(Action::Mute(_)) => {}
+            },
+            connection = connect(endpoint), if !is_waiting => match connection {
+                Some(connection) => break connection,
+                None => return CallEnd::Unreachable,
+            },
         }
-        connection = connect(endpoint) => connection,
-    };
-    let Some(connection) = connection else {
-        return Ending::Unreachable;
     };
     let Ok(call) = Call::start(connection.clone(), media::Config::new(CALL)) else {
-        return Ending::Unreachable;
+        return CallEnd::Failed;
     };
-    let call = std::sync::Arc::new(call);
-    screen.connect(call.clone(), codec);
+    let call = Arc::new(call);
+    call.set_video_enabled(camera);
+    screen.connect(call.clone(), Some(codec));
+    screen.set_view(view(CallPhase::Active));
     loop {
         let message = tokio::select! {
-            action = screen.next_action() => match action {
-                Action::HangUp => {
-                    connection.close();
-                    return Ending::HungUp;
+            action = actions.next() => {
+                match action {
+                    None | Some(Action::HangUp) => {
+                        connection.close();
+                        return CallEnd::HungUp;
+                    }
+                    Some(Action::Camera(on)) => call.set_video_enabled(on),
+                    Some(_) => {}
                 }
-                Action::Answer => continue,
-            },
+                continue;
+            }
             message = connection.recv_message() => message,
         };
         let Ok(message) = message else {
-            return Ending::Lost;
+            return CallEnd::ConnectionLost;
         };
         let text = String::from_utf8_lossy(&message);
         match text.split_once(' ') {
@@ -142,6 +148,20 @@ async fn talk(
     }
 }
 
+fn view(phase: CallPhase) -> View {
+    View {
+        phase,
+        peer_muted: false,
+        interrupted: false,
+        can_video: true,
+    }
+}
+
+/// The call that began last, whoever began it.
+fn latest() -> Option<Arc<Slot>> {
+    lock(&CALLS).back().map(|(_, slot)| slot.clone())
+}
+
 async fn connect(endpoint: &Endpoint) -> Option<Connection> {
     loop {
         if let Ok(connection) = endpoint.accept().await?.accept().await {
@@ -153,13 +173,13 @@ async fn connect(endpoint: &Endpoint) -> Option<Connection> {
 fn report() -> Value {
     let trial = lock(&TRIAL);
     let mut report = json!({ "ticket": trial.ticket, "error": trial.error });
-    let Some(slot) = trial.call.and_then(find) else {
+    let Some(slot) = latest() else {
         return report;
     };
     let stats = slot.stats();
     let probe = lock(&slot.probe);
     let millis = |delay: &Duration| delay.as_secs_f64() * 1000.0;
-    report["stage"] = format!("{:?}", *slot.stage.borrow()).into();
+    report["stage"] = format!("{:?}", slot.view.borrow().phase).into();
     report["clicks"] = json!({
         "delays_ms": probe.delays.iter().map(millis).collect::<Vec<_>>(),
         "peaks": probe.peaks,
@@ -225,8 +245,7 @@ extern "system" fn Java_dev_connect_messenger_CallTrial_click(
         2 => Way::Network,
         _ => Way::Off,
     };
-    let call = lock(&TRIAL).call;
-    if let Some(slot) = call.and_then(find) {
+    if let Some(slot) = latest() {
         lock(&slot.probe).start(way);
     }
 }

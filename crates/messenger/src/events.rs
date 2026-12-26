@@ -9,6 +9,8 @@ use std::{
 use connect_core::{content_store::ContentHash, identity::ProfileId};
 use tokio::sync::Notify;
 
+use crate::CallState;
+
 /// Something changed that the interface may want to show.
 ///
 /// Most events only say what to read again with
@@ -57,6 +59,11 @@ pub enum Event {
         /// The contact.
         contact: ProfileId,
     },
+    /// The call that is going on has changed, or has just ended.
+    ///
+    /// A call with another id means that the one before is over, even if its last
+    /// event was not read: a newer event replaces an unread one.
+    Call(CallState),
     /// The profile has moved to another device. This one has stopped using the
     /// network and accepts no more changes; see
     /// [`Messenger::is_locked`](crate::Messenger::is_locked).

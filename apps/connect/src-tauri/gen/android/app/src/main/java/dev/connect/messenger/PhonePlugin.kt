@@ -168,13 +168,15 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /** What the chips of this phone can do with video. */
+  /** What the camera and the chips of this phone can do with video. */
   @Command
-  fun videoCodecs(invoke: Invoke) = later(invoke) {
-    val labels = { isEncoder: Boolean -> JSONArray(DeviceCodecs.formats(isEncoder).map { it.label }) }
+  fun videoAbilities(invoke: Invoke) = later(invoke) {
+    val formats = DeviceCodecs.formats()
+    val (lines, perSecond) = formats.firstOrNull()?.let { DeviceCodecs.best(it, CameraFeed.isFast(activity)) } ?: Pair(0, 0)
     JSObject().apply {
-      put("encode", labels(true))
-      put("decode", labels(false))
+      put("codecs", JSONArray(formats.map { it.label }))
+      put("lines", lines)
+      put("perSecond", perSecond)
     }
   }
 

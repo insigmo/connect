@@ -17,7 +17,7 @@ use connect_net::{
 use connect_store::{ContactState, Store};
 use tokio::sync::{Notify, Semaphore, watch};
 
-use crate::{Error, Event, events::Reporter, peers::Peers, worker::Worker};
+use crate::{Error, Event, calls::Calls, events::Reporter, peers::Peers, worker::Worker};
 
 /// Connection attempts at the same time.
 pub(crate) const MAX_DIALS: usize = 8;
@@ -44,6 +44,7 @@ pub(crate) struct Context {
     pub(crate) downloads: PathBuf,
     pub(crate) reporter: Arc<Reporter>,
     pub(crate) peers: Arc<Peers>,
+    pub(crate) calls: Calls,
     pub(crate) dials: Semaphore,
     /// Someone may have become due in the delivery queue.
     pub(crate) deliveries: Notify,

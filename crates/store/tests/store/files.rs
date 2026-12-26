@@ -221,7 +221,7 @@ fn a_newer_database_is_refused_without_changes() {
             error,
             StoreError::NewerVersion {
                 found: 99,
-                supported: 3
+                supported: 4
             }
         ),
         "{error:?}"

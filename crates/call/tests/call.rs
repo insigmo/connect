@@ -134,6 +134,7 @@ async fn withheld(granted: bool) -> f64 {
                 alone: 6_000_000,
                 shared: 6_000_000,
                 messages: 0,
+                files: 0,
             });
         }
         // 4.4 Mbit/s.

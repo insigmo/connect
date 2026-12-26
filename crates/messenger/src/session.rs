@@ -17,7 +17,10 @@ use connect_store::{
 };
 use tokio::{
     select,
-    sync::mpsc::{self, error::TrySendError},
+    sync::{
+        mpsc::{self, error::TrySendError},
+        watch,
+    },
     time::{sleep, timeout},
 };
 
@@ -28,7 +31,7 @@ use crate::{
     peers::{Dial, Session},
     protocol::{
         Acknowledgement, ConversationEvent, Hello, MAX_FILE_REQUESTS, MAX_UNACKNOWLEDGED, Message,
-        Outdated, VERSION, Violation,
+        Outdated, Signal, VERSION, Violation,
     },
     transfer::{self, Answer},
 };
@@ -217,7 +220,11 @@ async fn serve(context: &Arc<Context>, conn: Connection, dial: Option<Dial>) {
     let session = entry.session.clone();
     let contact = session.contact;
 
-    let end = converse(context, &session, || entry.establish()).await;
+    let establish = || {
+        entry.establish();
+        context.call_connected(&session);
+    };
+    let end = converse(context, &session, establish).await;
     if matches!(end, End::Outdated) {
         let known = context.db.run(move |store| store.contact(&contact)).await;
         if let Ok(Ok(Some(known))) = known {
@@ -227,7 +234,10 @@ async fn serve(context: &Arc<Context>, conn: Connection, dial: Option<Dial>) {
     session.conn.close();
     let has_failed = matches!(end, End::Failed(_));
     match end {
-        End::Superseded(record) => return context.lock(*record).await,
+        End::Superseded(record) => {
+            context.call_disconnected(&session);
+            return context.lock(*record).await;
+        }
         End::Failed(error) => context.report_failure(&error),
         End::Closed | End::Refused | End::Outdated => {}
     }
@@ -239,6 +249,7 @@ async fn serve(context: &Arc<Context>, conn: Connection, dial: Option<Dial>) {
         }
     }
     drop(entry);
+    context.call_disconnected(&session);
     context.deliveries.notify_one();
 }
 
@@ -273,7 +284,7 @@ impl Outbound {
     }
 }
 
-async fn converse(context: &Arc<Context>, session: &Session, establish: impl FnOnce()) -> End {
+async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: impl FnOnce()) -> End {
     let contact = session.contact;
     // Asked again now that the session is listed: if the contact was blocked or
     // changed the device in between, either this sees it or the session is
@@ -303,6 +314,12 @@ async fn converse(context: &Arc<Context>, session: &Session, establish: impl FnO
         return end;
     }
 
+    let (greeted, is_greeted) = watch::channel(false);
+    let establish = || {
+        establish();
+        greeted.send_replace(true);
+    };
+
     // All in one task, so that they end together.
     let reader = Reader {
         context,
@@ -314,6 +331,8 @@ async fn converse(context: &Arc<Context>, session: &Session, establish: impl FnO
     let result = select! {
         () = session.is_outdated.notified() => Err(End::Outdated),
         result = write(&session.conn, urgent_queue, part_queue) => result,
+        result = write_signals(session) => result,
+        result = read_signals(context, session, is_greeted) => result,
         result = reader.run(establish) => result,
         result = send_events(context, session, &outbound) => result,
         result = transfer::serve(context, session, &outbound, request_queue) => result,
@@ -333,14 +352,48 @@ async fn write(
     mut urgent: mpsc::Receiver<Vec<u8>>,
     mut parts: mpsc::Receiver<Vec<u8>>,
 ) -> Endless {
+    // The part that waits for its turn, which depends on a call.
+    let mut next_part = None;
     loop {
+        let part = async {
+            if next_part.is_none() {
+                next_part = parts.recv().await;
+            }
+            if let Some(part) = &next_part {
+                conn.file_turn(part.len()).await;
+            }
+        };
         let message = select! {
             biased;
             message = urgent.recv() => message,
-            message = parts.recv() => message,
+            () = part => next_part.take(),
         };
         let message = message.ok_or(End::Closed)?;
         conn.send_message(&message).await?;
+    }
+}
+
+async fn write_signals(session: &Session) -> Endless {
+    let mut signals = session.take_signals().ok_or(End::Closed)?;
+    loop {
+        let signal = signals.recv().await.ok_or(End::Closed)?;
+        session.conn.send_signal(&signal).await?;
+    }
+}
+
+/// Handles the signals of the peer once both sides have said hello.
+async fn read_signals(
+    context: &Arc<Context>,
+    session: &Arc<Session>,
+    mut is_greeted: watch::Receiver<bool>,
+) -> Endless {
+    // The sender lives as long as this future.
+    let _ = is_greeted.wait_for(|greeted| *greeted).await;
+    loop {
+        let bytes = session.conn.recv_signal().await?;
+        if let Some(signal) = Signal::decode(&bytes)? {
+            context.receive_signal(session, signal);
+        }
     }
 }
 
@@ -425,6 +478,7 @@ impl Reader<'_> {
 
     async fn greeted(&self, hello: Hello) -> Result<(), End> {
         let contact = self.session.contact;
+        self.session.set_version(hello.version);
         let address = Some(hello.address).filter(|text| self.is_acceptable_address(text));
         let name = Some(hello.name).filter(|name| is_valid_name(name));
         let is_renamed = self

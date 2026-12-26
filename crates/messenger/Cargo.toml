@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+connect-call = { path = "../call" }
 connect-core = { path = "../core" }
 connect-net = { path = "../net" }
 connect-store = { path = "../store" }
@@ -21,6 +22,7 @@ thiserror = "2.0.24"
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+connect-call = { path = "../call", features = ["synthetic"] }
 # The same version as iroh itself. Only for a relay on this computer.
 iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"] }
 tempfile = "3.27.0"

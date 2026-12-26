@@ -51,7 +51,7 @@ fn version_1_is_upgraded_with_its_data() {
     let dir = version_1_database(&owner, &contact);
     for _ in 0..2 {
         let store = Store::open(&dir.path().join("db"), &key(), owner.public()).unwrap();
-        assert_eq!(version(&store.conn).unwrap(), 3);
+        assert_eq!(version(&store.conn).unwrap(), 4);
         let uses = store.file_uses().unwrap();
         assert_eq!(uses.len(), 1);
         assert_eq!(uses[0].state, crate::FileState::Available);
@@ -60,6 +60,8 @@ fn version_1_is_upgraded_with_its_data() {
             .unwrap();
         assert_eq!(all.len(), 3);
         assert_eq!(all[0].content.text, "Старое Сообщение");
+        assert!(all.iter().all(|message| message.call.is_none()));
+        assert!(store.calls(None, 10).unwrap().is_empty());
         // The index that version 2 adds covers the old messages.
         for query in ["старое", "holiday"] {
             let found = store.search(query, None, None, 10).unwrap();
@@ -84,5 +86,5 @@ fn a_failed_step_leaves_the_version_before_it() {
 
     // The next start continues from there.
     run(&mut conn, MIGRATIONS).unwrap();
-    assert_eq!(version(&conn).unwrap(), 3);
+    assert_eq!(version(&conn).unwrap(), 4);
 }

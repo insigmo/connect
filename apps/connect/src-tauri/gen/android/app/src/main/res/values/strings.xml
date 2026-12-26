@@ -21,12 +21,23 @@
     <string name="call_end">Завершить</string>
     <string name="call_answer">Ответить</string>
     <string name="call_decline">Отклонить</string>
-    <string name="call_over">Звонок завершён</string>
-    <string name="call_declined">Звонок отклонён</string>
-    <string name="call_busy">Занято</string>
-    <string name="call_no_answer">Не отвечает</string>
-    <string name="call_unreachable">Не удалось соединиться</string>
+    <string name="call_answer_audio">Ответить без видео</string>
+    <string name="call_interrupted">Связь прервалась, пробуем вернуть</string>
+    <string name="call_peer_muted">Микрофон собеседника выключен</string>
+    <string name="call_peer_without_video">Камера собеседника выключена</string>
+    <!-- As `calls.ends` in ru.ts. -->
+    <string name="call_over">Разговор закончен</string>
+    <string name="call_over_by_peer">Собеседник завершил разговор</string>
+    <string name="call_declined">Вы отклонили звонок</string>
+    <string name="call_declined_by_peer">Собеседник отклонил звонок</string>
+    <string name="call_busy">Линия занята: идёт другой разговор</string>
+    <string name="call_cancelled">Звонок отменён</string>
+    <string name="call_missed">Звонок пропущен</string>
+    <string name="call_no_answer">Нет ответа</string>
+    <string name="call_unreachable">Не получилось связаться: устройство собеседника не в сети</string>
+    <string name="call_unsupported">На устройстве собеседника звонки пока не работают</string>
     <string name="call_lost">Связь прервалась</string>
+    <string name="call_failed">Не получилось начать разговор</string>
     <string name="state_on">Включено</string>
     <string name="state_off">Выключено</string>
 </resources>

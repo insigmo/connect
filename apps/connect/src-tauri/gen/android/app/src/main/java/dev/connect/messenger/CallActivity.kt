@@ -76,8 +76,8 @@ class CallActivity : AppCompatActivity() {
       view.setPadding(covered.left, covered.top, covered.right, covered.bottom)
       WindowInsetsCompat.CONSUMED
     }
-    // Leaving the screen is not hanging up. The app comes back with this screen.
-    onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
+    // Leaving the screen is not hanging up. The page below leads back to the call.
+    onBackPressedDispatcher.addCallback(this) { finish() }
 
     find<TextView>(R.id.call_name).text = call.name
     press(R.id.call_mute) { it.setMuted(!it.state.isMuted) }
@@ -87,6 +87,10 @@ class CallActivity : AppCompatActivity() {
     press(R.id.call_end) { it.hangUp() }
     press(R.id.call_decline) { it.hangUp() }
     press(R.id.call_answer) { answer(it) }
+    press(R.id.call_answer_audio) {
+      it.setCameraOn(false)
+      answer(it)
+    }
     preparePictures(call)
     turning = object : OrientationEventListener(this) {
       override fun onOrientationChanged(angle: Int) {
@@ -105,6 +109,8 @@ class CallActivity : AppCompatActivity() {
   override fun onStart() {
     super.onStart()
     call?.setVisible(true)
+    // In the background Android would have refused to start it.
+    CallService.refresh(this)
     if (call != null && turning.canDetectOrientation()) turning.enable()
     main.post(everySecond)
   }
@@ -206,22 +212,25 @@ class CallActivity : AppCompatActivity() {
     val call = call ?: return
     val state = call.state
     if (state.stage.isOver) {
-      find<View>(R.id.call_controls).isEnabled = false
-      find<TextView>(R.id.call_path).setText(ending(state.stage))
+      find<View>(R.id.call_incoming).isVisible = false
+      find<View>(R.id.call_controls).isVisible = false
+      find<TextView>(R.id.call_path).setText(state.stage.text)
       find<TextView>(R.id.call_details).isVisible = false
       find<View>(R.id.call_path_icon).isVisible = false
       CallService.setAtEar(false)
       // Long enough to read why, unless the user knows it.
-      main.postDelayed(::finish, if (state.stage == Stage.HUNG_UP) 300 else 2500)
+      main.postDelayed(::finish, if (state.stage.isOwnEnd) 300 else 3000)
       return
     }
     val isIncoming = state.stage == Stage.INCOMING
     find<View>(R.id.call_controls).isVisible = !isIncoming
     find<View>(R.id.call_incoming).isVisible = isIncoming
+    find<View>(R.id.call_answer_audio).isVisible = isIncoming && call.isVideoCall
 
     toggle(R.id.call_mute, state.isMuted)
     toggle(R.id.call_camera, !state.isCameraOn)
     toggle(R.id.call_speaker, state.route == Route.SPEAKER)
+    find<View>(R.id.call_camera).isEnabled = state.canVideo
     find<View>(R.id.call_switch).isEnabled = state.isCameraOn
 
     find<View>(R.id.call_own_frame).isVisible = state.isCameraOn && !isIncoming
@@ -229,6 +238,11 @@ class CallActivity : AppCompatActivity() {
     // It keeps its surface, because a decoder may need it any moment.
     find<View>(R.id.call_no_peer).isVisible = !hasPicture
     find<TextView>(R.id.call_initial).text = call.name.trim().take(1).uppercase()
+    val hasLeftVideo = state.stage == Stage.ACTIVE && call.isVideoCall && state.canVideo && !state.hasPeerVideo
+    find<TextView>(R.id.call_note).text = listOfNotNull(
+      if (state.isPeerMuted) getString(R.string.call_peer_muted) else null,
+      if (hasLeftVideo) getString(R.string.call_peer_without_video) else null,
+    ).joinToString("\n")
     placePeer()
     showPath(state, call.isVideoCall)
     showTime()
@@ -241,10 +255,9 @@ class CallActivity : AppCompatActivity() {
     val isDirect = state.path == CallCore.DIRECT
     find<TextView>(R.id.call_path).setText(
       when {
-        state.stage == Stage.CALLING -> R.string.call_calling
-        state.stage == Stage.RINGING -> R.string.call_ringing
-        state.stage == Stage.INCOMING -> if (isVideoCall) R.string.call_incoming_video else R.string.call_incoming
-        !isKnown -> R.string.call_connecting
+        state.stage == Stage.INCOMING && isVideoCall -> R.string.call_incoming_video
+        state.isInterrupted -> R.string.call_interrupted
+        !isKnown -> state.stage.text
         isDirect -> R.string.call_direct
         else -> R.string.call_server
       }
@@ -268,15 +281,6 @@ class CallActivity : AppCompatActivity() {
     if (since == null) return
     val seconds = (SystemClock.elapsedRealtime() - since) / 1000
     view.text = android.text.format.DateUtils.formatElapsedTime(seconds)
-  }
-
-  private fun ending(stage: Stage) = when (stage) {
-    Stage.DECLINED -> R.string.call_declined
-    Stage.BUSY -> R.string.call_busy
-    Stage.NO_ANSWER -> R.string.call_no_answer
-    Stage.UNREACHABLE -> R.string.call_unreachable
-    Stage.LOST -> R.string.call_lost
-    else -> R.string.call_over
   }
 
   private fun toggle(id: Int, isOn: Boolean) {

@@ -26,6 +26,8 @@ internal class PeerPicture(private val call: Long, private val resized: (Picture
   private val nowhere = Surface(nowhereTexture)
 
   @Volatile private var isClosed = false
+  /** The pictures have a format that nobody has agreed on. */
+  private var isUnknown = false
   private val lock = Any()
   private var surface: Surface? = null
   private var decoder: Decoder? = null
@@ -68,6 +70,12 @@ internal class PeerPicture(private val call: Long, private val resized: (Picture
   }
 
   private fun decode(isKeyframe: Boolean, format: VideoFormat?, ageUs: Long) {
+    if (isKeyframe && format == null) isUnknown = true else if (isKeyframe) isUnknown = false
+    if (isUnknown) {
+      // Another keyframe would not help.
+      CallCore.takePicture(call, null)
+      return
+    }
     val current = synchronized(lock) {
       decoder?.takeIf { it.hasFailed || (isKeyframe && format != null && it.format != format) }?.let {
         it.close()
