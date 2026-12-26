@@ -22,7 +22,7 @@ use crate::{
 };
 
 const UNFINISHED: &str = "restoring";
-const COMPLETE: &str = "restored";
+pub(super) const COMPLETE: &str = "restored";
 
 /// What a profile consists of, the database last: with it the profile exists.
 const PARTS: [&str; 5] = [
@@ -36,7 +36,7 @@ const PARTS: [&str; 5] = [
 const SECRET_VERSION: u8 = 1;
 
 /// The entry in the key storage next to that of the keys.
-fn secret_name(id: &str) -> String {
+pub(super) fn secret_name(id: &str) -> String {
     format!("{id}.backup")
 }
 
@@ -190,7 +190,7 @@ impl Folder {
     }
 }
 
-fn remove_folder(path: &Path) -> io::Result<()> {
+pub(super) fn remove_folder(path: &Path) -> io::Result<()> {
     match retry_while_busy(|| fs::remove_dir_all(path)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),

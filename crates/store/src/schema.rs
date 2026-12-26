@@ -15,7 +15,12 @@ const MIGRATIONS: &[Migration] = &[
     search::create_index,
     |tx| Ok(tx.execute_batch(VERSION_3)?),
     |tx| Ok(tx.execute_batch(VERSION_4)?),
+    |tx| Ok(tx.execute_batch(VERSION_5)?),
 ];
+
+/// Version of the tables that this crate makes. It reads the pieces of an
+/// [`export`](crate::Store::export) up to this one.
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
 ///
@@ -138,6 +143,11 @@ CREATE TABLE open_call (
     answered INTEGER NOT NULL,
     started_at INTEGER NOT NULL
 ) STRICT;
+";
+
+/// `uninformed` is 1 while the contact may not know the owner's present device.
+const VERSION_5: &str = "
+ALTER TABLE contacts ADD COLUMN uninformed INTEGER NOT NULL DEFAULT 0;
 ";
 
 pub(crate) fn version(conn: &Connection) -> Result<i64, StoreError> {

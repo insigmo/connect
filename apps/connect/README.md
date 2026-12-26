@@ -43,7 +43,8 @@ Two profiles that find each other without any outside server, on Windows: build 
 
 The keys of a profile are in the key storage of the system: Credential Manager, Keychain or Secret Service. Deleting the
 folder leaves them there, in an entry named after the file `id` of the folder. The secret of the backup has an entry of its own with `.backup` at
-the end.
+the end, and so have the keys of a device that waits for a profile, with `.arriving`. Erasing a profile after a move in the app deletes the
+entries too.
 
 `connect://` links open the app only after an installation, because nothing registers the scheme for a development build.
 

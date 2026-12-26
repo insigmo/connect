@@ -17,8 +17,9 @@ pub const FIRST_RETRY_DELAY_SECS: u64 = 5;
 pub const MAX_RETRY_DELAY_SECS: u64 = 60 * 60;
 
 impl Store {
-    /// Approved contacts for whom something waits, or from whom a file is
-    /// wanted, and whose next attempt is due.
+    /// Approved contacts for whom something waits, from whom a file is wanted, or
+    /// who do not know the owner's [device](Self::announce_device) yet, and whose
+    /// next attempt is due.
     ///
     /// A wait longer than [`MAX_RETRY_DELAY_SECS`] can only come from a clock
     /// that was set back, so it does not count.
@@ -42,7 +43,8 @@ impl Store {
         let mut statement = self.conn.prepare_cached(
             "SELECT profile, next_attempt_at FROM contacts
              WHERE state = 1
-               AND (EXISTS (SELECT 1 FROM outbox WHERE outbox.contact = contacts.id)
+               AND (uninformed = 1
+                    OR EXISTS (SELECT 1 FROM outbox WHERE outbox.contact = contacts.id)
                     OR EXISTS (SELECT 1 FROM attachments JOIN messages ON messages.id = message
                                WHERE messages.contact = contacts.id AND attachments.state = 1))
              ORDER BY id",

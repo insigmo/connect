@@ -23,7 +23,10 @@ use connect_store::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Code, Failure};
+use crate::{
+    app::moving::{ArrivalDto, MoveDto},
+    error::{Code, Failure},
+};
 
 /// Longest part of an answered message that is shown, in characters.
 const QUOTE_LEN: usize = 200;
@@ -167,6 +170,14 @@ pub(crate) enum AppEvent {
     BackupProgress {
         done: u64,
         total: u64,
+    },
+    /// The move of the profile to another device.
+    Move {
+        state: Option<MoveDto>,
+    },
+    /// The arrival of a profile from another device.
+    Arrival {
+        state: Option<ArrivalDto>,
     },
 }
 

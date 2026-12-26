@@ -29,7 +29,9 @@ use crate::{
     call::Call,
     calls::Calls,
     context::{Context, MAX_DIALS, Network, now, placeholder_name},
-    events, files, network,
+    events, files,
+    moving::{Moves, Outgoing},
+    network,
     peers::Peers,
     worker::Worker,
 };
@@ -60,6 +62,9 @@ pub struct Config {
     /// What this device can do in a call. Nothing if it cannot make calls: then
     /// callers are told so.
     pub calls: Option<CallSupport>,
+    /// The names of [settings](Store::setting) that belong to this device, above all
+    /// that of its record. A move to a new device leaves them out.
+    pub device_settings: &'static [&'static str],
 }
 
 /// A file to send.
@@ -144,6 +149,7 @@ impl Messenger {
             mut files,
             downloads,
             calls,
+            device_settings,
         } = config;
         let own = profile.public();
         if record.profile() != own || store.owner() != own {
@@ -159,10 +165,12 @@ impl Messenger {
         let prepare = move || {
             let is_locked = prepare(&mut store, &mut files, &folder, &own_record, invite_address)?;
             let contacts = approved_contacts(&store)?;
-            Ok::<_, Error>((store, files, is_locked, contacts))
+            let is_held = Outgoing::read(&store)?.is_some_and(|known| known.is_released);
+            Ok::<_, Error>((store, files, is_locked, is_held, contacts))
         };
         let prepared = spawn_blocking(prepare).await;
-        let (store, files, is_locked, contacts) = prepared.map_err(|_| Error::Stopped)??;
+        let (store, files, is_locked, is_held, contacts) =
+            prepared.map_err(|_| Error::Stopped)??;
 
         let relays = match &net.relays {
             Relays::Urls(urls) => urls.clone(),
@@ -206,6 +214,10 @@ impl Messenger {
             followed: Notify::new(),
             greetings: Mutex::new(contacts),
             is_locked: watch::Sender::new(is_locked),
+            is_held: watch::Sender::new(is_held),
+            is_quiet: watch::Sender::new(false),
+            moves: Moves::default(),
+            device_settings,
             backing_up: Arc::default(),
         });
         let (stop, stop_signal) = watch::channel(false);
@@ -239,7 +251,8 @@ impl Messenger {
     }
 
     /// Whether the profile has moved to another device. The database can still
-    /// be [read](Self::read); every change fails with [`Error::Locked`].
+    /// be [read](Self::read); every change fails with [`Error::Locked`]. During the
+    /// last steps of a [move](Self::start_move) changes fail with [`Error::Moving`].
     #[must_use]
     pub fn is_locked(&self) -> bool {
         *self.context.is_locked.borrow()
@@ -324,10 +337,14 @@ impl Messenger {
         &self,
         change: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, Error> {
-        if self.is_locked() {
-            return Err(Error::Locked);
-        }
-        Ok(self.context.db.run(change).await??)
+        let context = self.context.clone();
+        let checked = move |store: &mut Store| {
+            // Here and not before: a change that comes after the last look at the
+            // content for a move would be lost.
+            context.check_active()?;
+            Ok::<_, Error>(change(store)?)
+        };
+        self.context.db.run(checked).await?
     }
 
     /// Where a stored file is, for reading only.
@@ -350,9 +367,7 @@ impl Messenger {
     ///
     /// Returns [`Error::NoRelay`] without relays, or another [`Error`].
     pub async fn create_invite(&self, kind: InviteKind) -> Result<Invite, Error> {
-        if self.is_locked() {
-            return Err(Error::Locked);
-        }
+        self.context.check_active()?;
         let invites = self.context.network()?.invites.as_ref();
         let invites = invites.ok_or(Error::NoRelay)?;
         let (key, address, relay) = (
@@ -418,9 +433,7 @@ impl Messenger {
     /// Returns [`Error::NoRelay`] without relays, [`StoreError::OwnProfile`] for
     /// the owner's invite, or another [`Error`].
     pub async fn follow_invite(&self, invite: Invite, name: Option<String>) -> Result<(), Error> {
-        if self.is_locked() {
-            return Err(Error::Locked);
-        }
+        self.context.check_active()?;
         if self.context.network()?.invites.is_none() {
             return Err(Error::NoRelay);
         }
@@ -498,9 +511,7 @@ impl Messenger {
     /// Returns [`Error::Files`] or [`Error::Io`] if a file cannot be read or
     /// copied, or another [`Error`]. Nothing is sent then.
     pub async fn send(&self, contact: ProfileId, draft: Draft) -> Result<MessageRef, Error> {
-        if self.is_locked() {
-            return Err(Error::Locked);
-        }
+        self.context.check_active()?;
         let message = MessageRef {
             author: self.profile(),
             id: MessageId::generate()?,
@@ -727,6 +738,11 @@ impl Messenger {
                 invites.network_changed().await;
             }
         }
+        self.context.moves.retry();
+        if *self.context.is_held.borrow() {
+            // Nobody but the new device matters now.
+            return Ok(());
+        }
         let contacts = self
             .write(|store| {
                 store.retry_all_now()?;
@@ -753,9 +769,7 @@ impl Messenger {
     /// [`StoreError::UnknownContact`], [`StoreError::ContactNotApproved`] or
     /// another [`Error`].
     pub async fn start_call(&self, contact: ProfileId, video: bool) -> Result<CallId, Error> {
-        if self.is_locked() {
-            return Err(Error::Locked);
-        }
+        self.context.check_active()?;
         self.context.network()?;
         let known = self.read(move |store| store.contact(&contact)).await?;
         let known = known.ok_or(StoreError::UnknownContact)?;
@@ -887,7 +901,7 @@ fn prepare(
     Ok(false)
 }
 
-fn approved_contacts(store: &Store) -> Result<HashSet<ProfileId>, StoreError> {
+pub(crate) fn approved_contacts(store: &Store) -> Result<HashSet<ProfileId>, StoreError> {
     let contacts = store.contacts()?.into_iter();
     let approved = contacts.filter(|contact| contact.state == ContactState::Approved);
     Ok(approved.map(|contact| contact.profile).collect())

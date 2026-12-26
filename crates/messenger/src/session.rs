@@ -174,6 +174,8 @@ fn admit(
     if profile == own.profile() {
         return Ok(match own.evaluate(peer) {
             RecordDecision::Replace => Admission::Superseded(peer.clone()),
+            // The old device after a move whose confirmation was lost.
+            RecordDecision::Outdated => Admission::TellOutdated(own.clone()),
             _ => Admission::Refuse,
         });
     }
@@ -485,6 +487,9 @@ impl Reader<'_> {
             .context
             .db
             .run(move |store| {
+                // The hello comes only after the contact has stored this device's
+                // record.
+                store.contact_informed(&contact)?;
                 if let Some(address) = address {
                     store.set_contact_address(&contact, &address)?;
                 }

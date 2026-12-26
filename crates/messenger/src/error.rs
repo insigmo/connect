@@ -1,4 +1,4 @@
-use connect_core::{content_store, invite::CreateInviteError};
+use connect_core::{RandomError, content_store, invite::CreateInviteError};
 use connect_net::BindError;
 use connect_store::StoreError;
 
@@ -12,6 +12,13 @@ pub enum Error {
     /// The profile has moved to another device, so this one may only be read.
     #[error("the profile has moved to another device")]
     Locked,
+    /// The profile is on its way to another device, so nothing can be changed here at
+    /// the moment.
+    #[error("the profile is on its way to another device")]
+    Moving,
+    /// The profile was not given to another device.
+    #[error("there is no such move")]
+    NoMove,
     /// The device record or the database belongs to another profile than the key.
     #[error("the configuration mixes several profiles")]
     WrongProfile,
@@ -42,6 +49,9 @@ pub enum Error {
     /// An invite could not be made.
     #[error(transparent)]
     CreateInvite(#[from] CreateInviteError),
+    /// The system could not supply secure random bytes.
+    #[error(transparent)]
+    Random(#[from] RandomError),
     /// The database refused or failed.
     #[error(transparent)]
     Store(#[from] StoreError),

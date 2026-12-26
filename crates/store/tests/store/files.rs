@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use connect_core::invite::Invite;
-use connect_store::{DatabaseKey, MessageContent, Store, StoreError};
+use connect_store::{DatabaseKey, MessageContent, SCHEMA_VERSION, Store, StoreError};
 
 use crate::{
     NOW, Person, alice_and_bob, attachment, database_key, id, invite_address, key, open, profile,
@@ -221,8 +221,8 @@ fn a_newer_database_is_refused_without_changes() {
             error,
             StoreError::NewerVersion {
                 found: 99,
-                supported: 4
-            }
+                supported
+            } if supported == i64::from(SCHEMA_VERSION)
         ),
         "{error:?}"
     );

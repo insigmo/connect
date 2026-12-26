@@ -74,6 +74,7 @@ mod files;
 mod followed;
 mod groups;
 mod messages;
+mod moving;
 mod outbox;
 mod schema;
 mod search;
@@ -93,4 +94,6 @@ pub use followed::{FollowState, FollowedInvite};
 pub use messages::{
     MAX_PAGE_LEN, Message, MessageStatus, PageStart, Position, Reaction, ReceiveOutcome, Rejection,
 };
+pub use moving::Staging;
 pub use outbox::{FIRST_RETRY_DELAY_SECS, MAX_RETRY_DELAY_SECS};
+pub use schema::SCHEMA_VERSION;

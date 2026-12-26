@@ -29,6 +29,15 @@ pub(crate) trait SecretStorage: Send + Sync {
 
     /// Saves a secret in place of an earlier one.
     fn save(&self, name: &str, secret: &[u8]) -> Result<(), Unavailable>;
+
+    /// Destroys a secret. Its name is not used again. A storage that cannot delete
+    /// entries keeps an empty one.
+    fn forget(&self, name: &str) -> Result<(), Unavailable> {
+        match self.load(name)? {
+            Some(_) => self.save(name, &[]),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Everything secret about a profile on this device.
@@ -170,6 +179,13 @@ mod system {
             let entry = self.entry(name)?;
             entry.set_secret(secret).map_err(|error| report(&error))
         }
+
+        fn forget(&self, name: &str) -> Result<(), Unavailable> {
+            match self.entry(name)?.delete_credential() {
+                Ok(()) | Err(Error::NoEntry) => Ok(()),
+                Err(error) => Err(report(&error)),
+            }
+        }
     }
 
     #[cfg(target_os = "windows")]
@@ -212,6 +228,14 @@ pub(crate) mod tests {
         pub(crate) is_locked: bool,
         /// Claims to save without doing so.
         pub(crate) forgets: bool,
+        pub(crate) refused: Mutex<String>,
+    }
+
+    impl Memory {
+        /// From now on nothing can be saved under this name.
+        pub(crate) fn refuse(&self, name: &str) {
+            name.clone_into(&mut self.refused.lock().unwrap());
+        }
     }
 
     impl SecretStorage for Memory {
@@ -224,13 +248,21 @@ pub(crate) mod tests {
         }
 
         fn save(&self, name: &str, secret: &[u8]) -> Result<(), Unavailable> {
-            if self.is_locked {
+            if self.is_locked || *self.refused.lock().unwrap() == name {
                 return Err(Unavailable);
             }
             if !self.forgets {
                 let mut entries = self.entries.lock().unwrap();
                 entries.insert(name.to_owned(), secret.to_vec());
             }
+            Ok(())
+        }
+
+        fn forget(&self, name: &str) -> Result<(), Unavailable> {
+            if self.is_locked {
+                return Err(Unavailable);
+            }
+            self.entries.lock().unwrap().remove(name);
             Ok(())
         }
     }
@@ -301,7 +333,8 @@ pub(crate) mod tests {
         let store: Arc<keyring_core::CredentialStore> = store;
         let entry = keyring_core::Entry::new_in_store(&store, service, &name).unwrap();
         let attributes = entry.get_attributes().unwrap();
-        entry.delete_credential().unwrap();
+        storage.forget(&name).unwrap();
+        storage.forget(&name).unwrap();
         assert_eq!(*loaded, secret);
         assert_eq!(attributes["persistence"].to_lowercase(), "local");
         assert_eq!(storage.load(&name), Ok(None));

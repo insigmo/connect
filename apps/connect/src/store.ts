@@ -4,11 +4,13 @@
 import { useEffect, useState } from 'preact/hooks';
 import type {
   AppEvent,
+  Arrival,
   Backend,
   Call,
   Calls,
   MessageRef,
   Network,
+  OutgoingMove,
   Overview,
   Person,
   PickedFile,
@@ -27,7 +29,8 @@ export type Page =
   | { kind: 'person'; contact: string }
   | { kind: 'search'; contact: string | null }
   | { kind: 'share' }
-  | { kind: 'add'; link: string };
+  | { kind: 'add'; link: string }
+  | { kind: 'move' };
 
 /** What the user has begun to write to somebody. */
 export interface Composition {
@@ -68,6 +71,10 @@ export interface State {
   isBackingUp: boolean;
   /** Bytes of the backup that is being written or restored. */
   backupProgress: { done: number; total: number } | null;
+  /** The profile on its way to another device. */
+  move: OutgoingMove | null;
+  /** A profile on its way to this device. */
+  arrival: Arrival | null;
 }
 
 /** How long the end of a call is shown, in milliseconds. */
@@ -103,6 +110,8 @@ export class Store {
     isCallHidden: false,
     isBackingUp: false,
     backupProgress: null,
+    move: null,
+    arrival: null,
   };
 
   readonly #subscribers = new Set<() => void>();
@@ -148,16 +157,22 @@ export class Store {
 
   async setStatus(status: Status) {
     if (status.phase === 'ready') {
-      const [settings, network, calls, call] = await Promise.all([
+      const [settings, network, calls, call, move] = await Promise.all([
         this.backend.settings(),
         this.backend.network(),
         this.backend.calls(),
         this.backend.call(),
+        this.backend.outgoingMove(),
       ]);
       await this.refresh();
-      this.set({ settings, network, calls });
+      this.set({ settings, network, calls, move, arrival: null });
       if (call) this.#showCall(call);
       if (status.locked) this.notify('locked', t.notice.locked);
+    } else if (status.phase === 'new') {
+      // Also after the profile was erased.
+      this.closePages();
+      this.set({ overview: null, settings: null, move: null, notices: [], tab: 'people', compositions: {} });
+      this.set({ arrival: await this.backend.arrival() });
     }
     this.set({ status });
     if (status.phase === 'ready') await this.openInvite();
@@ -205,6 +220,12 @@ export class Store {
         break;
       case 'backupProgress':
         this.set({ backupProgress: { done: event.done, total: event.total } });
+        break;
+      case 'move':
+        this.set({ move: event.state });
+        break;
+      case 'arrival':
+        this.set({ arrival: event.state });
         break;
       case 'filesDropped': {
         const page = this.state.pages.at(-1);

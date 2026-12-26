@@ -67,6 +67,12 @@ pub(crate) enum Code {
     /// Another profile or a newer device writes there.
     BackupInUse,
     BackupRunning,
+    /// The profile is on its way to another device.
+    Moving,
+    /// There is no move that could be cancelled or taken back.
+    NoMove,
+    BadMove,
+    MoveCodeTooNew,
     /// Written like the others, as one word.
     #[serde(untagged)]
     Failure(Failure),
@@ -124,6 +130,9 @@ impl From<Error> for Code {
         match error {
             Error::Stopped => Self::Stopped,
             Error::Locked => Self::Locked,
+            Error::Moving => Self::Moving,
+            Error::NoMove => Self::NoMove,
+            Error::Network(_) => Self::Failure(Failure::Network),
             Error::InvalidName => Self::InvalidName,
             Error::NoRelay => Self::NoRelay,
             Error::UnknownRequest => Self::UnknownRequest,

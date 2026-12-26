@@ -67,6 +67,8 @@ function standIn(overview: Partial<Overview>, messages: Message[] = [], change: 
     callHistory: async () => [],
     isPhone: () => false,
     backup: async () => ({ available: true, hasPhrase: false, folder: null, last: null }),
+    outgoingMove: async () => null,
+    arrival: async () => null,
     ...change,
   };
   const backend = new Proxy(known, {
@@ -164,10 +166,10 @@ describe('the interface', () => {
   });
 
   it('creates a profile only with a name and says what does not work yet', async () => {
-    const { backend, sent } = standIn({}, [], { status: async () => ({ phase: 'new' }) });
+    const { backend, sent } = standIn({}, [], { status: async () => ({ phase: 'new' }), isPhone: () => true });
     await show(backend);
     expect(button(t.start.begin).disabled).toBe(true);
-    const later = button(new RegExp(t.start.move));
+    const later = button(new RegExp(t.start.restore));
     expect(later.disabled).toBe(true);
     expect(later.textContent).toContain(t.start.notYet);
     await write('#name', '  Ира ');
@@ -537,6 +539,105 @@ describe('the interface', () => {
     await press(t.restore.withoutDamaged);
     expect(sent('restoreBackup')).toEqual([[false], [true]]);
     expect(place.textContent).toContain(t.restore.lost(1));
+  });
+
+  const openMove = async () => {
+    await press(t.tabs.me);
+    await press(new RegExp(`^${t.move.open}`));
+  };
+
+  it('moves a profile only after the owner was warned', async () => {
+    const { backend, sent, emit } = standIn({}, [], {
+      checkMoveCode: async (text) => {
+        if (!text.startsWith('connect-move:')) throw new BackendError('badMove');
+      },
+    });
+    await show(backend);
+    await openMove();
+    await write('textarea', 'connect://invite/x');
+    await press(t.move.next);
+    expect(place.textContent).toContain(t.errors.badMove!);
+    await write('textarea', 'connect-move:1.x');
+    await press(t.move.next);
+    expect(place.textContent).toContain(t.move.confirmWarning);
+    expect(sent('startMove')).toEqual([]);
+    await press(t.move.start);
+    expect(sent('startMove')).toEqual([['connect-move:1.x']]);
+
+    const state = { phase: 'copying' as const, done: 1024, total: 4096, problem: null };
+    await emit({ type: 'move', state });
+    const bar = document.querySelector('progress')!;
+    expect([bar.getAttribute('value'), bar.getAttribute('max')]).toEqual(['1024', '4096']);
+    expect(place.textContent).toContain(t.move.effects.copying);
+    await emit({ type: 'move', state: { ...state, problem: 'interrupted' } });
+    expect(place.textContent).toContain(t.move.problems.interrupted);
+    await press(t.move.cancel);
+    expect(sent('cancelMove')).toHaveLength(1);
+    await emit({ type: 'move', state: { ...state, phase: 'failed', problem: 'codeRefused' } });
+    expect(place.textContent).toContain(t.move.problems.codeRefused);
+    expect(document.querySelector('textarea')).not.toBeNull();
+  });
+
+  it('takes a profile back only when the new device does not answer', async () => {
+    const given = { phase: 'handingOver' as const, done: 1, total: 1, problem: null };
+    const { backend, sent, emit } = standIn({}, [], { outgoingMove: async () => given });
+    await show(backend);
+    await openMove();
+    expect(() => button(t.move.cancel)).toThrow();
+    expect(() => button(t.move.takeBack)).toThrow();
+    await emit({ type: 'move', state: { ...given, problem: 'unreachable' } });
+    await press(t.move.takeBack);
+    expect(place.textContent).toContain(t.move.takeBackText);
+    expect(sent('takeBackProfile')).toEqual([]);
+    await press(t.move.takeBackConfirm);
+    expect(sent('takeBackProfile')).toHaveLength(1);
+  });
+
+  it('erases an old device only after a question', async () => {
+    const { backend, sent, emit } = standIn({ people: [person] }, [], { status: async () => ({ phase: 'ready', locked: true }) });
+    const store = await show(backend);
+    await press(t.tabs.me);
+    await press(t.move.erase);
+    expect(place.textContent).toContain(t.move.eraseText);
+    expect(sent('eraseProfile')).toEqual([]);
+    await press(t.move.eraseConfirm);
+    expect(sent('eraseProfile')).toHaveLength(1);
+    await emit({ type: 'status', status: { phase: 'new' } });
+    await settle();
+    expect(place.textContent).toContain(t.start.title);
+    expect(place.textContent).not.toContain(t.notice.locked);
+    expect(store.state.overview).toBeNull();
+  });
+
+  it('shows a code on a new device, then from whom the profile comes', async () => {
+    const waiting = { phase: 'waiting' as const, from: null, done: 0, total: 0, problem: null };
+    const text = 'connect-move:1.secret';
+    const { backend, sent, emit } = standIn({}, [], {
+      status: async () => ({ phase: 'new' }),
+      moveCode: async () => ({ text, expiresAt: Math.floor(Date.now() / 1000) + 600 }),
+    });
+    await show(backend);
+    await press(t.start.move);
+    expect(sent('prepareArrival')).toHaveLength(1);
+    await emit({ type: 'arrival', state: waiting });
+    await settle();
+    expect(document.querySelector('.qr path')).not.toBeNull();
+    expect(place.textContent).not.toContain(text);
+    await press(t.arrival.showText);
+    expect(place.textContent).toContain(text);
+
+    const from = { id: 'ab'.repeat(32), name: HOSTILE };
+    await emit({ type: 'arrival', state: { ...waiting, phase: 'copying', from, done: 5, total: 10 } });
+    expect(place.textContent).toContain(HOSTILE);
+    expect(document.querySelectorAll('script, img')).toHaveLength(0);
+    expect(document.querySelector('progress')!.getAttribute('value')).toBe('5');
+    // What has arrived is not thrown away without a question.
+    await press(t.arrival.cancel);
+    expect(sent('cancelArrival')).toEqual([]);
+    await press(t.arrival.cancelConfirm);
+    expect(sent('cancelArrival')).toHaveLength(1);
+    await emit({ type: 'arrival', state: null });
+    expect(place.textContent).toContain(t.start.title);
   });
 
   it('remembers the theme', async () => {

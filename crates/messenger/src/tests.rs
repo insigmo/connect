@@ -10,6 +10,7 @@ mod delivery;
 mod files;
 mod hostile;
 mod invites;
+mod moving;
 
 use std::{
     fs,
@@ -276,6 +277,7 @@ async fn launch(
         downloads: dir.path().join("downloads"),
         calls,
         profile,
+        device_settings: &[],
     };
     timeout(LIMIT, Messenger::start(config))
         .await

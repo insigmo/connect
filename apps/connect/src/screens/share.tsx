@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Invite, InviteKind } from '../backend/types';
 import { dateAndTime } from '../format';
 import { errorText, t } from '../i18n';
-import { qrCode } from '../qr';
 import { useStore, useValue } from '../store';
-import { Choice, Confirm, Icon, PageHead, type IconName } from '../ui';
+import { Choice, Confirm, Icon, PageHead, QrPicture, type IconName } from '../ui';
 
 type Way = 'qr' | 'link' | 'nfc';
 const ways: { way: Way; icon: IconName }[] = [
@@ -195,7 +194,6 @@ function WayTabs({ way, onChange }: { way: Way; onChange: (way: Way) => void }) 
 
 function Shown({ invite, way }: { invite: Invite; way: 'qr' | 'link' }) {
   const store = useStore();
-  const code = useMemo(() => qrCode(invite.link), [invite.link]);
   if (way === 'link') {
     return (
       <>
@@ -221,11 +219,7 @@ function Shown({ invite, way }: { invite: Invite; way: 'qr' | 'link' }) {
   }
   return (
     <>
-      <div class="qr">
-        <svg viewBox={`0 0 ${code.size} ${code.size}`} role="img" aria-label={t.share.qrLabel} shape-rendering="crispEdges">
-          <path fill="#15171A" d={code.path} />
-        </svg>
-      </div>
+      <QrPicture text={invite.link} label={t.share.qrLabel} />
       <p>{t.share.qrText}</p>
     </>
   );

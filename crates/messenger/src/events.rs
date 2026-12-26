@@ -64,6 +64,9 @@ pub enum Event {
     /// A call with another id means that the one before is over, even if its last
     /// event was not read: a newer event replaces an unread one.
     Call(CallState),
+    /// The move of the profile to another device has begun, got further or failed; see
+    /// [`Messenger::outgoing_move`](crate::Messenger::outgoing_move).
+    MoveChanged,
     /// The profile has moved to another device. This one has stopped using the
     /// network and accepts no more changes; see
     /// [`Messenger::is_locked`](crate::Messenger::is_locked).

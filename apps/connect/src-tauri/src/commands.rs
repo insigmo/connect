@@ -4,6 +4,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 pub(crate) mod backup;
+pub(crate) mod moving;
 
 #[cfg(desktop)]
 use std::path::PathBuf;
@@ -90,6 +91,16 @@ macro_rules! handler {
             crate::commands::backup::choose_restore_folder,
             crate::commands::backup::find_backup,
             crate::commands::backup::restore_backup,
+            crate::commands::moving::outgoing_move,
+            crate::commands::moving::check_move_code,
+            crate::commands::moving::start_move,
+            crate::commands::moving::cancel_move,
+            crate::commands::moving::take_back_profile,
+            crate::commands::moving::erase_profile,
+            crate::commands::moving::arrival,
+            crate::commands::moving::prepare_arrival,
+            crate::commands::moving::move_code,
+            crate::commands::moving::cancel_arrival,
             #[cfg(debug_assertions)]
             crate::commands::test_path,
         ]

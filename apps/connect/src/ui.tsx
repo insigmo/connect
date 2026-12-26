@@ -1,10 +1,11 @@
 // Small parts that several screens use.
 
 import type { ComponentChildren, JSX } from 'preact';
-import { useEffect, useId, useRef } from 'preact/hooks';
+import { useEffect, useId, useMemo, useRef } from 'preact/hooks';
 import { t } from './i18n';
 import { initial, plain } from './format';
 import type { Delivery } from './backend/types';
+import { qrCode } from './qr';
 import { useStore } from './store';
 
 /** Outlines in a square of 24, drawn for this app. */
@@ -62,6 +63,18 @@ export const Face = ({ id, name }: { id: string; name: string }) => (
     {initial(name)}
   </div>
 );
+
+/** A QR code. The text next to it has to say what to do with it. */
+export function QrPicture({ text, label }: { text: string; label: string }) {
+  const code = useMemo(() => qrCode(text), [text]);
+  return (
+    <div class="qr">
+      <svg viewBox={`0 0 ${code.size} ${code.size}`} role="img" aria-label={label} shape-rendering="crispEdges">
+        <path fill="#15171A" d={code.path} />
+      </svg>
+    </div>
+  );
+}
 
 /** Text of another person that cannot affect what stands next to it. */
 export const Name = ({ children }: { children: string }) => <bdi>{plain(children)}</bdi>;

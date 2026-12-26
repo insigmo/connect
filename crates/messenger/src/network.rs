@@ -14,6 +14,8 @@ use tokio::{select, sync::watch, task::JoinSet, time::sleep};
 use crate::{
     Event, calls,
     context::{Context, Network, now},
+    messenger::approved_contacts,
+    moving::drive,
     session::{self, is_conflict},
 };
 
@@ -33,23 +35,39 @@ pub(crate) async fn supervise(
 ) {
     if let Some(network) = &context.network {
         let mut is_locked = context.is_locked.subscribe();
-        let mut tasks = JoinSet::new();
-        tasks.spawn(accept(context.clone(), network.endpoint.clone()));
-        tasks.spawn(deliver(context.clone()));
-        tasks.spawn(calls::watch(context.clone()));
-        if let Some(invites) = &network.invites {
-            tasks.spawn(receive_strangers(context.clone(), invites.clone()));
-            tasks.spawn(follow_invites(context.clone(), invites.clone()));
+        let mut is_held = context.is_held.subscribe();
+        let mut mover = JoinSet::new();
+        mover.spawn(drive(context.clone()));
+        loop {
+            let hold = *is_held.borrow_and_update();
+            let mut tasks = if hold {
+                keep_quiet(&context, network)
+            } else {
+                serve(&context, network)
+            };
+            // An error means that nobody can stop the messenger any more.
+            let is_over = select! {
+                _ = stop.wait_for(|stop| *stop) => true,
+                _ = is_locked.wait_for(|locked| *locked) => true,
+                _ = is_held.wait_for(|held| *held != hold) => false,
+            };
+            if !hold && context.leave_call() {
+                sleep(LAST_WORDS).await;
+            }
+            context.is_quiet.send_replace(false);
+            tasks.shutdown().await;
+            if is_over {
+                break;
+            }
+            if hold {
+                // They were cut off for a while.
+                let contacts = context.db.run(|store| approved_contacts(store)).await;
+                if let Ok(Ok(contacts)) = contacts {
+                    context.greet(contacts);
+                }
+            }
         }
-        // An error means that nobody can stop the messenger any more.
-        select! {
-            _ = stop.wait_for(|stop| *stop) => {}
-            _ = is_locked.wait_for(|locked| *locked) => {}
-        }
-        if context.leave_call() {
-            sleep(LAST_WORDS).await;
-        }
-        tasks.shutdown().await;
+        mover.shutdown().await;
         close(network).await;
     }
     let _ = stop.wait_for(|stop| *stop).await;
@@ -57,6 +75,32 @@ pub(crate) async fn supervise(
     context.files.close().await;
     context.reporter.close();
     finished.send_replace(true);
+}
+
+/// Starts everything that an active messenger does.
+fn serve(context: &Arc<Context>, network: &Network) -> JoinSet<()> {
+    let mut tasks = JoinSet::new();
+    tasks.spawn(accept(context.clone(), network.endpoint.clone()));
+    tasks.spawn(deliver(context.clone()));
+    tasks.spawn(calls::watch(context.clone()));
+    if let Some(invites) = &network.invites {
+        tasks.spawn(receive_strangers(context.clone(), invites.clone()));
+        tasks.spawn(follow_invites(context.clone(), invites.clone()));
+    }
+    tasks
+}
+
+/// Turns everyone away, so that they keep what they have and try again later. No
+/// other network task runs any more when this is called.
+fn keep_quiet(context: &Context, network: &Network) -> JoinSet<()> {
+    let mut tasks = JoinSet::new();
+    let endpoint = network.endpoint.clone();
+    tasks.spawn(async move { while endpoint.accept().await.is_some() {} });
+    if let Some(invites) = network.invites.clone() {
+        tasks.spawn(async move { while invites.receive().await.is_some() {} });
+    }
+    context.is_quiet.send_replace(true);
+    tasks
 }
 
 async fn close(network: &Network) {

@@ -5,6 +5,7 @@ import { Chat } from './screens/chat';
 import { AddPage } from './screens/add';
 import { CallsPage, CallView } from './screens/call';
 import { MePage } from './screens/me';
+import { MovePage } from './screens/move';
 import { PeoplePage } from './screens/people';
 import { PersonPage } from './screens/person';
 import { SearchPage } from './screens/search';
@@ -58,6 +59,8 @@ function PageView({ page }: { page: Page }) {
       return <SharePage />;
     case 'add':
       return <AddPage key={page.link} link={page.link} />;
+    case 'move':
+      return <MovePage />;
   }
 }
 

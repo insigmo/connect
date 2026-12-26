@@ -73,6 +73,17 @@ export const backend: Backend = {
   findBackup: (phrase) => call('find_backup', { phrase }),
   restoreBackup: (withoutDamaged) => call('restore_backup', { withoutDamaged }),
 
+  outgoingMove: () => call('outgoing_move'),
+  checkMoveCode: (text) => call('check_move_code', { text }),
+  startMove: (text) => call('start_move', { text }),
+  cancelMove: () => call('cancel_move'),
+  takeBackProfile: () => call('take_back_profile'),
+  eraseProfile: () => call('erase_profile'),
+  arrival: () => call('arrival'),
+  prepareArrival: () => call('prepare_arrival'),
+  moveCode: () => call('move_code'),
+  cancelArrival: () => call('cancel_arrival'),
+
   settings: () => call('settings'),
   setName: (name) => call('set_name', { name }),
   setDownloadLimit: (bytes) => call('set_download_limit', { bytes }),

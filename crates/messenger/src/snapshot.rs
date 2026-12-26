@@ -1,12 +1,17 @@
 //! The content of a profile on its way to another device: taking it out of the
 //! running messenger and putting it together again.
 //!
-//! This knows nothing about how the content travels. A backup is one way.
+//! This knows nothing about how the content travels. One way is a backup, the other
+//! the network, straight to a new device.
 
-use std::{collections::HashMap, io::Read, path::PathBuf};
+use std::{
+    collections::HashMap,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 use connect_core::{
-    content_store::{self, ContentHash, ContentStore},
+    content_store::{self, ContentHash, ContentStore, OwnerId},
     identity::ProfileId,
 };
 use connect_store::{DatabaseKey, FileState, FileUse, Store, StoreError};
@@ -60,6 +65,24 @@ impl Snapshot {
     }
 }
 
+/// A file of the content store.
+pub(crate) struct StoredFile {
+    pub(crate) hash: ContentHash,
+    pub(crate) len: u64,
+    pub(crate) path: PathBuf,
+}
+
+/// Finds files in the content store. One can be gone because its message was deleted a
+/// moment ago.
+pub(crate) fn find_files(files: &ContentStore, hashes: Vec<ContentHash>) -> Vec<StoredFile> {
+    let find = |hash: ContentHash| {
+        let len = files.size(&hash)?;
+        let path = files.path(&hash).ok()?;
+        Some(StoredFile { hash, len, path })
+    };
+    hashes.into_iter().filter_map(find).collect()
+}
+
 /// Where the content of a profile is put together. Nothing may be there yet.
 #[derive(Debug)]
 pub struct Destination {
@@ -101,6 +124,11 @@ impl Assembly {
         Ok(Self { store, files, uses })
     }
 
+    /// The files that messages use.
+    pub(crate) fn needed(&self) -> Vec<ContentHash> {
+        self.uses.keys().copied().collect()
+    }
+
     /// Whether a message uses this file.
     pub(crate) fn needs(&self, hash: &ContentHash) -> bool {
         self.uses.contains_key(hash)
@@ -113,12 +141,49 @@ impl Assembly {
         len: u64,
         content: impl Read,
     ) -> Result<(), content_store::StoreError> {
+        self.place(hash, |files, owner| {
+            files.import_expected(content, hash, len, owner)
+        })
+    }
+
+    /// Like [`add_file`](Self::add_file), but moves the file at `path` instead of
+    /// copying it.
+    pub(crate) fn move_file(
+        &mut self,
+        hash: ContentHash,
+        path: &Path,
+    ) -> Result<(), content_store::StoreError> {
+        self.place(hash, |files, owner| files.import_file(path, hash, owner))
+    }
+
+    /// Uses a file that an earlier attempt has added. Returns `false` if there is
+    /// none.
+    pub(crate) fn keep_file(
+        &mut self,
+        hash: &ContentHash,
+    ) -> Result<bool, content_store::StoreError> {
+        if !self.files.contains(hash) {
+            return Ok(false);
+        }
+        self.place(*hash, |files, owner| {
+            files.add_reference(hash, owner).map(|_| ())
+        })?;
+        Ok(true)
+    }
+
+    /// Puts a file into the content store with `add` for its first use, and records the
+    /// others.
+    fn place(
+        &mut self,
+        hash: ContentHash,
+        add: impl FnOnce(&mut ContentStore, &OwnerId) -> Result<(), content_store::StoreError>,
+    ) -> Result<(), content_store::StoreError> {
         let uses = self.uses.get(&hash).into_iter().flatten();
         let mut owners = uses.map(|used| owner_id(&used.contact, used.message));
         let Some(first) = owners.next() else {
             return Ok(());
         };
-        self.files.import_expected(content, hash, len, &first)?;
+        add(&mut self.files, &first)?;
         for owner in owners {
             self.files.add_reference(&hash, &owner)?;
         }
@@ -133,8 +198,10 @@ impl Assembly {
         Ok(())
     }
 
-    /// The finished database. The content store is closed.
-    pub(crate) fn finish(self) -> Store {
-        self.store
+    /// The finished database. The content store is closed. No contact knows yet that
+    /// the profile is on another device now, so all of them will be told.
+    pub(crate) fn finish(mut self) -> Result<Store, StoreError> {
+        self.store.announce_device()?;
+        Ok(self.store)
     }
 }

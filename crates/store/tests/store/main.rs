@@ -6,6 +6,7 @@ mod conversation;
 mod copy;
 mod crash;
 mod files;
+mod moving;
 mod queue;
 mod search;
 mod settings;

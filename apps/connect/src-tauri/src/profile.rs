@@ -7,11 +7,14 @@
 //! | `messages.db` | Database, encrypted |
 //! | `files`, `downloads` | Files of the conversations |
 //! | `restoring`, `restored` | A profile that is put together from a backup |
+//! | `arriving` | A profile that comes from another device |
+//! | `erasing` | There while the profile is being deleted |
 //! | `webview` | What the webview keeps, such as the chosen theme |
 //!
 //! The keys belong to the `id`, not to the place of the folder. Two profiles can
 //! therefore never use each other's keys, and a folder may be moved.
 
+mod arrival;
 mod restore;
 
 use std::{
@@ -28,6 +31,7 @@ use connect_messenger::{CallSupport, Config};
 use connect_store::{Store, StoreError};
 
 use crate::{
+    app::backup::OF_THIS_DEVICE,
     dto::{from_hex, hex, now},
     error::{Code, Failure},
     secrets::{Keys, SecretStorage},
@@ -82,6 +86,8 @@ impl Folder {
 
     /// Opens the profile, or returns nothing if none was completely created.
     pub(crate) fn load(&self, storage: &dyn SecretStorage) -> Result<Option<Profile>, Failure> {
+        self.finish_erasing(storage)?;
+        self.finish_arrival(storage)?;
         self.finish_restoring()?;
         let has_data = self.database().try_exists()?;
         let keys = match self.id()? {
@@ -199,6 +205,7 @@ impl Profile {
             files: self.files,
             downloads: self.downloads,
             calls,
+            device_settings: OF_THIS_DEVICE,
         }
     }
 }

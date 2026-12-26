@@ -2,6 +2,7 @@
 //! on this computer. The key storage is one in memory.
 
 mod backup;
+mod moving;
 
 use std::{fs, net::Ipv4Addr, path::Path};
 

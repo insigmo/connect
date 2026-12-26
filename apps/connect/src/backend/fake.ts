@@ -4,6 +4,7 @@
 
 import {
   type AppEvent,
+  type Arrival,
   type Backend,
   type BackupState,
   BackendError,
@@ -14,6 +15,7 @@ import {
   type Invite,
   type Message,
   type Network,
+  type OutgoingMove,
   type Overview,
   type Person,
   type Settings,
@@ -183,12 +185,12 @@ const changeCall = (change: Partial<Call>) => {
 let status: Status = { phase: 'ready', locked: scene === 'locked' };
 const problems: Network[] = ['unreachable', 'intercepted', 'wrongClock'];
 let network: Network = problems.find((problem) => problem === scene) ?? 'reachable';
-if (scene === 'new') status = { phase: 'new' };
 if (scene === 'starting') status = { phase: 'starting' };
 if (scene === 'failed') {
   status = { phase: 'failed', code: (query.get('code') as FailureCode) ?? 'keyStorageUnavailable' };
 }
-if (scene === 'empty' || scene === 'new') {
+if (scene === 'new' || scene.startsWith('arrival')) status = { phase: 'new' };
+if (scene === 'empty' || status.phase === 'new') {
   people = [];
   requests = [];
   followed = [];
@@ -207,6 +209,27 @@ const count = async () => {
     emit({ type: 'backupProgress', done, total: 10 });
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
+};
+
+// Scenes `move-copying`, `move-lost`, `arrival` and `arrival-copying` show a move.
+const GIB = 1024 ** 3;
+const moveScenes: Record<string, OutgoingMove> = {
+  'move-copying': { phase: 'copying', done: 1.2 * GIB, total: 3.4 * GIB, problem: null },
+  'move-lost': { phase: 'handingOver', done: 3.4 * GIB, total: 3.4 * GIB, problem: 'unreachable' },
+};
+let move: OutgoingMove | null = moveScenes[scene] ?? null;
+const setMove = (state: OutgoingMove | null) => {
+  move = state;
+  emit({ type: 'move', state });
+};
+const arrivalScenes: Record<string, Arrival> = {
+  arrival: { phase: 'waiting', from: null, done: 0, total: 0, problem: null },
+  'arrival-copying': { phase: 'copying', from: { id: id('7'), name: 'Ира' }, done: 1.2 * GIB, total: 3.4 * GIB, problem: null },
+};
+let arrival: Arrival | null = arrivalScenes[scene] ?? null;
+const setArrival = (state: Arrival | null) => {
+  arrival = state;
+  emit({ type: 'arrival', state });
 };
 
 const find = (contact: string) => {
@@ -468,6 +491,29 @@ export const backend: Backend = {
     emit({ type: 'status', status });
     return 0;
   },
+
+  outgoingMove: async () => move,
+  async checkMoveCode(text) {
+    if (!text.trim().startsWith('connect-move:')) throw new BackendError('badMove');
+  },
+  async startMove() {
+    const total = 3.4 * GIB;
+    setMove({ phase: 'connecting', done: 0, total: 0, problem: null });
+    setTimeout(() => move && setMove({ phase: 'copying', done: total / 3, total, problem: null }), 1000);
+  },
+  cancelMove: async () => setMove(null),
+  takeBackProfile: async () => setMove(null),
+  async eraseProfile() {
+    status = { phase: 'new' };
+    emit({ type: 'status', status });
+  },
+  arrival: async () => arrival,
+  prepareArrival: async () => setArrival(arrivalScenes.arrival!),
+  moveCode: async () => ({
+    text: `connect-move:1.${'5e'.repeat(16)}.${'Ag7Hj2k9-QmXv7_tLw4'.repeat(20).slice(0, 366)}`,
+    expiresAt: now + 600,
+  }),
+  cancelArrival: async () => setArrival(null),
 
   settings: async () => ({ ...settings }),
   async setName(name) {

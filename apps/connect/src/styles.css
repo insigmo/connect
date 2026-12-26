@@ -249,6 +249,7 @@ small { font-size: .8125rem; color: var(--muted); }
 .file > div { min-width: 0; }
 .file-name { font-weight: 600; line-height: 1.25; }
 .file-note { font-size: .8125rem; }
+.steps { padding-left: 1.5em; display: grid; gap: 8px; list-style: decimal; }
 progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .to-newest { position: relative; height: 0; z-index: 2; }
 .to-newest .sq { position: absolute; right: 16px; bottom: 12px; border: 1.5px solid var(--edge); }

@@ -61,6 +61,38 @@ pub(crate) fn relay_only(builder: Builder) -> Builder {
         .portmapper_config(PortmapperConfig::Disabled)
 }
 
+/// What every endpoint at the address of a device has in common, and its relays.
+/// Protocols and the transport are up to the caller.
+pub(crate) fn builder(
+    key: DeviceKey,
+    config: Config,
+    refusals: &Arc<Refusals>,
+) -> Result<(Builder, Vec<RelayUrl>), BindError> {
+    let relay_mode = config.relays.into_mode();
+    let relays: Vec<RelayUrl> = relay_mode.relay_map().urls();
+    let mut builder = iroh::Endpoint::builder(presets::Minimal)
+        .secret_key(key.into_inner())
+        .relay_mode(relay_mode)
+        .ca_tls_config(watched_check(refusals));
+    if config.paths == Paths::RelayOnly {
+        if relays.is_empty() {
+            return Err(BindError::NoRelays);
+        }
+        builder = relay_only(builder);
+    } else if !config.bind.is_empty() {
+        if config.bind.iter().all(|addr| addr.ip().is_loopback()) {
+            builder = builder.portmapper_config(PortmapperConfig::Disabled);
+        }
+        builder = builder.clear_ip_transports();
+        for addr in config.bind {
+            builder = builder
+                .bind_addr(addr)
+                .map_err(|error| BindError::Network(Box::new(error)))?;
+        }
+    }
+    Ok((builder, relays))
+}
+
 /// Which paths a connection may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paths {
@@ -197,7 +229,7 @@ pub struct Endpoint {
     record: Arc<[u8]>,
     relays: Arc<[RelayUrl]>,
     refusals: Arc<Refusals>,
-    connect_timeout: Duration,
+    pub(crate) connect_timeout: Duration,
     handshakes: Arc<Semaphore>,
 }
 
@@ -229,32 +261,12 @@ impl Endpoint {
         if record.node() != node {
             return Err(BindError::WrongRecord);
         }
-        let relay_mode = config.relays.into_mode();
-        let relays: Vec<RelayUrl> = relay_mode.relay_map().urls();
-
+        let connect_timeout = config.connect_timeout;
         let refusals = Arc::new(Refusals::default());
-        let mut builder = iroh::Endpoint::builder(presets::Minimal)
-            .secret_key(key.into_inner())
+        let (builder, relays) = builder(key, config, &refusals)?;
+        let builder = builder
             .alpns(vec![ALPN.to_vec()])
-            .relay_mode(relay_mode)
-            .ca_tls_config(watched_check(&refusals))
             .transport_config(transport_config(&Arc::default()));
-        if config.paths == Paths::RelayOnly {
-            if relays.is_empty() {
-                return Err(BindError::NoRelays);
-            }
-            builder = relay_only(builder);
-        } else if !config.bind.is_empty() {
-            if config.bind.iter().all(|addr| addr.ip().is_loopback()) {
-                builder = builder.portmapper_config(PortmapperConfig::Disabled);
-            }
-            builder = builder.clear_ip_transports();
-            for addr in config.bind {
-                builder = builder
-                    .bind_addr(addr)
-                    .map_err(|error| BindError::Network(Box::new(error)))?;
-            }
-        }
         let inner = adjust(builder)
             .bind()
             .await
@@ -266,7 +278,7 @@ impl Endpoint {
             record: record.encode().into(),
             relays: relays.into(),
             refusals,
-            connect_timeout: config.connect_timeout,
+            connect_timeout,
             handshakes: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
         })
     }

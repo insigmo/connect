@@ -54,7 +54,11 @@ export type ErrorCode =
   | 'backupTooNew'
   | 'backupStorage'
   | 'backupInUse'
-  | 'backupRunning';
+  | 'backupRunning'
+  | 'moving'
+  | 'noMove'
+  | 'badMove'
+  | 'moveCodeTooNew';
 
 export type Delivery = 'waiting' | 'delivered' | 'read';
 
@@ -279,6 +283,37 @@ export type FoundBackup =
   | { result: 'found'; createdAt: number; size: number }
   | { result: 'unknownWord'; number: number };
 
+/** Why a move does not go on. The devices try again by themselves, except after `codeRefused`. */
+export type MoveProblem = 'unreachable' | 'interrupted' | 'codeRefused' | 'newDeviceOutdated' | 'storage' | 'unusable';
+
+/** The move of the profile from this device to another one. */
+export interface OutgoingMove {
+  /**
+   * `finishing`: this device has paused, but can still go on as before.
+   * `handingOver`: the profile was given away, and nobody has confirmed yet.
+   */
+  phase: 'connecting' | 'copying' | 'finishing' | 'handingOver' | 'failed';
+  done: number;
+  total: number;
+  problem: MoveProblem | null;
+}
+
+/** The arrival of a profile on this device. */
+export interface Arrival {
+  phase: 'waiting' | 'copying' | 'checking';
+  /** Set once the old device has used a code. */
+  from: { id: string; name: string } | null;
+  done: number;
+  total: number;
+  problem: MoveProblem | null;
+}
+
+/** What the old device has to read. It holds a secret. */
+export interface MoveCode {
+  text: string;
+  expiresAt: number;
+}
+
 /**
  * `none`: no servers are configured. `intercepted`: something else answered in
  * the place of a server. `wrongClock`: a server's certificate is not valid now.
@@ -300,7 +335,9 @@ export type AppEvent =
   | { type: 'inviteOpened' }
   | { type: 'filesDropped'; files: PickedFile[] }
   | { type: 'call'; call: Call }
-  | { type: 'backupProgress'; done: number; total: number };
+  | { type: 'backupProgress'; done: number; total: number }
+  | { type: 'move'; state: OutgoingMove | null }
+  | { type: 'arrival'; state: Arrival | null };
 
 export type Theme = 'system' | 'light' | 'dark';
 
@@ -375,6 +412,23 @@ export interface Backend {
   findBackup(phrase: string): Promise<FoundBackup>;
   /** Restores what was found. Returns how many files could not be had. */
   restoreBackup(withoutDamaged: boolean): Promise<number>;
+
+  /** The move that is going on, or the last one if it has failed. */
+  outgoingMove(): Promise<OutgoingMove | null>;
+  /** Fails if the text is no code. Nothing is sent. */
+  checkMoveCode(text: string): Promise<void>;
+  startMove(text: string): Promise<void>;
+  cancelMove(): Promise<void>;
+  /** Makes this device the one of the profile again after it was given away. */
+  takeBackProfile(): Promise<void>;
+  /** Deletes everything here after the profile has moved away. */
+  eraseProfile(): Promise<void>;
+  /** The profile that this device waits for. */
+  arrival(): Promise<Arrival | null>;
+  prepareArrival(): Promise<void>;
+  /** The code before stops working. */
+  moveCode(): Promise<MoveCode>;
+  cancelArrival(): Promise<void>;
 
   settings(): Promise<Settings>;
   setName(name: string): Promise<void>;
