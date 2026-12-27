@@ -171,6 +171,7 @@ const steps = {
     for (const line of lines) console.log(JSON.stringify(line));
     console.log(JSON.stringify(look(file)));
     rmSync(file);
+    if (!lines.slice(-10).some((line) => line.pictures >= 10)) fail('the video did not come back on the wide link');
   },
 
   /** Losses on the way. */
@@ -180,9 +181,11 @@ const steps = {
     await stage('Active');
     await sleep(24_000);
     const { stats } = report();
-    console.log(JSON.stringify(stats), JSON.stringify(lines.at(-1)));
+    console.log(JSON.stringify(stats));
     await exited(peer);
     await over();
+    for (const line of lines) console.log(JSON.stringify(line));
+    if (!lines.slice(-10).some((line) => line.pictures >= 10)) fail('the losses stopped the video');
   },
 
   /** How long sound takes, through the network and back. */
@@ -228,7 +231,10 @@ const steps = {
     const hidden = lines.at(-1);
     const services = shell(`dumpsys activity services ${app} | grep -E 'isForeground|foregroundServiceType' || true`);
     console.log('hidden:', JSON.stringify(hidden), services.trim());
-    if (hidden.sounds < 40) fail('the sound stopped in the background');
+    if (hidden.sounds < 40) {
+      for (const line of lines) console.log(JSON.stringify(line));
+      fail('the sound stopped in the background');
+    }
     if (hidden.pictures > 0) fail('the camera goes on in the background');
     if (!isFree()) fail('the phone is in use');
     shell(`am start -n ${app}/.MainActivity`);
