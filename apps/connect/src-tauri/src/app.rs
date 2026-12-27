@@ -2,6 +2,7 @@
 //! only pass on to this.
 
 pub(crate) mod backup;
+pub(crate) mod groups;
 pub(crate) mod moving;
 
 use std::{
@@ -24,7 +25,7 @@ use crate::{
     dto::{
         AppEvent, CallDto, CallQualityDto, CallsDto, DraftDto, FoundDto, InviteDto, InviteKindDto,
         MessageDto, NetworkState, Overview, PageStartDto, PickedFile, ReadInviteDto, ReferenceDto,
-        SettingsDto, Status, now, parse_call, parse_hash, parse_message, parse_profile,
+        SettingsDto, Status, hex, now, parse_call, parse_hash, parse_message, parse_profile,
     },
     error::{Code, Failure},
     files::{self, Paths},
@@ -254,6 +255,21 @@ impl App {
                     size,
                 } => AppEvent::Progress {
                     contact: id(contact),
+                    hash: hash.to_string(),
+                    received,
+                    size,
+                },
+                Event::GroupsChanged => AppEvent::Groups,
+                Event::GroupChanged { group } => AppEvent::Group {
+                    group: hex(group.as_bytes()),
+                },
+                Event::GroupFileProgress {
+                    group,
+                    hash,
+                    received,
+                    size,
+                } => AppEvent::GroupProgress {
+                    group: hex(group.as_bytes()),
                     hash: hash.to_string(),
                     received,
                     size,

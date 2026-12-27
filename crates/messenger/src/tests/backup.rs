@@ -20,7 +20,7 @@ fn secret() -> BackupSecret {
     BackupSecret::from_bytes(&[3; 32])
 }
 
-async fn back_up(phone: &Phone, disk: &TempDir) -> Result<BackupSummary, Error> {
+pub(super) async fn back_up(phone: &Phone, disk: &TempDir) -> Result<BackupSummary, Error> {
     let folder = Arc::new(LocalFolder::create(disk.path()).unwrap());
     let messenger = &phone.messenger;
     messenger.back_up(folder, secret(), &[RECORD], |_| {}).await
@@ -41,7 +41,7 @@ fn restore(disk: &TempDir, dir: &TempDir, lost_files: LostFiles) -> Result<Resto
 }
 
 /// Restores the backup of the profile 1 on another device and starts there.
-async fn replacement(disk: &TempDir, device: u8, relay: &RelayUrl) -> Phone {
+pub(super) async fn replacement(disk: &TempDir, device: u8, relay: &RelayUrl) -> Phone {
     let dir = tempfile::tempdir().unwrap();
     let restored = restore(disk, &dir, LostFiles::Refuse).unwrap();
     assert_eq!(restored.lost_files, 0);

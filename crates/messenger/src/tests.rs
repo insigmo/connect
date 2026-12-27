@@ -8,6 +8,7 @@ mod calls;
 mod connections;
 mod delivery;
 mod files;
+mod groups;
 mod hostile;
 mod invites;
 mod moving;

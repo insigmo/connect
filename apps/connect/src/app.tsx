@@ -3,6 +3,7 @@ import { useStore, useValue, type Page, type Tab } from './store';
 import { Icon, IconButton, type IconName } from './ui';
 import { Chat } from './screens/chat';
 import { AddPage } from './screens/add';
+import { GroupChat, GroupPage, NewGroupPage } from './screens/groups';
 import { CallsPage, CallView } from './screens/call';
 import { MePage } from './screens/me';
 import { MovePage } from './screens/move';
@@ -53,6 +54,12 @@ function PageView({ page }: { page: Page }) {
       return <Chat key={page.contact} contact={page.contact} at={page.at} />;
     case 'person':
       return <PersonPage key={page.contact} contact={page.contact} />;
+    case 'group':
+      return <GroupChat key={page.group} group={page.group} at={page.at} />;
+    case 'groupInfo':
+      return <GroupPage key={page.group} group={page.group} />;
+    case 'newGroup':
+      return <NewGroupPage />;
     case 'search':
       return <SearchPage key={page.contact ?? ''} contact={page.contact} />;
     case 'share':

@@ -2,16 +2,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { fileSize, plain } from '../format';
 import { t } from '../i18n';
 import { emptyComposition, useStore, useValue } from '../store';
+import { authorName, type Talk } from '../talk';
 import { IconButton } from '../ui';
 import { quoteText } from './message';
 
 /** On a touch keyboard Enter begins a new line, as people expect there. */
 const hasKeyboard = () => matchMedia('(pointer: fine)').matches;
 
-export function Composer({ contact, name, onSent }: { contact: string; name: string; onSent: () => void }) {
+export function Composer({ talk, name, onSent }: { talk: Talk; name: string; onSent: () => void }) {
   const store = useStore();
   const { backend } = store;
-  const composition = useValue((state) => state.compositions[contact]) ?? emptyComposition;
+  const { key } = talk;
+  const composition = useValue((state) => state.compositions[key]) ?? emptyComposition;
   const { text, files, replyTo, editing } = composition;
   const [isSending, setSending] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -32,8 +34,8 @@ export function Composer({ contact, name, onSent }: { contact: string; name: str
     if (!canSend) return;
     setSending(true);
     const command = editing
-      ? backend.edit(contact, editing.id, text.trim())
-      : backend.send(contact, {
+      ? talk.edit(editing.id, text.trim())
+      : talk.send({
           text: text.trim(),
           files: files.map((file) => file.token),
           replyTo: replyTo && { mine: replyTo.mine, id: replyTo.id },
@@ -42,21 +44,21 @@ export function Composer({ contact, name, onSent }: { contact: string; name: str
     setSending(false);
     if (!isDone) return;
     // What was written while the command ran must not be lost.
-    const latest = store.composition(contact);
+    const latest = store.composition(key);
     const isUnchanged = latest.text === text && latest.files === files;
-    store.compose(contact, isUnchanged ? emptyComposition : { replyTo: null, editing: null });
+    store.compose(key, isUnchanged ? emptyComposition : { replyTo: null, editing: null });
     input.current?.focus();
     if (!editing) onSent();
   };
 
   const attach = async () => {
-    await store.attempt(backend.pickFiles().then((picked) => picked.length > 0 && store.addFiles(contact, picked)));
+    await store.attempt(backend.pickFiles().then((picked) => picked.length > 0 && store.addFiles(key, picked)));
     input.current?.focus();
   };
 
   const removeFile = (token: string) => {
     void backend.forgetFiles([token]).catch(() => {});
-    store.compose(contact, { files: files.filter((file) => file.token !== token) });
+    store.compose(key, { files: files.filter((file) => file.token !== token) });
   };
 
   return (
@@ -70,16 +72,16 @@ export function Composer({ contact, name, onSent }: { contact: string; name: str
       {editing && (
         <div class="about">
           <p>{t.chat.editing}</p>
-          <IconButton icon="close" label={t.chat.cancelEdit} onClick={() => store.compose(contact, emptyComposition)} />
+          <IconButton icon="close" label={t.chat.cancelEdit} onClick={() => store.compose(key, emptyComposition)} />
         </div>
       )}
       {replyTo && (
         <div class="about">
           <p>
-            <strong>{t.chat.replying(replyTo.mine ? t.chat.me : name)}</strong>
+            <strong>{t.chat.replying(replyTo.mine ? t.chat.me : replyTo.author ? authorName(replyTo.author) : name)}</strong>
             <span>{quoteText(replyTo)}</span>
           </p>
-          <IconButton icon="close" label={t.chat.cancelReply} onClick={() => store.compose(contact, { replyTo: null })} />
+          <IconButton icon="close" label={t.chat.cancelReply} onClick={() => store.compose(key, { replyTo: null })} />
         </div>
       )}
       {files.length > 0 && (
@@ -102,10 +104,10 @@ export function Composer({ contact, name, onSent }: { contact: string; name: str
           placeholder={t.chat.placeholder}
           aria-label={t.chat.placeholder}
           value={text}
-          onInput={(event) => store.compose(contact, { text: event.currentTarget.value })}
+          onInput={(event) => store.compose(key, { text: event.currentTarget.value })}
           onKeyDown={(event) => {
             if (event.key === 'Escape' && (editing || replyTo)) {
-              store.compose(contact, editing ? emptyComposition : { replyTo: null });
+              store.compose(key, editing ? emptyComposition : { replyTo: null });
             }
             // While letters are composed, Enter belongs to the input method.
             if (event.key !== 'Enter' || event.shiftKey || event.isComposing || !hasKeyboard()) return;

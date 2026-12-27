@@ -306,6 +306,9 @@ pub enum InvalidContent {
     /// The reaction is empty or longer than [`MAX_REACTION_LEN`].
     #[error("a reaction must have 1 to {MAX_REACTION_LEN} bytes")]
     Reaction,
+    /// The message was changed too often.
+    #[error("the message was changed too often")]
+    TooManyEdits,
     /// More than [`MAX_READ_MESSAGES`] messages in one [`Change::Read`].
     #[error("more than {MAX_READ_MESSAGES} messages marked as read at once")]
     TooManyRead,
@@ -384,7 +387,7 @@ pub(crate) fn validate(
 
 /// A received name may later be used to save the file, so it must not lead to
 /// another folder.
-fn is_file_name(name: &str) -> bool {
+pub(crate) fn is_file_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_FILE_NAME_LEN
         && name != "."

@@ -17,8 +17,8 @@ pub const FIRST_RETRY_DELAY_SECS: u64 = 5;
 pub const MAX_RETRY_DELAY_SECS: u64 = 60 * 60;
 
 impl Store {
-    /// Approved contacts for whom something waits, from whom a file is wanted, or
-    /// who do not know the owner's [device](Self::announce_device) yet, and whose
+    /// Approved contacts for whom something waits, also in a group, from whom a file is
+    /// wanted, or who do not know the owner's [device](Self::announce_device) yet, and whose
     /// next attempt is due.
     ///
     /// A wait longer than [`MAX_RETRY_DELAY_SECS`] can only come from a clock
@@ -40,20 +40,22 @@ impl Store {
     ///
     /// Returns an error if the database cannot be read.
     pub fn next_attempts(&self, now: u64) -> Result<Vec<(ProfileId, u64)>, StoreError> {
+        let in_groups = self.group_waiting()?;
         let mut statement = self.conn.prepare_cached(
-            "SELECT profile, next_attempt_at FROM contacts
-             WHERE state = 1
-               AND (uninformed = 1
+            "SELECT profile, next_attempt_at,
+                    (uninformed = 1
                     OR EXISTS (SELECT 1 FROM outbox WHERE outbox.contact = contacts.id)
                     OR EXISTS (SELECT 1 FROM attachments JOIN messages ON messages.id = message
                                WHERE messages.contact = contacts.id AND attachments.state = 1))
-             ORDER BY id",
+             FROM contacts WHERE state = 1 ORDER BY id",
         )?;
         let mut rows = statement.query([])?;
         let mut attempts = Vec::new();
         while let Some(row) = rows.next()? {
             let contact = ProfileId::from_bytes(row.get(0)?).map_err(|_| StoreError::Damaged)?;
-            attempts.push((contact, wait_until(time_from_db(row.get(1)?)?, now)));
+            if row.get(2)? || in_groups.contains(&contact) {
+                attempts.push((contact, wait_until(time_from_db(row.get(1)?)?, now)));
+            }
         }
         Ok(attempts)
     }
@@ -166,7 +168,7 @@ impl Store {
     /// Returns a database error.
     pub fn retry_all_now(&mut self) -> Result<(), StoreError> {
         let tx = self.transaction()?;
-        for table in ["contacts", "followed_invites"] {
+        for table in ["contacts", "followed_invites", "group_people"] {
             tx.execute(
                 &format!("UPDATE {table} SET failed_attempts = 0, next_attempt_at = 0"),
                 [],

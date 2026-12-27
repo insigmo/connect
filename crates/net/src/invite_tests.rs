@@ -25,8 +25,8 @@ use tokio::time::timeout;
 
 use crate::{
     ALPN, Answer, BindError, Config, ConnectError, ContactError, DeviceKey, Endpoint, INVITE_ALPN,
-    Introduction, InviteEndpoint, InviteKey, MAX_INTRODUCTION_RELAYS, MessageError, PeerAddress,
-    RelayUrl, Relays,
+    IncomingRequest, Introduction, InviteEndpoint, InviteKey, MAX_INTRODUCTION_RELAYS,
+    MessageError, PeerAddress, ReceivedRequest, RelayUrl, Relays, Stranger,
     connection::{read_part, write_frame, write_part},
     key,
 };
@@ -41,6 +41,13 @@ fn trust_test_relay(builder: Builder) -> Builder {
 
 fn loopback() -> SocketAddr {
     (Ipv4Addr::LOCALHOST, 0).into()
+}
+
+async fn read(incoming: IncomingRequest) -> Result<ReceivedRequest, ContactError> {
+    match incoming.meet().await? {
+        Stranger::Request(request) => Ok(request),
+        Stranger::Member(_) => panic!("nobody here is in a group"),
+    }
 }
 
 /// Recognises one expected outcome.
@@ -131,7 +138,7 @@ impl Person {
 
     /// Does what the app does with the next stranger.
     async fn serve(&mut self, now: u64) -> Result<Option<Introduction>, ContactError> {
-        let request = self.endpoint.receive().await.unwrap().read().await?;
+        let request = read(self.endpoint.receive().await.unwrap()).await?;
         let admission =
             self.requests
                 .receive(request.profile(), request.name(), request.secret(), now);
@@ -684,7 +691,7 @@ async fn silent_strangers_are_dropped_and_do_not_block_others() {
         let peer = peer.clone();
         async move { peer.connect(to, INVITE_ALPN).await }
     });
-    let reading = tokio::spawn(inviter.endpoint.receive().await.unwrap().read());
+    let reading = tokio::spawn(read(inviter.endpoint.receive().await.unwrap()));
     let silent = silent.await.unwrap().unwrap();
     assert_eq!(
         attempt(&joiner, &invite, &mut inviter, NOW).await,
@@ -697,7 +704,7 @@ async fn silent_strangers_are_dropped_and_do_not_block_others() {
     let hasty = Person::with_limit("Hasty", &relays, Duration::from_secs(1)).await;
     let to = address_of(&hasty.endpoint, &relay);
     let (read, _conn) = tokio::join!(
-        async { hasty.endpoint.receive().await.unwrap().read().await },
+        async { read(hasty.endpoint.receive().await.unwrap()).await },
         // It may be too late already on a slow machine, which is the same to us.
         peer.connect(to, INVITE_ALPN)
     );

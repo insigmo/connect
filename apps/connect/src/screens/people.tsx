@@ -1,9 +1,10 @@
 import { useState } from 'preact/hooks';
-import type { ContactRequest, Followed, LastMessage, Person } from '../backend/types';
+import type { ContactRequest, Followed, Group, LastMessage, Person } from '../backend/types';
 import { t } from '../i18n';
 import { dateAndTime, fingerprint, listTime, nowSeconds, plain } from '../format';
 import { useStore, useValue } from '../store';
 import { callText } from './call';
+import { GroupCard, InvitationDialog, InvitationRow } from './groups';
 import { DeliveryMark, Dialog, Face, Icon, IconButton, Name } from '../ui';
 
 /** Whoever wrote or was added last comes first. Blocked people are in the settings. */
@@ -11,6 +12,10 @@ export const inOrder = (people: Person[]) =>
   people
     .filter((person) => !person.blocked)
     .sort((a, b) => (b.last?.at ?? b.addedAt) - (a.last?.at ?? a.addedAt));
+
+/** People and groups in one list, by the same order. */
+const together = (people: Person[], groups: Group[]): (Person | Group)[] =>
+  [...people, ...groups].sort((a, b) => (b.last?.at ?? b.addedAt) - (a.last?.at ?? a.addedAt));
 
 export function lastText(last: LastMessage | null): string {
   if (!last) return t.people.noMessages;
@@ -27,7 +32,10 @@ export function PeoplePage() {
   if (!overview) return null;
   const people = inOrder(overview.people);
   const { requests, followed } = overview;
-  const isEmpty = people.length + requests.length + followed.length === 0;
+  const invitations = overview.groups.filter((group) => group.standing === 'invited');
+  const groups = overview.groups.filter((group) => group.standing !== 'invited');
+  const isEmpty = people.length + requests.length + followed.length + overview.groups.length === 0;
+  const invitation = invitations.find((entry) => entry.id === opened);
   // Read again on every change, so that the dialog follows the state.
   const request = requests.find((entry) => entry.id === opened);
   const invite = followed.find((entry) => entry.id === opened);
@@ -38,6 +46,7 @@ export function PeoplePage() {
       <div class="head">
         <h1>{t.people.title}</h1>
         <IconButton icon="search" label={t.people.search} onClick={() => store.open({ kind: 'search', contact: null })} />
+        <IconButton icon="people" label={t.group.create} onClick={() => store.open({ kind: 'newGroup' })} />
         <IconButton icon="plus" class="" label={t.people.add} onClick={() => store.open({ kind: 'share' })} />
       </div>
       {isEmpty ? (
@@ -58,9 +67,16 @@ export function PeoplePage() {
           {requests.filter((entry) => !entry.approved).map((entry) => (
             <RequestRow key={entry.id} request={entry} onOpen={() => setOpened(entry.id)} />
           ))}
-          {people.map((person, index) => (
-            <Card key={person.id} person={person} isLead={index === 0} />
+          {invitations.map((group) => (
+            <InvitationRow key={group.id} group={group} onOpen={() => setOpened(group.id)} />
           ))}
+          {together(people, groups).map((entry, index) =>
+            'members' in entry ? (
+              <GroupCard key={entry.id} group={entry} />
+            ) : (
+              <Card key={entry.id} person={entry} isLead={index === 0} />
+            ),
+          )}
           {requests.filter((entry) => entry.approved).map((entry) => (
             <RequestRow key={entry.id} request={entry} onOpen={() => setOpened(entry.id)} />
           ))}
@@ -69,6 +85,7 @@ export function PeoplePage() {
           ))}
         </ul>
       )}
+      {invitation && <InvitationDialog group={invitation} onClose={close} />}
       {request && <RequestDialog request={request} onClose={close} />}
       {!request && invite && <FollowedDialog followed={invite} onClose={close} />}
     </>

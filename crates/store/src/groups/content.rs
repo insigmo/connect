@@ -1,0 +1,190 @@
+//! What members write into their message chains.
+
+use std::fmt;
+
+use connect_core::group_log::EntryHash;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Attachment, InvalidContent, MAX_ATTACHMENTS, MAX_REACTION_LEN, MAX_TEXT_LEN, StoreError,
+    event::{Redacted, is_file_name},
+};
+
+/// Most texts of one message, with the first one.
+pub const MAX_GROUP_VERSIONS: usize = 1000;
+
+/// What a member writes in a message to a group.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupContent {
+    /// The text, or the caption of the attachments.
+    pub text: String,
+    /// Files in the order chosen by the author.
+    pub attachments: Vec<Attachment>,
+    /// The message that this one answers.
+    pub reply_to: Option<EntryHash>,
+}
+
+impl GroupContent {
+    /// A message that is only text.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+}
+
+impl fmt::Debug for GroupContent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GroupContent")
+            .field("text", &Redacted(&self.text))
+            .field("attachments", &self.attachments)
+            .field("reply_to", &self.reply_to)
+            .finish()
+    }
+}
+
+/// One entry of a message chain. A message is named by the hash of its entry.
+///
+/// Changes of one author are ordered by their place in the chains, so they need no
+/// numbers of their own.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum GroupAction {
+    Message(GroupContent),
+    /// The complete new text of one of the author's messages.
+    Edit {
+        target: EntryHash,
+        text: String,
+    },
+    /// Removes one of the author's messages for good. The entries named here lose their
+    /// content everywhere: the message and its edits.
+    Delete {
+        target: EntryHash,
+        edits: Vec<EntryHash>,
+    },
+    /// The author's reaction to any message, or nothing to take the last one back.
+    Reaction {
+        target: EntryHash,
+        reaction: Option<String>,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct GroupChange {
+    /// Makes it impossible to check a guess about a deleted text.
+    salt: [u8; 16],
+    /// When the author claims to have made the change, in Unix seconds.
+    pub(crate) sent_at: u64,
+    pub(crate) action: GroupAction,
+}
+
+impl GroupChange {
+    pub(crate) fn new(action: GroupAction, sent_at: u64) -> Result<Self, StoreError> {
+        let mut salt = [0; 16];
+        getrandom::fill(&mut salt).map_err(StoreError::Random)?;
+        Ok(Self {
+            salt,
+            sent_at,
+            action,
+        })
+    }
+
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        // As for the events of conversations: nothing can go wrong in memory.
+        postcard::to_stdvec(self).expect("in-memory types always serialise")
+    }
+
+    /// Returns nothing if a newer version wrote it or if it breaks a rule. Such an
+    /// entry is kept for the others and has no effect.
+    pub(crate) fn decode(payload: &[u8]) -> Option<Self> {
+        let (change, _later_fields) = postcard::take_from_bytes::<Self>(payload).ok()?;
+        change.action.validate().is_ok().then_some(change)
+    }
+}
+
+impl GroupAction {
+    pub(crate) fn validate(&self) -> Result<(), InvalidContent> {
+        let check = |valid: bool, error| if valid { Ok(()) } else { Err(error) };
+        let is_short = |text: &str| check(text.len() <= MAX_TEXT_LEN, InvalidContent::TextTooLong);
+        match self {
+            Self::Message(GroupContent {
+                text, attachments, ..
+            }) => {
+                let is_empty = text.is_empty() && attachments.is_empty();
+                check(!is_empty, InvalidContent::Empty)?;
+                is_short(text)?;
+                let few = attachments.len() <= MAX_ATTACHMENTS;
+                check(few, InvalidContent::TooManyAttachments)?;
+                let named = attachments.iter().all(|a| is_file_name(&a.file_name));
+                check(named, InvalidContent::FileName)
+            }
+            Self::Edit { text, .. } => is_short(text),
+            Self::Delete { edits, .. } => check(
+                edits.len() < MAX_GROUP_VERSIONS,
+                InvalidContent::TooManyEdits,
+            ),
+            Self::Reaction { reaction, .. } => {
+                let is_fine = |r: &String| !r.is_empty() && r.len() <= MAX_REACTION_LEN;
+                let valid = reaction.as_ref().is_none_or(is_fine);
+                check(valid, InvalidContent::Reaction)
+            }
+        }
+    }
+
+    /// Whether this removes the content of the entry `hash`.
+    pub(crate) fn erases(&self, hash: &EntryHash) -> bool {
+        matches!(self, Self::Delete { target, edits } if target == hash || edits.contains(hash))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use connect_core::{content_store::ContentHash, group_log::MAX_PAYLOAD_LEN};
+
+    use super::*;
+    use crate::MAX_FILE_NAME_LEN;
+
+    #[test]
+    fn everything_that_is_allowed_fits_into_an_entry() {
+        let file = |number| Attachment {
+            hash: ContentHash::from_bytes([number; 32]),
+            file_name: "x".repeat(MAX_FILE_NAME_LEN),
+            size: u64::MAX,
+        };
+        let hash = EntryHash::from_bytes([1; 32]);
+        let largest = GroupAction::Message(GroupContent {
+            text: "x".repeat(MAX_TEXT_LEN),
+            attachments: vec![file(1); MAX_ATTACHMENTS],
+            reply_to: Some(hash),
+        });
+        let delete = GroupAction::Delete {
+            target: hash,
+            edits: vec![hash; MAX_GROUP_VERSIONS - 1],
+        };
+        for action in [largest, delete] {
+            let change = GroupChange::new(action, u64::MAX).unwrap();
+            let payload = change.encode();
+            assert!(payload.len() <= MAX_PAYLOAD_LEN);
+            assert!(GroupChange::decode(&payload) == Some(change));
+        }
+    }
+
+    #[test]
+    fn bad_and_unknown_changes_are_none() {
+        let target = EntryHash::from_bytes([1; 32]);
+        for action in [
+            GroupAction::Message(GroupContent::default()),
+            GroupAction::Reaction {
+                target,
+                reaction: Some(String::new()),
+            },
+        ] {
+            let change = GroupChange::new(action, 1).unwrap();
+            assert!(GroupChange::decode(&change.encode()).is_none());
+        }
+        let mut payload = vec![0; 16];
+        payload.extend([1, 200, 1]);
+        assert!(GroupChange::decode(&payload).is_none());
+    }
+}

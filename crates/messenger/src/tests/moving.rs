@@ -21,7 +21,7 @@ const LIFETIME: Duration = Duration::from_mins(10);
 const NEW: u8 = 30;
 
 /// A phone without a profile.
-struct Empty {
+pub(super) struct Empty {
     device: u8,
     relay: RelayUrl,
     dir: TempDir,
@@ -51,7 +51,7 @@ fn receive(arrival: &Arc<Arrival>) -> JoinHandle<Result<Arrived, Error>> {
 }
 
 impl Empty {
-    async fn new(device: u8, relay: &RelayUrl) -> Self {
+    pub(super) async fn new(device: u8, relay: &RelayUrl) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let arrival = open(device, relay, &dir).await;
         let receiving = receive(&arrival);
@@ -64,7 +64,7 @@ impl Empty {
         }
     }
 
-    fn code(&self) -> MoveCode {
+    pub(super) fn code(&self) -> MoveCode {
         self.arrival.new_code(LIFETIME).unwrap()
     }
 
@@ -84,7 +84,7 @@ impl Empty {
         self.receiving = receive(&self.arrival);
     }
 
-    async fn arrived(&mut self) -> Arrived {
+    pub(super) async fn arrived(&mut self) -> Arrived {
         let arrived = timeout(LIMIT, &mut self.receiving).await;
         arrived.expect("the profile never came").unwrap().unwrap()
     }
@@ -94,7 +94,7 @@ impl Empty {
     }
 
     /// Opens the profile after the old phone has let go of it.
-    async fn take_over(self, arrived: Arrived, confirm: bool) -> Phone {
+    pub(super) async fn take_over(self, arrived: Arrived, confirm: bool) -> Phone {
         let Arrived {
             profile,
             record,
