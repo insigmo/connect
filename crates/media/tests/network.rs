@@ -152,7 +152,7 @@ fn a_drifting_delay_seldom_stops_the_video() {
             rates.push(world.video(10 * SECOND, 40 * SECOND).mbits);
         }
     }
-    let mean = rates.iter().sum::<f64>() / rates.len() as f64;
+    let mean = rates.iter().sum::<f64>() / 12.0;
     let without = rates.iter().filter(|mbits| **mbits < 0.1).count();
     println!("drifting delay: {rates:.2?}, mean {mean:.2} Mbit/s, {without} without video");
     assert!(mean > 4.0 && without <= 2, "{rates:?}");
