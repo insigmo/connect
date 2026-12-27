@@ -1,11 +1,12 @@
 // Runs the app on a phone and on this computer, with new profiles, and does what
-// two people would do.
+// two people would do, calls included. The computer only imitates camera and sound.
 //
 //   npm run e2e:phone -- --serial <serial of adb> [--clear] [--loopback]
 //
 // Windows only, like two-profiles.mjs, and it needs the same programs. The phone
 // must be unlocked and have a development build of the app. The run uses the
-// app's own data on the phone and nothing else:
+// app's own data on the phone, for the calls its camera and microphone, and nothing
+// else:
 //
 // - It stops if the app has a profile there, unless `--clear` allows to delete it.
 // - It sees the page of the app through the debugging port of the webview, never
@@ -21,7 +22,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { Computer, config, fail, LIMIT, Person, sleep, startRelay, stopAll, until } from './people.mjs';
+import { callScreen, Computer, config, fail, LIMIT, Person, sleep, startRelay, stopAll, until } from './people.mjs';
 
 const { values: options } = parseArgs({
   options: { serial: { type: 'string' }, clear: { type: 'boolean' }, loopback: { type: 'boolean' } },
@@ -43,6 +44,9 @@ const folder = mkdtempSync(join(runs, 'phone-'));
 const pictures = join(runs, 'phone');
 rmSync(pictures, { recursive: true, force: true });
 mkdirSync(pictures, { recursive: true });
+
+const { report, press, stage, allow, forbid } = callScreen(shell);
+const isOnCallScreen = () => shell("dumpsys activity activities | grep 'ResumedActivity' || true").includes('.CallActivity');
 
 let steps = 0;
 const step = (text) => console.log(`${String((steps += 1)).padStart(2)}. ${text}`);
@@ -218,6 +222,7 @@ async function run() {
   const icon = join(here, '../src-tauri/icons/icon.png');
   try {
     phone.settings();
+    allow();
     await phone.start();
     await computer.start(estimate);
     await phone.picture('start');
@@ -327,6 +332,46 @@ async function run() {
     await phone.page.getByRole('textbox', { name: 'Сообщение' }).waitFor();
     step('the back button closes a dialog and leaves the page open');
 
+    const screen = computer.page.locator('.call-screen');
+    await phone.button('Видеозвонок').click();
+    await until('the call screen', isOnCallScreen);
+    await screen.getByText('Входящий видеозвонок').waitFor();
+    await stage('Ringing');
+    await computer.button('Ответить').click();
+    await stage('Active');
+    // Frames of the camera arrive: the size comes from the running call.
+    await screen.getByText(/\d+p, задержка \d+/).waitFor();
+    press('mute');
+    await screen.getByText('Микрофон собеседника выключен').waitFor();
+    press('camera');
+    await screen.getByText('Камера собеседника выключена').waitFor();
+    phone.press('KEYCODE_BACK');
+    await until('the page below', () => phone.isInFront() && !isOnCallScreen());
+    await phone.say('Пишу во время звонка');
+    await phone.button(/Вернуться/).click();
+    await until('the call screen again', isOnCallScreen);
+    await computer.button('Завершить').click();
+    await until('the closed call screen', () => !isOnCallScreen());
+    step(`the phone calls, and the screen follows both sides: ${report().stage}`);
+
+    await computer.button('Позвонить').click();
+    await until('the incoming call', isOnCallScreen);
+    await stage('Incoming');
+    press('answer');
+    await stage('Active');
+    await screen.getByText(/задержка \d+/).waitFor();
+    press('end');
+    await screen.getByText('Собеседник завершил разговор').waitFor();
+    await computer.button('Закрыть').click();
+    await until('the closed call screen', () => !isOnCallScreen());
+    await computer.button('Позвонить').click();
+    await until('the second incoming call', isOnCallScreen);
+    press('decline');
+    await screen.getByText('Собеседник отклонил звонок').waitFor();
+    await computer.button('Закрыть').click();
+    await until('the closed call screen', () => !isOnCallScreen());
+    step('the phone is called, answers and hangs up, then declines');
+
     const refused = await phone.page.evaluate(async () => {
       const tries = ['plugin:phone|loadSecret', 'plugin:phone|copyIn', 'plugin:dialog|open'];
       const results = await Promise.allSettled(tries.map((name) => window.__TAURI_INTERNALS__.invoke(name, { name: 'a' })));
@@ -351,6 +396,7 @@ async function run() {
       () => shell(`am force-stop ${app}`),
       // Removes the profile, its keys and the test settings.
       () => shell(`pm clear ${app}`),
+      forbid,
       () => phone.closePort(),
       () => adb(['reverse', '--remove', `tcp:${port}`]),
     ];

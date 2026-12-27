@@ -75,6 +75,7 @@ export const backend: Backend = {
   calls: () => call('calls'),
   call: () => call('call'),
   callQuality: (id) => call('call_quality', { id }),
+  showCall: () => call('show_call'),
   startCall: (contact, video) => call('start_call', { contact, video }),
   acceptCall: (id, video) => call('accept_call', { id, video }),
   endCall: (id) => call('end_call', { id }),

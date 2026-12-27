@@ -216,6 +216,13 @@ impl Call {
         self.shared.next(Session::poll_video).await
     }
 
+    /// Asks the peer for a keyframe after the decoder failed, see
+    /// [`Session::request_keyframe`].
+    pub fn request_keyframe(&self) {
+        self.shared.session().request_keyframe();
+        self.shared.input.notify_one();
+    }
+
     /// The next event, if there is one now.
     #[must_use]
     pub fn try_event(&self) -> Option<Event> {

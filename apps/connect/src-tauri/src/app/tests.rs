@@ -7,13 +7,14 @@ mod moving;
 
 use std::{fs, net::Ipv4Addr, path::Path};
 
+use connect_messenger::{CallEnd, CallPhase, CallSupport};
 use iroh_relay::server::{RelayConfig, Server, ServerConfig};
 use tempfile::TempDir;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
 use crate::{
-    calls::imitated::Imitated,
+    calls::{Action, ScreenDevices, imitated::Imitated, look, press},
     dto::{CallEndDto, CallOutcomeDto, CallPhaseDto, DeliveryDto, FileStateDto, FollowStateDto},
     secrets::tests::Memory,
 };
@@ -43,6 +44,15 @@ fn launch(
     storage: &Arc<Memory>,
     relays: &Relays,
 ) -> (Arc<App>, UnboundedReceiver<AppEvent>) {
+    launch_with(dir, storage, relays, Arc::new(Imitated))
+}
+
+fn launch_with(
+    dir: &Path,
+    storage: &Arc<Memory>,
+    relays: &Relays,
+    devices: Arc<dyn Devices>,
+) -> (Arc<App>, UnboundedReceiver<AppEvent>) {
     let (sender, events) = unbounded_channel();
     let options = Options {
         profile: None,
@@ -51,7 +61,7 @@ fn launch(
         invite: None,
     };
     let folder = dir.join("profile");
-    let devices: Option<Arc<dyn Devices>> = Some(Arc::new(Imitated));
+    let devices = Some(devices);
     let app = App::new(options, folder, storage.clone(), devices, move |event| {
         // Nobody listens any more at the end of a test.
         let _ = sender.send(event);
@@ -61,8 +71,12 @@ fn launch(
 
 impl Computer {
     async fn empty(relays: &Relays) -> Self {
+        Self::with_devices(relays, Arc::new(Imitated)).await
+    }
+
+    async fn with_devices(relays: &Relays, devices: Arc<dyn Devices>) -> Self {
         let (dir, storage) = (tempfile::tempdir().unwrap(), Arc::<Memory>::default());
-        let (app, events) = launch(dir.path(), &storage, relays);
+        let (app, events) = launch_with(dir.path(), &storage, relays, devices);
         app.start().await;
         Self {
             app,
@@ -219,6 +233,59 @@ async fn two_people_call_each_other() {
     .await;
     let entry = ira.conversation(&oleg_id).await.pop().unwrap();
     assert!(entry.reference.mine && entry.call.is_some_and(|call| call.video));
+}
+
+/// Ира has a phone, whose call screen is not part of the interface.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_call_screen_of_a_phone_and_the_messenger_agree() {
+    let (relays, _server) = relay().await;
+    let (opened, mut screens) = unbounded_channel();
+    let show = move |id, party| opened.send((id, party)).unwrap();
+    let phone = Arc::new(ScreenDevices::new(CallSupport::default, show));
+    let mut ira = Computer::with_devices(&relays, phone).await;
+    ira.app.create_profile("Ира".into()).await.unwrap();
+    let mut oleg = Computer::new("Олег", &relays).await;
+    let (ira_id, oleg_id) = introduce(&ira, &oleg).await;
+    assert_eq!(ira.app.calls(), CallsDto::Native);
+
+    // She is called and answers without a picture.
+    oleg.app.start_call(&ira_id, true).await.unwrap();
+    let (id, party) = timeout(LIMIT, screens.recv()).await.unwrap().unwrap();
+    assert_eq!((party.name.as_str(), party.video), ("Олег", true));
+    assert_eq!(look(id), (CallPhase::Incoming, false, false));
+    press(id, Action::Answer { video: false });
+    let call = oleg
+        .until_call(|call| call.phase == CallPhaseDto::Active)
+        .await;
+    until("the media on the screen", async || {
+        look(id) == (CallPhase::Active, false, true)
+    })
+    .await;
+    // The interface can bring the screen back.
+    ira.app.show_call();
+    assert_eq!(screens.recv().await.unwrap(), (id, party));
+
+    press(id, Action::Mute(true));
+    press(id, Action::Camera(true));
+    oleg.until_call(|call| call.peer.muted && call.peer.camera)
+        .await;
+    oleg.app.set_call_muted(&call.id, true).unwrap();
+    until("the muted peer", async || look(id).1).await;
+    oleg.app.end_call(&call.id).unwrap();
+    let over = CallPhase::Ended(CallEnd::HungUpByPeer);
+    until("the end", async || look(id) == (over, true, false)).await;
+    ira.until_call(|call| call.end.is_some()).await;
+
+    // She calls and gives up.
+    ira.app.start_call(&oleg_id, false).await.unwrap();
+    let (next, party) = timeout(LIMIT, screens.recv()).await.unwrap().unwrap();
+    assert!(next != id && !party.video);
+    oleg.until_call(|call| call.phase == CallPhaseDto::Incoming)
+        .await;
+    press(next, Action::HangUp);
+    let missed = oleg.until_call(|call| call.end.is_some()).await;
+    assert_eq!(missed.end, Some(CallEndDto::Missed));
+    until("no call", async || ira.app.call() == Ok(None)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

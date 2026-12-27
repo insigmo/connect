@@ -2,4 +2,36 @@
     <style name="Theme.connect_app" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
     </style>
+
+    <!-- One of the four round buttons. Pressed ones have swapped colours. -->
+    <style name="CallToggle" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginHorizontal">4dp</item>
+        <item name="android:minHeight">68dp</item>
+        <item name="android:paddingVertical">10dp</item>
+        <item name="android:paddingHorizontal">2dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/call_button</item>
+        <item name="backgroundTint">@color/call_toggle</item>
+        <item name="android:drawablePadding">4dp</item>
+        <item name="android:textColor">@color/call_icon</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!-- Answers or ends a call. -->
+    <style name="CallDecision" parent="">
+        <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/call_button</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
 </resources>

@@ -46,6 +46,30 @@ export const freePort = () =>
     });
   });
 
+/**
+ * Speaks with `CallTrialReceiver` in a development build: the call screen of a phone
+ * is not part of the page, so no browser can press its buttons.
+ */
+export function callScreen(shell) {
+  const app = config.identifier;
+  const tell = (what, extras = '') => {
+    const answer = shell(`am broadcast -n ${app}/.CallTrialReceiver --es do ${what} ${extras}`);
+    const [, code, data] = /result=(-?\d+)(?:, data="([\s\S]*)")?/.exec(answer) ?? [];
+    if (code !== '-1') fail(`the phone refused "${what}": ${data ?? answer}`);
+    return data;
+  };
+  const report = () => JSON.parse(tell('report'));
+  const PERMISSIONS = ['CAMERA', 'RECORD_AUDIO'].map((name) => `android.permission.${name}`);
+  return {
+    tell,
+    report,
+    press: (button) => tell('press', `--es button ${button}`),
+    stage: (wanted) => until(`the stage ${wanted}`, () => report().stage?.startsWith(wanted), 20_000),
+    allow: () => PERMISSIONS.forEach((name) => shell(`pm grant --user 0 ${app} ${name}`)),
+    forbid: () => PERMISSIONS.forEach((name) => shell(`pm revoke --user 0 ${app} ${name}`)),
+  };
+}
+
 const started = [];
 
 export function start(...given) {

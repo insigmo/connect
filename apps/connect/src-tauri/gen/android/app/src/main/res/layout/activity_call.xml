@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Follows the third screen of docs/mockups/index.html. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/call_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:orientation="vertical">
+
+    <FrameLayout
+        android:id="@+id/call_stage"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <SurfaceView
+            android:id="@+id/call_peer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no" />
+
+        <FrameLayout
+            android:id="@+id/call_no_peer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/background">
+
+            <TextView
+                android:id="@+id/call_note"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:layout_marginTop="120dp"
+                android:textColor="@color/call_muted"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/call_initial"
+                android:layout_width="160dp"
+                android:layout_height="160dp"
+                android:layout_gravity="center"
+                android:background="@drawable/call_card"
+                android:backgroundTint="@color/call_raised"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:importantForAccessibility="no"
+                android:textColor="@color/call_ink"
+                android:textSize="64sp"
+                tools:text="Т" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_margin="10dp"
+            android:background="@drawable/call_card"
+            android:orientation="vertical"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:baselineAligned="true"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/call_name"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:accessibilityHeading="true"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:textColor="@color/call_ink"
+                    android:textSize="20sp"
+                    tools:text="Тимур" />
+
+                <TextView
+                    android:id="@+id/call_time"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="@color/call_ink"
+                    android:textSize="16sp"
+                    tools:text="04:12" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:minHeight="28dp"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/call_path_icon"
+                    android:layout_width="84dp"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="12dp"
+                    android:importantForAccessibility="no"
+                    tools:src="@drawable/call_direct" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/call_path"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:accessibilityLiveRegion="polite"
+                        android:fontFamily="sans-serif-medium"
+                        android:textColor="@color/call_ink"
+                        android:textSize="15sp"
+                        tools:text="@string/call_direct" />
+
+                    <TextView
+                        android:id="@+id/call_details"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/call_muted"
+                        android:textSize="13sp"
+                        tools:text="1080p, задержка 48 мс" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/call_own_frame"
+            android:layout_width="96dp"
+            android:layout_height="128dp"
+            android:layout_gravity="end|bottom"
+            android:layout_margin="12dp"
+            android:background="@color/background"
+            android:padding="3dp">
+
+            <TextureView
+                android:id="@+id/call_own"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/call_own" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/call_controls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/background"
+        android:orientation="vertical"
+        android:paddingHorizontal="10dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/call_mute"
+                style="@style/CallToggle"
+                android:drawableTop="@drawable/call_microphone"
+                android:text="@string/call_mute" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/call_camera"
+                style="@style/CallToggle"
+                android:drawableTop="@drawable/call_video"
+                android:text="@string/call_camera" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/call_switch"
+                style="@style/CallToggle"
+                android:drawableTop="@drawable/call_flip"
+                android:text="@string/call_switch" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/call_speaker"
+                style="@style/CallToggle"
+                android:drawableTop="@drawable/call_sound"
+                android:text="@string/call_speaker" />
+        </LinearLayout>
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/call_end"
+            style="@style/CallDecision"
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:layout_marginHorizontal="4dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="@color/call_hang_up"
+            android:text="@string/call_end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/call_incoming"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="11dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="20dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/call_decline"
+            style="@style/CallDecision"
+            android:layout_width="0dp"
+            android:layout_height="72dp"
+            android:layout_marginHorizontal="5dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/call_hang_up"
+            android:text="@string/call_decline" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/call_answer"
+            style="@style/CallDecision"
+            android:layout_width="0dp"
+            android:layout_height="72dp"
+            android:layout_marginHorizontal="5dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/call_answer"
+            android:text="@string/call_answer" />
+        </LinearLayout>
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/call_answer_audio"
+            style="@style/CallDecision"
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:layout_marginHorizontal="5dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="@color/call_raised"
+            android:text="@string/call_answer_audio"
+            android:textColor="@color/call_ink" />
+    </LinearLayout>
+</LinearLayout>

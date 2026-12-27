@@ -80,6 +80,7 @@ macro_rules! handler {
             crate::commands::calls,
             crate::commands::call,
             crate::commands::call_quality,
+            crate::commands::show_call,
             crate::commands::start_call,
             crate::commands::accept_call,
             crate::commands::end_call,
@@ -547,6 +548,13 @@ pub(crate) fn call(app: Shared<'_>) -> Result<Option<CallDto>, Code> {
 #[tauri::command]
 pub(crate) fn call_quality(app: Shared<'_>, id: String) -> Result<Option<CallQualityDto>, Code> {
     app.call_quality(&id)
+}
+
+/// Brings the call screen of the system back.
+#[tauri::command]
+pub(crate) async fn show_call(app: Shared<'_>) -> Result<(), Code> {
+    app.show_call();
+    Ok(())
 }
 
 #[tauri::command]

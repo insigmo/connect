@@ -188,10 +188,20 @@ impl App {
     }
 
     async fn run(self: &Arc<Self>, profile: Profile) -> Result<(), Failure> {
-        let calls = self.devices.as_ref().map(|devices| devices.support());
+        let calls = match self.devices.clone() {
+            // A phone has to ask its other half, and that takes a moment.
+            Some(devices) => {
+                let support = spawn_blocking(move || devices.support()).await;
+                Some(support.map_err(|_| Failure::Internal)?)
+            }
+            None => None,
+        };
         let config = profile.into_config(self.options.network(), calls);
         let (messenger, events) = Messenger::start(config).await?;
         let locked = messenger.is_locked();
+        if let Some(devices) = &self.devices {
+            devices.attach(&messenger);
+        }
         let events = self.clone().pass_on(messenger.clone(), events);
         let events = tokio::spawn(events).abort_handle();
         let relay = tokio::spawn(self.clone().watch_relay(messenger.clone())).abort_handle();
@@ -326,6 +336,7 @@ impl App {
         match &self.devices {
             None => CallsDto::Unavailable,
             Some(devices) if devices.are_imitated() => CallsDto::Imitated,
+            Some(devices) if devices.have_screen() => CallsDto::Native,
             Some(_) => CallsDto::Available,
         }
     }
@@ -337,6 +348,13 @@ impl App {
     pub(crate) fn call_quality(&self, id: &str) -> Result<Option<CallQualityDto>, Code> {
         let media = self.messenger()?.call_media(parse_call(id)?);
         Ok(media.map(|media| media.stats().into()))
+    }
+
+    /// Shows the call again, if the devices show it and not the interface.
+    pub(crate) fn show_call(&self) {
+        if let Some(devices) = &self.devices {
+            devices.show();
+        }
     }
 
     pub(crate) async fn start_call(&self, contact: &str, video: bool) -> Result<(), Code> {

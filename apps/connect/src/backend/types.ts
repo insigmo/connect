@@ -81,8 +81,9 @@ export interface LastMessage {
 /**
  * What calls can do here. `unavailable`: the app cannot use camera and sound of
  * this system yet. `imitated`: only for development, nothing is heard or seen.
+ * `native`: the system has a call screen of its own above this interface.
  */
-export type Calls = 'unavailable' | 'imitated' | 'available';
+export type Calls = 'unavailable' | 'imitated' | 'available' | 'native';
 
 export type CallOutcome = 'answered' | 'unanswered' | 'declined' | 'busy' | 'cancelled' | 'failed';
 
@@ -489,6 +490,8 @@ export interface Backend {
   /** The call that is going on. */
   call(): Promise<Call | null>;
   callQuality(id: string): Promise<CallQuality | null>;
+  /** Brings a call screen of the system back. */
+  showCall(): Promise<void>;
   startCall(contact: string, video: boolean): Promise<void>;
   acceptCall(id: string, video: boolean): Promise<void>;
   /** Declines, gives up or hangs up, depending on the phase. */

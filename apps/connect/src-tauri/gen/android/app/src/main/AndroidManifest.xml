@@ -3,9 +3,20 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To notice that the phone changed to another network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- To scan the QR code of an invite. Asked for at the first scan. -->
+    <!-- To scan the QR code of an invite and for video calls. Asked for when it is first needed. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- For calls. The microphone is asked for at the first one, the others are granted by themselves. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Android demands it from the service of a call. -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
 
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- An invite can also be opened by its link. -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
@@ -38,5 +49,16 @@
                 <data android:scheme="connect" android:host="invite" />
             </intent-filter>
         </activity>
+        <!-- The call screen. Other apps cannot open it. -->
+        <activity
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:name=".CallActivity"
+            android:screenOrientation="portrait" />
+        <service
+            android:exported="false"
+            android:foregroundServiceType="phoneCall|microphone"
+            android:name=".CallService" />
     </application>
 </manifest>

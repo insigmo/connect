@@ -645,6 +645,7 @@ export const backend: Backend = {
   calls: async () => calls,
   call: async () => call,
   callQuality: async () => ({ height: call?.own.camera ? 1080 : null, delay: 48 }),
+  showCall: async () => {},
   async startCall(contact, video) {
     const { online } = find(contact);
     call = newCall(contact, { video, own: { muted: false, camera: video }, peer: { muted: false, camera: video } });

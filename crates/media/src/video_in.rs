@@ -386,6 +386,17 @@ impl VideoReceiver {
         }
     }
 
+    /// The decoder has lost what earlier frames gave it.
+    pub fn restart(&mut self) {
+        self.running = false;
+        self.frames.clear();
+        self.bytes = 0;
+        self.requests.clear();
+        if let Some(newest) = self.newest {
+            self.next = self.next.max(newest.saturating_add(1));
+        }
+    }
+
     /// Set while decoding is stuck and no keyframe is arriving: only a keyframe
     /// newer than the returned frame helps.
     pub fn keyframe_wanted(&self) -> Option<u32> {
@@ -629,5 +640,30 @@ mod tests {
         assert_eq!(receiver.keyframe_wanted(), None);
         let shown = receiver.poll(900 * MS, long).expect("keyframe");
         assert!(shown.keyframe && shown.data == [5; 500]);
+    }
+
+    #[test]
+    fn a_decoder_that_failed_gets_a_new_keyframe() {
+        let long = 300 * MS;
+        let mut sender = VideoSender::new();
+        let mut receiver = VideoReceiver::default();
+        let mut arrive = |receiver: &mut VideoReceiver, number: i64, keyframe| {
+            for datagram in send(&mut sender, number, keyframe, &[7; 500]) {
+                insert(receiver, number * 33 * MS, &datagram);
+            }
+        };
+        receiver.restart();
+        assert_eq!(receiver.keyframe_wanted(), None, "nothing was sent yet");
+        arrive(&mut receiver, 0, true);
+        assert!(receiver.poll(5 * MS, long).is_some());
+        arrive(&mut receiver, 1, false);
+        receiver.restart();
+        assert_eq!(receiver.keyframe_wanted(), Some(1));
+        arrive(&mut receiver, 2, false);
+        assert!(receiver.poll(200 * MS, long).is_none());
+        assert_eq!(receiver.keyframe_wanted(), Some(2));
+        arrive(&mut receiver, 3, true);
+        assert!(receiver.poll(900 * MS, long).expect("keyframe").keyframe);
+        assert_eq!(receiver.memory().0, 0);
     }
 }

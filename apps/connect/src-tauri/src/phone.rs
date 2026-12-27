@@ -23,6 +23,7 @@ use tauri::{
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
+    calls::Party,
     dto::{bytes_from_hex, hex},
     error::{Code, Failure},
     secrets::{SecretStorage, Unavailable},
@@ -75,6 +76,18 @@ pub(crate) struct CopiedIn {
     pub(crate) size: u64,
 }
 
+/// What this phone can do with video.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VideoAbilities {
+    /// Names of the formats that it both encodes and decodes, the best first.
+    pub(crate) codecs: Vec<String>,
+    /// The largest picture that camera and codecs manage: lines, and pictures per
+    /// second.
+    pub(crate) lines: u32,
+    pub(crate) per_second: u32,
+}
+
 /// The plugin answers with an empty object if there is nothing to say.
 #[derive(Deserialize)]
 struct Done {}
@@ -114,6 +127,31 @@ impl Phone {
     /// Gives the bars of the system the colours of the interface.
     pub(crate) async fn set_theme(&self, theme: &str) -> Result<(), Code> {
         self.tell("setTheme", theme).await
+    }
+
+    /// Shows the call with this number above everything else.
+    pub(crate) async fn show_call(&self, id: i64, party: &Party) -> Result<(), Code> {
+        #[derive(Serialize)]
+        struct Shown<'a> {
+            id: i64,
+            name: &'a str,
+            video: bool,
+        }
+        let shown = Shown {
+            id,
+            name: &party.name,
+            video: party.video,
+        };
+        let done = self
+            .0
+            .run_mobile_plugin_async::<Option<Done>>("showCall", shown);
+        done.await.map(drop).map_err(|_| Failure::Internal.into())
+    }
+
+    /// What the chips of this phone can do. Blocks the thread for a moment.
+    pub(crate) fn video_abilities(&self) -> Result<VideoAbilities, Code> {
+        let abilities = self.0.run_mobile_plugin("videoAbilities", ());
+        abilities.map_err(|_| Failure::Internal.into())
     }
 
     async fn tell(&self, command: &str, text: &str) -> Result<(), Code> {

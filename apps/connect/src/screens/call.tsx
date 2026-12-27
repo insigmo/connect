@@ -37,16 +37,21 @@ const timer = (seconds: number) => {
 export function CallView() {
   const call = useValue((state) => state.call);
   const isHidden = useValue((state) => state.isCallHidden);
+  const isNative = useValue((state) => state.calls === 'native');
   if (!call) return null;
+  // The screen of the system covers this page. Whoever sees it has left that one.
+  if (isNative) return call.phase === 'ended' ? null : <CallBar call={call} />;
   return isHidden ? <CallBar call={call} /> : <CallScreen key={call.id} call={call} />;
 }
 
 /** Shows that a call goes on while the user reads or writes something. */
 function CallBar({ call }: { call: Call }) {
   const store = useStore();
+  const isNative = useValue((state) => state.calls === 'native');
   const seconds = useSeconds(call.answeredAt);
+  const open = () => (isNative ? void store.attempt(store.backend.showCall()) : store.set({ isCallHidden: false }));
   return (
-    <button type="button" class="call-bar" onClick={() => store.set({ isCallHidden: false })}>
+    <button type="button" class="call-bar" onClick={open}>
       <Icon name="phone" />
       <span>
         <Name>{store.nameOf(call.contact)}</Name>, {timer(seconds)}
@@ -250,7 +255,7 @@ export const CallRow = ({ call, mine }: { call: CallRecord; mine: boolean }) => 
 /** Says why nobody can be called from here. */
 export const CallsNotice = () => {
   const calls = useValue((state) => state.calls);
-  if (calls === 'available') return null;
+  if (calls === 'available' || calls === 'native') return null;
   return <p class="calls-notice">{calls === 'imitated' ? t.calls.imitated : t.calls.unavailable}</p>;
 };
 

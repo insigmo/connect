@@ -73,5 +73,6 @@ jobs:
       # A development build is signed with a key that Gradle makes up, so it needs no secret.
       - run: |
           export JAVA_HOME="$JAVA_HOME_21_X64" NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export ANDROID_NDK_HOME="$NDK_HOME"
           npx tauri android build --debug --target aarch64 --apk --ci
         working-directory: apps/connect

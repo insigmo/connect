@@ -71,7 +71,10 @@ impl Path {
     /// `there` applies from the dialer to the listener, `back` the other way.
     pub fn new(listener: SocketAddr, there: Shape, back: Shape, seed: u64) -> Self {
         let front = socket((Ipv4Addr::LOCALHOST, 0).into());
-        let rear = socket((Ipv6Addr::LOCALHOST, 0).into());
+        let rear = socket(match listener {
+            SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
+            SocketAddr::V6(_) => (Ipv6Addr::LOCALHOST, 0).into(),
+        });
         let links = Arc::new(Mutex::new([
             Link::new(there, seed + 1, OVERHEAD),
             Link::new(back, seed + 2, OVERHEAD),

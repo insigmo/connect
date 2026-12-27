@@ -701,6 +701,12 @@ impl Session {
         self.video_in.poll(now, self.rtt())
     }
 
+    /// Asks the peer for a keyframe, because the decoder failed. Until it comes,
+    /// [`poll_video`](Self::poll_video) returns nothing.
+    pub fn request_keyframe(&mut self) {
+        self.video_in.restart();
+    }
+
     // Control
 
     /// The next thing to act on. Call until it returns `None`.

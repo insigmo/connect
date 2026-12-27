@@ -204,6 +204,8 @@ pub(crate) enum CallsDto {
     Unavailable,
     /// Only for development: nothing is heard or seen.
     Imitated,
+    /// The system has a call screen of its own above the interface.
+    Native,
     Available,
 }
 

@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="background">#15171A</color>
+    <!-- As in styles.css. -->
+    <color name="call_ink">#F5F1E9</color>
+    <color name="call_muted">#B7B2A8</color>
+    <color name="call_raised">#2C3035</color>
+    <color name="call_line">#3A3F45</color>
+    <color name="call_edge">#8D897F</color>
 </resources>

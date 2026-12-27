@@ -189,6 +189,19 @@ describe('the interface', () => {
     expect(document.querySelector('.call-screen')).toBeNull();
   });
 
+  it('leaves the call to the screen of a phone and leads back to it', async () => {
+    const { backend, sent, emit } = standIn({ people: [person] }, [], { calls: async () => 'native' });
+    await show(backend);
+    await press(t.people.videoTo('Марина'));
+    expect(sent('startCall')).toEqual([[person.id, true]]);
+    await emit({ type: 'call', call: { ...call, phase: 'active', answeredAt: Math.floor(Date.now() / 1000) } });
+    expect(document.querySelector('.call-screen')).toBeNull();
+    await press(new RegExp(t.calls.back));
+    expect(sent('showCall')).toEqual([[]]);
+    await emit({ type: 'call', call: { ...call, phase: 'ended', end: 'hungUpByPeer' } });
+    expect(document.querySelector('.call-bar, .call-screen')).toBeNull();
+  });
+
   it('shows calls between the messages and in a list of their own', async () => {
     const missed: Message = { ...message, id: '03', position: 3, text: '', call: { video: false, outcome: 'unanswered', duration: null } };
     const long: Message = { ...missed, id: '04', position: 4, mine: true, call: { video: true, outcome: 'answered', duration: 252 } };

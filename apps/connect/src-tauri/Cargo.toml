@@ -70,8 +70,14 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
 
+# The call screen. libopus is built from its source, for which cmake is needed.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
+opus = "0.4.0"
+
 [dev-dependencies]
 connect-call = { path = "../../../crates/call", features = ["synthetic"] }
+opus = "0.4.0"
 # The same version as iroh itself. Only for a relay on this computer.
 iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"] }
 tempfile = "3.27.0"

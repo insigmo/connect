@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# The names of these functions are part of the names on the Rust side.
+-keepclasseswithmembers class dev.connect.messenger.CallCore {
+    native <methods>;
+}

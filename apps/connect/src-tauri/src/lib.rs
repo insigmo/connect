@@ -132,6 +132,9 @@ pub fn run() {
             let problem = problem.or(phone::keep_out_of_backups(&folder).err());
             // With unusable options the app only says so.
             let options = options.unwrap_or_else(|_| fallback_options());
+            #[cfg(all(target_os = "android", debug_assertions))]
+            calls::prepare_trials(&handle, options.relays.clone());
+            let devices = calls::system(&handle);
             let events = handle.clone();
             let report = move |event: AppEvent| {
                 #[cfg(desktop)]
@@ -146,7 +149,7 @@ pub fn run() {
                 // It fails only while the app is closing.
                 let _ = events.emit(EVENT, event);
             };
-            let app = App::new(options, folder, storage, calls::system(), report);
+            let app = App::new(options, folder, storage, devices, report);
             setup.manage(app.clone());
             setup.manage(Closing::default());
             open_window(&handle, webview_data)?;
@@ -228,7 +231,7 @@ fn open_window(handle: &AppHandle, webview_data: PathBuf) -> tauri::Result<()> {
         .min_inner_size(375.0, 480.0)
         .data_directory(webview_data);
     #[cfg(mobile)]
-    let _ = webview_data;
+    drop(webview_data);
     window.build()?;
     Ok(())
 }
