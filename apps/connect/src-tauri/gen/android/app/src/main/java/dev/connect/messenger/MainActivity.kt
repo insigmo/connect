@@ -1,5 +1,6 @@
 package dev.connect.messenger
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
@@ -30,6 +31,16 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     this.webView = webView
+  }
+
+  /**
+   * Opening the app from its icon closes the call screen, because this activity is
+   * a single task. The call goes on, so its screen comes back. An invite stays on
+   * the page, which asks about it.
+   */
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (intent.action != Intent.ACTION_VIEW) CallService.showAgain(this)
   }
 
   override fun onStart() {

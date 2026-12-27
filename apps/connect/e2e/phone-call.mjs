@@ -185,7 +185,9 @@ const steps = {
     await exited(peer);
     await over();
     for (const line of lines) console.log(JSON.stringify(line));
-    if (!lines.slice(-10).some((line) => line.pictures >= 10)) fail('the losses stopped the video');
+    const good = lines.filter((line) => line.pictures >= 10).length;
+    console.log(`${good} of ${lines.length} seconds with video`);
+    if (good < lines.length / 2) fail('the losses stopped the video');
   },
 
   /** How long sound takes, through the network and back. */
@@ -240,10 +242,12 @@ const steps = {
     }
     if (hidden.pictures > 0) fail('the camera goes on in the background');
     if (!isFree()) fail('the phone is in use');
-    shell(`am start -n ${app}/.MainActivity`);
+    // The way the icon opens it.
+    shell(`am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${app}/.MainActivity`);
     await until('the call screen', () => front().includes('CallActivity'), 10_000);
     await sleep(5000);
     console.log('back:', JSON.stringify(lines.at(-1)));
+    for (const line of lines) console.log(JSON.stringify(line));
     if (lines.at(-1).pictures < 10) fail('the camera did not come back');
     await exited(peer);
     await over();

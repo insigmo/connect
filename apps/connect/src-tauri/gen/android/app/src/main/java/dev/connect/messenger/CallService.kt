@@ -124,6 +124,11 @@ class CallService : Service() {
       context.startActivity(CallActivity.intent(context))
     }
 
+    /** Brings back the screen of a call that goes on. */
+    internal fun showAgain(context: Context) {
+      if (engine?.state?.stage?.isOver == false) context.startActivity(CallActivity.intent(context))
+    }
+
     /** Again after a permission was given or the screen came back. */
     internal fun refresh(context: Context) {
       if (engine == null) return
