@@ -1,5 +1,5 @@
 //! Encrypted local database of the Connect messenger: contacts, 1:1
-//! conversations, the delivery queue, invites, contact requests and group entries.
+//! conversations, the delivery queue, invites, contact requests and groups.
 //!
 //! This crate does no networking and has no user interface. Callers supply the
 //! current time as whole seconds since the Unix epoch.
@@ -22,6 +22,12 @@
 //!
 //! Attached files live in the content store of `connect-core` and are fetched
 //! apart from the messages: [`Store::next_wanted_file`] says what is missing.
+//!
+//! # Groups
+//!
+//! What members write in a [`Group`] is not queued for each of them. It is signed and
+//! kept as [chains](connect_core::group_log), and whoever misses something takes it from
+//! any other member, see [`Store::wanted_group_entries`].
 //!
 //! # Encryption
 //!
@@ -74,6 +80,7 @@ mod files;
 mod followed;
 mod groups;
 mod messages;
+mod moving;
 mod outbox;
 mod schema;
 mod search;
@@ -90,7 +97,14 @@ pub use event::{
 };
 pub use files::{DEFAULT_INCOMING_FILE_LIMIT, FileState, FileUse, WantedFile};
 pub use followed::{FollowState, FollowedInvite};
+pub use groups::{
+    Accepted, Group, GroupContent, GroupFileUse, GroupItem, GroupLimits, GroupMember, GroupMessage,
+    GroupNews, GroupSigner, GroupStanding, MAX_GROUP_VERSIONS, OfferOutcome, SignedCard,
+    UnusedGroupFiles, Wanted, WantedEntries, WantedGroupFile,
+};
 pub use messages::{
     MAX_PAGE_LEN, Message, MessageStatus, PageStart, Position, Reaction, ReceiveOutcome, Rejection,
 };
+pub use moving::Staging;
 pub use outbox::{FIRST_RETRY_DELAY_SECS, MAX_RETRY_DELAY_SECS};
+pub use schema::SCHEMA_VERSION;

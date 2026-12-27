@@ -34,6 +34,14 @@
 //! of its own and uses only relays. See its documentation for what each side
 //! learns and when.
 //!
+//! People who are in a group together do not have to be contacts. They connect in the same
+//! way, see [`MemberLink`].
+//!
+//! # A new device
+//!
+//! A device without a profile has no record and cannot take part in any of this. It
+//! waits at a [`MoveEndpoint`] for the device from which the profile comes.
+//!
 //! This crate publishes nothing: the caller passes a [`PeerAddress`] around.
 
 mod address;
@@ -42,10 +50,16 @@ mod endpoint;
 mod invite_endpoint;
 mod key;
 mod media;
+mod member_link;
+mod move_endpoint;
 mod relay;
 
 #[cfg(test)]
 mod invite_tests;
+#[cfg(test)]
+mod member_tests;
+#[cfg(test)]
+mod move_tests;
 #[cfg(test)]
 mod tests;
 
@@ -58,11 +72,15 @@ pub use connection::{
 pub use endpoint::{BindError, Config, ConnectError, Endpoint, Incoming, Paths, Relays};
 pub use invite_endpoint::{
     Answer, ContactError, IncomingRequest, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS,
-    ReceivedRequest,
+    ReceivedRequest, Stranger,
 };
 pub use iroh::RelayUrl;
 pub use key::{DeviceKey, InviteKey};
 pub use media::{GRANT_LIFETIME, MAX_GRANT, MediaControl, Rates};
+pub use member_link::{MAX_GREETING_LEN, MemberLink, ReceivedLink};
+pub use move_endpoint::{
+    IncomingMove, MAX_MOVE_FRAME_LEN, MoveConnection, MoveEndpoint, MoveReceiver, MoveSender,
+};
 pub use relay::RelayState;
 
 /// Protocol name sent in the TLS handshake. The number changes with every
@@ -72,3 +90,12 @@ pub const ALPN: &[u8] = b"connect/1";
 /// Protocol name of contact requests, which are made only at an
 /// [`InviteEndpoint`]. Its number changes independently of [`ALPN`].
 pub const INVITE_ALPN: &[u8] = b"connect-invite/1";
+
+/// Protocol name of connections between members of a group who are no contacts, which are
+/// made only between two [`InviteEndpoint`]s. Its number changes independently of
+/// [`ALPN`].
+pub const MEMBER_ALPN: &[u8] = b"connect-member/1";
+
+/// Protocol name of the move of a profile to a new device, which waits at a
+/// [`MoveEndpoint`]. Its number changes independently of [`ALPN`].
+pub const MOVE_ALPN: &[u8] = b"connect-move/1";

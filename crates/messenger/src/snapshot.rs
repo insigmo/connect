@@ -1,17 +1,22 @@
 //! The content of a profile on its way to another device: taking it out of the
 //! running messenger and putting it together again.
 //!
-//! This knows nothing about how the content travels. A backup is one way.
+//! This knows nothing about how the content travels. One way is a backup, the other
+//! the network, straight to a new device.
 
-use std::{collections::HashMap, io::Read, path::PathBuf};
+use std::{
+    collections::HashMap,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 use connect_core::{
-    content_store::{self, ContentHash, ContentStore},
+    content_store::{self, ContentHash, ContentStore, OwnerId},
     identity::ProfileId,
 };
-use connect_store::{DatabaseKey, FileState, FileUse, Store, StoreError};
+use connect_store::{DatabaseKey, FileState, Store, StoreError};
 
-use crate::{Error, files::owner_id};
+use crate::{Error, files::Use};
 
 /// A part of the database, see [`Store::export`].
 pub(crate) struct Piece {
@@ -51,13 +56,31 @@ impl Snapshot {
         if let Some(error) = failure {
             return Err(error.into());
         }
-        let uses = store.file_uses()?;
-        let present = uses.iter().filter(|u| u.state == FileState::Available);
-        let mut files: Vec<_> = present.map(|used| used.hash).collect();
+        let uses = Use::all(store)?;
+        let present = uses.iter().filter(|u| u.state() == FileState::Available);
+        let mut files: Vec<_> = present.map(Use::hash).collect();
         files.sort_unstable();
         files.dedup();
         Ok(Self { pieces, files })
     }
+}
+
+/// A file of the content store.
+pub(crate) struct StoredFile {
+    pub(crate) hash: ContentHash,
+    pub(crate) len: u64,
+    pub(crate) path: PathBuf,
+}
+
+/// Finds files in the content store. One can be gone because its message was deleted a
+/// moment ago.
+pub(crate) fn find_files(files: &ContentStore, hashes: Vec<ContentHash>) -> Vec<StoredFile> {
+    let find = |hash: ContentHash| {
+        let len = files.size(&hash)?;
+        let path = files.path(&hash).ok()?;
+        Some(StoredFile { hash, len, path })
+    };
+    hashes.into_iter().filter_map(find).collect()
 }
 
 /// Where the content of a profile is put together. Nothing may be there yet.
@@ -75,7 +98,7 @@ pub struct Destination {
 pub(crate) struct Assembly {
     store: Store,
     files: ContentStore,
-    uses: HashMap<ContentHash, Vec<FileUse>>,
+    uses: HashMap<ContentHash, Vec<Use>>,
 }
 
 impl Assembly {
@@ -92,13 +115,18 @@ impl Assembly {
         } = destination;
         let store = Store::import(database, database_key, owner, pieces)?;
         let mut uses: HashMap<_, Vec<_>> = HashMap::new();
-        for used in store.file_uses()? {
-            if used.state == FileState::Available {
-                uses.entry(used.hash).or_default().push(used);
+        for used in Use::all(&store)? {
+            if used.state() == FileState::Available {
+                uses.entry(used.hash()).or_default().push(used);
             }
         }
         let files = ContentStore::open(files)?;
         Ok(Self { store, files, uses })
+    }
+
+    /// The files that messages use.
+    pub(crate) fn needed(&self) -> Vec<ContentHash> {
+        self.uses.keys().copied().collect()
     }
 
     /// Whether a message uses this file.
@@ -113,12 +141,49 @@ impl Assembly {
         len: u64,
         content: impl Read,
     ) -> Result<(), content_store::StoreError> {
+        self.place(hash, |files, owner| {
+            files.import_expected(content, hash, len, owner)
+        })
+    }
+
+    /// Like [`add_file`](Self::add_file), but moves the file at `path` instead of
+    /// copying it.
+    pub(crate) fn move_file(
+        &mut self,
+        hash: ContentHash,
+        path: &Path,
+    ) -> Result<(), content_store::StoreError> {
+        self.place(hash, |files, owner| files.import_file(path, hash, owner))
+    }
+
+    /// Uses a file that an earlier attempt has added. Returns `false` if there is
+    /// none.
+    pub(crate) fn keep_file(
+        &mut self,
+        hash: &ContentHash,
+    ) -> Result<bool, content_store::StoreError> {
+        if !self.files.contains(hash) {
+            return Ok(false);
+        }
+        self.place(*hash, |files, owner| {
+            files.add_reference(hash, owner).map(|_| ())
+        })?;
+        Ok(true)
+    }
+
+    /// Puts a file into the content store with `add` for its first use, and records the
+    /// others.
+    fn place(
+        &mut self,
+        hash: ContentHash,
+        add: impl FnOnce(&mut ContentStore, &OwnerId) -> Result<(), content_store::StoreError>,
+    ) -> Result<(), content_store::StoreError> {
         let uses = self.uses.get(&hash).into_iter().flatten();
-        let mut owners = uses.map(|used| owner_id(&used.contact, used.message));
+        let mut owners = uses.map(Use::owner);
         let Some(first) = owners.next() else {
             return Ok(());
         };
-        self.files.import_expected(content, hash, len, &first)?;
+        add(&mut self.files, &first)?;
         for owner in owners {
             self.files.add_reference(&hash, &owner)?;
         }
@@ -128,13 +193,15 @@ impl Assembly {
     /// Records that a file cannot be had. The user can ask the contact for it.
     pub(crate) fn give_up(&mut self, hash: &ContentHash) -> Result<(), StoreError> {
         for used in self.uses.get(hash).into_iter().flatten() {
-            self.store.file_lost(&used.contact, used.message, hash)?;
+            used.lost(&mut self.store)?;
         }
         Ok(())
     }
 
-    /// The finished database. The content store is closed.
-    pub(crate) fn finish(self) -> Store {
-        self.store
+    /// The finished database. The content store is closed. No contact knows yet that
+    /// the profile is on another device now, so all of them will be told.
+    pub(crate) fn finish(mut self) -> Result<Store, StoreError> {
+        self.store.announce_device()?;
+        Ok(self.store)
     }
 }

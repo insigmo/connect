@@ -43,7 +43,8 @@ Two profiles that find each other without any outside server, on Windows: build 
 
 The keys of a profile are in the key storage of the system: Credential Manager, Keychain or Secret Service. Deleting the
 folder leaves them there, in an entry named after the file `id` of the folder. The secret of the backup has an entry of its own with `.backup` at
-the end.
+the end, and so have the keys of a device that waits for a profile, with `.arriving`. Erasing a profile after a move in the app deletes the
+entries too.
 
 `connect://` links open the app only after an installation, because nothing registers the scheme for a development build.
 
@@ -160,5 +161,80 @@ paths of one computer (`local.properties`) and keys for signing.
 
 ## iPhone
 
-Not built yet. Known to be missing: `SecretStorage` for the Keychain, `staticlib` among the crate types, and the other half
-of `src-tauri/src/phone.rs`.
+A development build for iOS 16.4 or later. Needs a Mac with Xcode and its component "iOS", Node 24 and Rust. A Mac with an
+Intel processor takes Xcode 26.6 in the variant "Universal", because Xcode 27 is only made for Apple silicon. The Command Line
+Tools alone are not enough: they have neither the SDK of iOS nor the simulator.
+
+**Nobody has run the builds with Xcode yet**, only what is under "Without Xcode" below.
+
+In `apps/connect`, on the Mac:
+
+```
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+npm ci
+npm run build
+```
+
+For the simulator of the Mac's own processor, with the name of one that `xcrun simctl list devices` shows:
+
+```
+xcodebuild -project src-tauri/gen/apple/connect-app.xcodeproj -scheme connect-app_iOS -configuration debug \
+  -sdk iphonesimulator -destination 'platform=iOS Simulator,name=<name>' -derivedDataPath src-tauri/gen/apple/build build
+xcrun simctl boot '<name>'; open -a Simulator
+xcrun simctl install booted src-tauri/gen/apple/build/Build/Products/debug-iphonesimulator/Connect.app
+xcrun simctl launch booted dev.connect.messenger
+```
+
+What the app prints is lost: Tauri passes it on to the system log only if its own Swift part was built for debugging, and the
+profile in `Cargo.toml` at the root builds dependencies without that.
+
+`SIMCTL_CHILD_CONNECT_RELAYS=http://127.0.0.1:<port>` before the last command sets an option of the table above, because the
+simulator shares the network of the Mac. A release ignores such settings. `xcrun simctl openurl booted '<invite>'` opens an
+invite.
+
+To see whether it builds for a real phone, without any account:
+
+```
+xcodebuild -project src-tauri/gen/apple/connect-app.xcodeproj -scheme connect-app_iOS -configuration debug \
+  -sdk iphoneos -derivedDataPath src-tauri/gen/apple/build CODE_SIGNING_ALLOWED=NO build
+```
+
+To run it on a phone, open the project in Xcode, choose a team under "Signing & Capabilities" and press "Run". The free team
+of any Apple account is enough for that; such an app works for seven days. Leave the team out of a commit. Do not switch
+signing off for the simulator: without a signature there is no Keychain.
+
+`npm run tauri ios` is not used, see `src-tauri/gen/apple/build-rust.sh`.
+
+### What is in `src-tauri/gen/apple`
+
+`project.yml` describes the project, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.49.1 makes
+`connect-app.xcodeproj` and `Info.plist` of it. Change `project.yml` and run `xcodegen` there, not the results. Not in git:
+`Externals`, where the script puts the Rust library, and `build`.
+
+### Decisions
+
+- **Keys.** An entry of the Keychain that can be read after the phone was unlocked once since it was switched on, that never
+  leaves this phone and is not in iCloud. The reasons are in `docs/design.md`. iOS keeps the entry when the app is deleted.
+- **Backups.** The folder of the profile is marked as excluded at every start.
+- **Files.** The dialog of iOS copies a picked file for the app, which deletes the copy after the message is sent. A received
+  file is offered in the system's sheet, from which the user saves it to Files or Photos or passes it on.
+- **Permissions.** The camera at the first scan, the local network at the first connection to someone in it, and adding to
+  Photos when a picture is saved there.
+- **Keyboard.** iOS lays it over the page. `src/keyboard.ts` makes the page smaller by as much.
+- **In the background** iOS stops the app after a few seconds and may close its connections. It connects again when it is
+  back on the screen.
+- **Calls** are not possible yet, and the app says so.
+
+### Without Xcode
+
+A Mac with only the Command Line Tools can run the Rust tests as a program for iOS, by the way of Mac Catalyst. The whole app
+was tried in this way on 26.12.2026. There is no Keychain in it, because that needs a signature of Apple.
+
+```
+rustup target add aarch64-apple-ios-macabi
+cargo test --locked -p connect-core -p connect-store --target aarch64-apple-ios-macabi
+```
+
+On a Mac with an Intel processor the target is `x86_64-apple-ios-macabi`, and there the standard library of Rust 1.97 takes
+an old variant of `stat` and its relatives, so that every file seems to be empty. Real phones and simulators do not have that
+problem. An object file with functions of these names that call the variants ending in `$INODE64`, given to the linker, helps.

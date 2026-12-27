@@ -169,7 +169,7 @@ interface ScannerProps {
   onCancel: () => void;
 }
 
-function Scanner({ onFound, onFailed, onCancel }: ScannerProps) {
+export function Scanner({ onFound, onFailed, onCancel }: ScannerProps) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const stop = new AbortController();

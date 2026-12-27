@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use connect_core::{content_store::ContentHash, identity::ProfileId};
+use connect_core::{content_store::ContentHash, group_log::GroupId, identity::ProfileId};
 use tokio::sync::Notify;
 
 use crate::CallState;
@@ -47,6 +47,25 @@ pub enum Event {
         /// Size of the whole file.
         size: u64,
     },
+    /// The list of groups: an invitation, or that the owner has joined, left or deleted
+    /// one.
+    GroupsChanged,
+    /// Messages, members, or who has received what in one group.
+    GroupChanged {
+        /// The group.
+        group: GroupId,
+    },
+    /// Part of a file of a group arrived. The end is a [`Event::GroupChanged`].
+    GroupFileProgress {
+        /// The group in which it was sent.
+        group: GroupId,
+        /// Which file.
+        hash: ContentHash,
+        /// Bytes on this device.
+        received: u64,
+        /// Size of the whole file.
+        size: u64,
+    },
     /// Two devices claim to be this contact with equal right. The known one was
     /// kept and the other one refused. The contact's key may have been stolen.
     DeviceConflict {
@@ -64,6 +83,9 @@ pub enum Event {
     /// A call with another id means that the one before is over, even if its last
     /// event was not read: a newer event replaces an unread one.
     Call(CallState),
+    /// The move of the profile to another device has begun, got further or failed; see
+    /// [`Messenger::outgoing_move`](crate::Messenger::outgoing_move).
+    MoveChanged,
     /// The profile has moved to another device. This one has stopped using the
     /// network and accepts no more changes; see
     /// [`Messenger::is_locked`](crate::Messenger::is_locked).
@@ -77,7 +99,7 @@ pub enum Event {
 }
 
 /// Events with the same key replace each other.
-type Key = (mem::Discriminant<Event>, Option<ProfileId>);
+type Key = (mem::Discriminant<Event>, Option<ProfileId>, Option<GroupId>);
 
 impl Event {
     fn key(&self) -> Key {
@@ -89,7 +111,11 @@ impl Event {
             | Self::UnreadableMessage { contact } => Some(*contact),
             _ => None,
         };
-        (mem::discriminant(self), contact)
+        let group = match self {
+            Self::GroupChanged { group } | Self::GroupFileProgress { group, .. } => Some(*group),
+            _ => None,
+        };
+        (mem::discriminant(self), contact, group)
     }
 }
 

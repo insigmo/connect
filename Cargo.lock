@@ -978,6 +978,7 @@ name = "connect-app"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "block2",
  "connect-call",
  "connect-core",
  "connect-messenger",
@@ -987,6 +988,9 @@ dependencies = [
  "iroh-relay",
  "jni 0.22.5",
  "keyring-core",
+ "objc2",
+ "objc2-foundation",
+ "objc2-ui-kit",
  "opener",
  "opus",
  "serde",
@@ -1105,6 +1109,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

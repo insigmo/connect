@@ -5,7 +5,6 @@ use std::{
     fmt,
     fs::File,
     io::Cursor,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -14,7 +13,7 @@ use std::{
 
 use connect_backup::{BackupSecret, BlobRef, Content, Repository, Storage, Writer};
 use connect_core::{
-    content_store::{self, ContentHash, ContentStore},
+    content_store::{self, ContentStore},
     identity::{DeviceRecord, NodeId, ProfileKey, SuccessorError},
 };
 use connect_store::Store;
@@ -23,7 +22,7 @@ use tokio::{runtime::Handle, task::spawn_blocking};
 use crate::{
     Destination, Error, Messenger,
     context::{Context, now},
-    snapshot::{Assembly, Snapshot},
+    snapshot::{Assembly, Snapshot, StoredFile, find_files},
 };
 
 /// How far a backup or its restoring has got.
@@ -94,7 +93,7 @@ impl Messenger {
     /// # Errors
     ///
     /// Returns [`Error::Locked`] if the profile has moved to another device,
-    /// [`Error::BackupRunning`] while there is another call, [`Error::Backup`] if
+    /// [`Error::Moving`] at the end of a move, [`Error::BackupRunning`] while there is another call, [`Error::Backup`] if
     /// the storage fails or belongs to somebody else, or another [`Error`].
     pub async fn back_up(
         &self,
@@ -103,9 +102,7 @@ impl Messenger {
         without_settings: &'static [&'static str],
         report: impl Fn(BackupProgress) + Send + Sync + 'static,
     ) -> Result<BackupSummary, Error> {
-        if self.is_locked() {
-            return Err(Error::Locked);
-        }
+        self.context.check_active()?;
         let context = self.context.clone();
         let running = context.backing_up.clone().try_lock_owned();
         let running = running.map_err(|_| Error::BackupRunning)?;
@@ -121,10 +118,9 @@ impl Messenger {
     }
 }
 
-/// A file of the content store.
-struct StoredFile {
-    blob: BlobRef,
-    path: PathBuf,
+fn blob_of(file: &StoredFile) -> BlobRef {
+    let StoredFile { hash, len, .. } = *file;
+    BlobRef { hash, len }
 }
 
 struct Collector {
@@ -155,7 +151,8 @@ impl Collector {
         };
         let Snapshot { pieces, files } = self.runtime.block_on(self.context.db.run(take))??;
         let count = files.len();
-        let files = self.stored(files)?;
+        let find = move |store: &mut ContentStore| find_files(store, files);
+        let files = self.runtime.block_on(self.context.files.run(find))?;
 
         let is_new = |blob: &&BlobRef| !writer.contains(blob);
         let piece_blobs: Vec<_> = pieces
@@ -165,9 +162,8 @@ impl Collector {
                 len: piece.len,
             })
             .collect();
-        let blobs = piece_blobs
-            .iter()
-            .chain(files.iter().map(|file| &file.blob));
+        let file_blobs: Vec<_> = files.iter().map(blob_of).collect();
+        let blobs = piece_blobs.iter().chain(&file_blobs);
         let counter = Counter {
             done: AtomicU64::new(0),
             total: blobs.filter(is_new).map(|blob| blob.len).sum(),
@@ -184,7 +180,7 @@ impl Collector {
         let mut added = Vec::with_capacity(files.len());
         for file in files {
             if self.add_file(&mut writer, &file, &counter)? {
-                added.push(file.blob);
+                added.push(blob_of(&file));
             }
         }
         if *self.context.is_locked.borrow() {
@@ -199,21 +195,6 @@ impl Collector {
         })
     }
 
-    /// Finds the files in the content store. One can be gone because its message was
-    /// deleted a moment ago.
-    fn stored(&self, hashes: Vec<ContentHash>) -> Result<Vec<StoredFile>, Error> {
-        let find = move |files: &mut ContentStore| {
-            let find = |hash: ContentHash| {
-                let len = files.size(&hash)?;
-                let path = files.path(&hash).ok()?;
-                let blob = BlobRef { hash, len };
-                Some(StoredFile { blob, path })
-            };
-            hashes.into_iter().filter_map(find).collect()
-        };
-        self.runtime.block_on(self.context.files.run(find))
-    }
-
     /// Returns `false` if the file cannot be read or is damaged. It must not keep
     /// everything else out of the backup.
     fn add_file(
@@ -222,17 +203,18 @@ impl Collector {
         file: &StoredFile,
         counter: &Counter<'_>,
     ) -> Result<bool, Error> {
-        if writer.contains(&file.blob) {
+        let blob = blob_of(file);
+        if writer.contains(&blob) {
             return Ok(true);
         }
         if *self.context.is_locked.borrow() {
             return Err(Error::Locked);
         }
         let added = match File::open(&file.path) {
-            Ok(source) => writer.add(file.blob, source),
+            Ok(source) => writer.add(blob, source),
             Err(error) => Err(connect_backup::Error::Source(error)),
         };
-        counter.add(file.blob.len);
+        counter.add(blob.len);
         match added {
             Ok(()) => Ok(true),
             Err(connect_backup::Error::Source(_) | connect_backup::Error::SourceDamaged) => {
@@ -356,7 +338,7 @@ impl FoundBackup {
             counter.add(len);
         }
         Ok(Restored {
-            store: assembly.finish(),
+            store: assembly.finish()?,
             lost_files: lost,
         })
     }

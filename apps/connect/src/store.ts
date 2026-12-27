@@ -4,11 +4,13 @@
 import { useEffect, useState } from 'preact/hooks';
 import type {
   AppEvent,
+  Arrival,
   Backend,
   Call,
   Calls,
   MessageRef,
   Network,
+  OutgoingMove,
   Overview,
   Person,
   PickedFile,
@@ -19,6 +21,7 @@ import type {
 } from './backend/types';
 import { errorText, t } from './i18n';
 import { plain } from './format';
+import { groupKey } from './talk';
 
 export type Tab = 'people' | 'calls' | 'me';
 
@@ -26,8 +29,12 @@ export type Page =
   | { kind: 'chat'; contact: string; at?: number }
   | { kind: 'person'; contact: string }
   | { kind: 'search'; contact: string | null }
+  | { kind: 'group'; group: string; at?: number }
+  | { kind: 'groupInfo'; group: string }
+  | { kind: 'newGroup' }
   | { kind: 'share' }
-  | { kind: 'add'; link: string };
+  | { kind: 'add'; link: string }
+  | { kind: 'move' };
 
 /** What the user has begun to write to somebody. */
 export interface Composition {
@@ -53,8 +60,9 @@ export interface State {
   tab: Tab;
   /** Pages opened one from another. The last one is visible. */
   pages: Page[];
+  /** By the key of the conversation, as everything below that belongs to one. */
   compositions: Record<string, Composition>;
-  /** Bytes received so far, by contact and file. */
+  /** Bytes received so far, by conversation and file. */
   progress: Record<string, number>;
   /** Warnings that stay until the user dismisses them. */
   notices: { key: string; text: string }[];
@@ -68,6 +76,10 @@ export interface State {
   isBackingUp: boolean;
   /** Bytes of the backup that is being written or restored. */
   backupProgress: { done: number; total: number } | null;
+  /** The profile on its way to another device. */
+  move: OutgoingMove | null;
+  /** A profile on its way to this device. */
+  arrival: Arrival | null;
 }
 
 /** How long the end of a call is shown, in milliseconds. */
@@ -82,7 +94,7 @@ function savedTheme(): Theme {
 
 export const emptyComposition: Composition = { text: '', files: [], replyTo: null, editing: null };
 
-export const progressKey = (contact: string, hash: string) => `${contact}:${hash}`;
+export const progressKey = (talk: string, hash: string) => `${talk}:${hash}`;
 
 export class Store {
   state: State = {
@@ -103,11 +115,13 @@ export class Store {
     isCallHidden: false,
     isBackingUp: false,
     backupProgress: null,
+    move: null,
+    arrival: null,
   };
 
   readonly #subscribers = new Set<() => void>();
   /** Those who show a conversation and want to know when it changes. */
-  readonly #conversations = new Set<(contact: string) => void>();
+  readonly #conversations = new Set<(talk: string) => void>();
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   #overviewWanted = false;
   #overviewRunning = false;
@@ -123,7 +137,7 @@ export class Store {
     return () => void this.#subscribers.delete(subscriber);
   }
 
-  onConversation(handler: (contact: string) => void) {
+  onConversation(handler: (talk: string) => void) {
     this.#conversations.add(handler);
     return () => void this.#conversations.delete(handler);
   }
@@ -148,16 +162,22 @@ export class Store {
 
   async setStatus(status: Status) {
     if (status.phase === 'ready') {
-      const [settings, network, calls, call] = await Promise.all([
+      const [settings, network, calls, call, move] = await Promise.all([
         this.backend.settings(),
         this.backend.network(),
         this.backend.calls(),
         this.backend.call(),
+        this.backend.outgoingMove(),
       ]);
       await this.refresh();
-      this.set({ settings, network, calls });
+      this.set({ settings, network, calls, move, arrival: null });
       if (call) this.#showCall(call);
       if (status.locked) this.notify('locked', t.notice.locked);
+    } else if (status.phase === 'new') {
+      // Also after the profile was erased.
+      this.closePages();
+      this.set({ overview: null, settings: null, move: null, notices: [], tab: 'people', compositions: {} });
+      this.set({ arrival: await this.backend.arrival() });
     }
     this.set({ status });
     if (status.phase === 'ready') await this.openInvite();
@@ -171,20 +191,24 @@ export class Store {
       case 'people':
       case 'requests':
       case 'followed':
+      case 'groups':
         void this.refresh();
         break;
       case 'conversation':
-        for (const handler of [...this.#conversations]) handler(event.contact);
-        void this.refresh();
+        this.#conversationChanged(event.contact);
+        break;
+      case 'group':
+        this.#conversationChanged(groupKey(event.group));
+        break;
+      case 'groupProgress':
+        this.#received(groupKey(event.group), event.hash, event.received);
         break;
       case 'presence':
         this.#changePerson(event.contact, { online: event.online });
         break;
-      case 'progress': {
-        const key = progressKey(event.contact, event.hash);
-        this.set({ progress: { ...this.state.progress, [key]: event.received } });
+      case 'progress':
+        this.#received(event.contact, event.hash, event.received);
         break;
-      }
       case 'deviceConflict':
         this.notify(`conflict:${event.contact}`, t.notice.deviceConflict(this.nameOf(event.contact)));
         break;
@@ -206,13 +230,29 @@ export class Store {
       case 'backupProgress':
         this.set({ backupProgress: { done: event.done, total: event.total } });
         break;
+      case 'move':
+        this.set({ move: event.state });
+        break;
+      case 'arrival':
+        this.set({ arrival: event.state });
+        break;
       case 'filesDropped': {
         const page = this.state.pages.at(-1);
         if (page?.kind === 'chat') this.addFiles(page.contact, event.files);
+        else if (page?.kind === 'group') this.addFiles(groupKey(page.group), event.files);
         else void this.backend.forgetFiles(event.files.map((file) => file.token));
         break;
       }
     }
+  }
+
+  #conversationChanged(talk: string) {
+    for (const handler of [...this.#conversations]) handler(talk);
+    void this.refresh();
+  }
+
+  #received(talk: string, hash: string, received: number) {
+    this.set({ progress: { ...this.state.progress, [progressKey(talk, hash)]: received } });
   }
 
   #showCall(call: Call) {
@@ -278,6 +318,12 @@ export class Store {
     return this.state.overview?.people.find((person) => person.id === id);
   }
 
+  /** New messages of a conversation. */
+  unreadIn(talk: string): number {
+    const group = this.state.overview?.groups.find((entry) => groupKey(entry.id) === talk);
+    return (group ?? this.person(talk))?.unread ?? 0;
+  }
+
   nameOf(id: string): string {
     return plain(this.person(id)?.name ?? t.people.someone);
   }
@@ -339,17 +385,17 @@ export class Store {
     if (link) this.open({ kind: 'add', link });
   }
 
-  composition(contact: string): Composition {
-    return this.state.compositions[contact] ?? emptyComposition;
+  composition(talk: string): Composition {
+    return this.state.compositions[talk] ?? emptyComposition;
   }
 
-  compose(contact: string, change: Partial<Composition>) {
-    const composition = { ...this.composition(contact), ...change };
-    this.set({ compositions: { ...this.state.compositions, [contact]: composition } });
+  compose(talk: string, change: Partial<Composition>) {
+    const composition = { ...this.composition(talk), ...change };
+    this.set({ compositions: { ...this.state.compositions, [talk]: composition } });
   }
 
-  addFiles(contact: string, files: PickedFile[]) {
-    this.compose(contact, { files: [...this.composition(contact).files, ...files], editing: null });
+  addFiles(talk: string, files: PickedFile[]) {
+    this.compose(talk, { files: [...this.composition(talk).files, ...files], editing: null });
   }
 
   toast(text: string, action?: Toast['action']) {

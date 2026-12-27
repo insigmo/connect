@@ -2,6 +2,8 @@
 //! only pass on to this.
 
 pub(crate) mod backup;
+pub(crate) mod groups;
+pub(crate) mod moving;
 
 use std::{
     path::PathBuf,
@@ -23,7 +25,7 @@ use crate::{
     dto::{
         AppEvent, CallDto, CallQualityDto, CallsDto, DraftDto, FoundDto, InviteDto, InviteKindDto,
         MessageDto, NetworkState, Overview, PageStartDto, PickedFile, ReadInviteDto, ReferenceDto,
-        SettingsDto, Status, now, parse_call, parse_hash, parse_message, parse_profile,
+        SettingsDto, Status, hex, now, parse_call, parse_hash, parse_message, parse_profile,
     },
     error::{Code, Failure},
     files::{self, Paths},
@@ -64,6 +66,8 @@ struct State {
     /// row, if its connection broke before anything was heard.
     served: Weak<Call>,
     backup: backup::Pending,
+    /// A profile on its way to this device.
+    receiving: Option<moving::Receiving>,
 }
 
 /// The app without its window.
@@ -99,6 +103,7 @@ impl App {
             last_retry: None,
             served: Weak::new(),
             backup: backup::Pending::default(),
+            receiving: None,
         };
         Arc::new(Self {
             options,
@@ -144,19 +149,26 @@ impl App {
             Ok(false) => Status::New,
             Err(code) => Status::Failed { code },
         };
+        if status == Status::New {
+            self.resume_arrival().await;
+        }
         self.set_status(status);
     }
 
     /// Returns `false` if no profile was created yet.
     async fn open(self: &Arc<Self>) -> Result<bool, Failure> {
         let (path, storage) = (self.folder.clone(), self.storage.clone());
+        let known = self.state().folder.clone();
         let opened = spawn_blocking(move || {
-            let folder = Folder::open(path)?;
+            let folder = match known {
+                Some(folder) => folder,
+                None => Arc::new(Folder::open(path)?),
+            };
             let profile = folder.load(storage.as_ref())?;
             Ok::<_, Failure>((folder, profile))
         });
         let (folder, profile) = opened.await.map_err(|_| Failure::Internal)??;
-        self.state().folder = Some(Arc::new(folder));
+        self.state().folder = Some(folder);
         match profile {
             Some(profile) => self.run(profile).await.map(|()| true),
             None => Ok(false),
@@ -165,10 +177,10 @@ impl App {
 
     pub(crate) async fn create_profile(self: &Arc<Self>, name: String) -> Result<(), Code> {
         let _changing = self.changing.lock().await;
-        if self.status() != Status::New {
+        if self.status() != Status::New || self.state().receiving.is_some() {
             return Err(Failure::Internal.into());
         }
-        let folder = self.state().folder.clone().ok_or(Failure::Internal)?;
+        let folder = self.profile_folder()?;
         let storage = self.storage.clone();
         let created = spawn_blocking(move || folder.create(storage.as_ref(), &name));
         let profile = created.await.map_err(|_| Failure::Internal)??;
@@ -204,6 +216,12 @@ impl App {
     /// Closes everything properly. Afterwards every command fails.
     pub(crate) async fn stop(&self) {
         let _changing = self.changing.lock().await;
+        self.stop_arrival().await;
+        self.close_messenger().await;
+        self.state().folder = None;
+    }
+
+    async fn close_messenger(&self) {
         let running = self.state().running.take();
         if let Some(Running { messenger, tasks }) = running {
             if timeout(STOP_PATIENCE, messenger.stop()).await.is_err() {
@@ -213,7 +231,10 @@ impl App {
                 task.abort();
             }
         }
-        self.state().folder = None;
+    }
+
+    fn profile_folder(&self) -> Result<Arc<Folder>, Failure> {
+        self.state().folder.clone().ok_or(Failure::Internal)
     }
 
     fn messenger(&self) -> Result<Messenger, Code> {
@@ -223,6 +244,7 @@ impl App {
     }
 
     async fn pass_on(self: Arc<Self>, messenger: Messenger, mut events: Events) {
+        let (mut move_pace, mut last_move) = (moving::Pace::default(), None);
         while let Some(event) = events.next().await {
             let id = |contact: ProfileId| contact.to_string();
             let event = match event {
@@ -247,6 +269,21 @@ impl App {
                     received,
                     size,
                 },
+                Event::GroupsChanged => AppEvent::Groups,
+                Event::GroupChanged { group } => AppEvent::Group {
+                    group: hex(group.as_bytes()),
+                },
+                Event::GroupFileProgress {
+                    group,
+                    hash,
+                    received,
+                    size,
+                } => AppEvent::GroupProgress {
+                    group: hex(group.as_bytes()),
+                    hash: hash.to_string(),
+                    received,
+                    size,
+                },
                 Event::DeviceConflict { contact } => AppEvent::DeviceConflict {
                     contact: id(contact),
                 },
@@ -256,6 +293,13 @@ impl App {
                 Event::Call(state) => {
                     self.serve_call(&messenger, &state);
                     AppEvent::Call { call: state.into() }
+                }
+                Event::MoveChanged => {
+                    let changed = Self::move_event(&messenger, &mut move_pace, &mut last_move);
+                    let Some(event) = changed else {
+                        continue;
+                    };
+                    event
                 }
                 Event::Locked => {
                     self.set_status(Status::Ready { locked: true });
@@ -381,8 +425,12 @@ impl App {
 
     /// The phone has another network or other addresses. The interface of a
     /// phone hears nothing of that while it is in the background.
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(crate) async fn network_changed(&self) {
+        let arrival = self.current_arrival();
+        if let Some(arrival) = arrival {
+            arrival.network_changed().await;
+        }
         // Before the profile is open there is nobody to reach.
         let _ = self.retry_now().await;
     }
@@ -574,7 +622,7 @@ impl App {
     }
 
     /// Takes a copy that was made of a picked file, see [`Paths::add_copy`].
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(crate) fn add_copy(
         &self,
         path: PathBuf,
@@ -611,14 +659,14 @@ impl App {
     }
 
     /// Where a stored file is. Nobody may change it there.
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(crate) async fn stored_file(&self, hash: &str) -> Result<PathBuf, Code> {
         self.stored(parse_hash(hash)?).await
     }
 
     /// Copies a stored file to `target`. The returned token shows it in its
     /// folder.
-    #[cfg(any(test, not(target_os = "android")))]
+    #[cfg(any(test, desktop))]
     pub(crate) async fn save_file(&self, hash: &str, target: PathBuf) -> Result<String, Code> {
         let source = self.stored(parse_hash(hash)?).await?;
         let copied = spawn_blocking(move || files::copy_out(&source, &target).map(|()| target));

@@ -9,7 +9,7 @@ use std::{
 
 use connect_core::{
     content_store::ContentStore,
-    identity::{DeviceRecord, ProfileId, ProfileKey},
+    identity::{DeviceRecord, InviteAddressProof, ProfileId, ProfileKey},
 };
 use connect_net::{
     Endpoint, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS, PeerAddress, RelayUrl,
@@ -17,7 +17,10 @@ use connect_net::{
 use connect_store::{ContactState, Store};
 use tokio::sync::{Notify, Semaphore, watch};
 
-use crate::{Error, Event, calls::Calls, events::Reporter, peers::Peers, worker::Worker};
+use crate::{
+    Error, Event, calls::Calls, events::Reporter, groups::Groups, moving::Moves, peers::Peers,
+    worker::Worker,
+};
 
 /// Connection attempts at the same time.
 pub(crate) const MAX_DIALS: usize = 8;
@@ -33,6 +36,8 @@ pub(crate) struct Context {
     /// It may change while the messenger runs.
     pub(crate) name: RwLock<String>,
     pub(crate) record: DeviceRecord,
+    /// The owner's word that the invite address of this device is theirs.
+    pub(crate) invite_proof: InviteAddressProof,
     /// The configured relays, as far as they are known by name.
     pub(crate) relays: Vec<RelayUrl>,
     /// Time that a peer has for one step.
@@ -45,6 +50,7 @@ pub(crate) struct Context {
     pub(crate) reporter: Arc<Reporter>,
     pub(crate) peers: Arc<Peers>,
     pub(crate) calls: Calls,
+    pub(crate) groups: Groups,
     pub(crate) dials: Semaphore,
     /// Someone may have become due in the delivery queue.
     pub(crate) deliveries: Notify,
@@ -54,6 +60,14 @@ pub(crate) struct Context {
     /// learn that this device is online.
     pub(crate) greetings: Mutex<HashSet<ProfileId>>,
     pub(crate) is_locked: watch::Sender<bool>,
+    /// The profile is at the last steps of a move to another device, or was given
+    /// away already. No contact is served and nothing changes.
+    pub(crate) is_held: watch::Sender<bool>,
+    /// Whether the network tasks have ended because of [`is_held`](Self::is_held).
+    pub(crate) is_quiet: watch::Sender<bool>,
+    pub(crate) moves: Moves,
+    /// Settings that a move leaves out.
+    pub(crate) device_settings: &'static [&'static str],
     /// Held while a backup is written.
     pub(crate) backing_up: Arc<tokio::sync::Mutex<()>>,
 }
@@ -62,6 +76,17 @@ impl Context {
     pub(crate) fn name(&self) -> String {
         let name = self.name.read().unwrap_or_else(PoisonError::into_inner);
         name.clone()
+    }
+
+    /// Whether this device acts for the profile now.
+    pub(crate) fn check_active(&self) -> Result<(), Error> {
+        if *self.is_locked.borrow() {
+            Err(Error::Locked)
+        } else if *self.is_held.borrow() {
+            Err(Error::Moving)
+        } else {
+            Ok(())
+        }
     }
 
     pub(crate) fn network(&self) -> Result<&Network, Error> {

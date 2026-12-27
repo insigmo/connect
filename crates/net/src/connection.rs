@@ -29,7 +29,7 @@ pub(crate) const RECEIVE_WINDOW: u32 = 2 * 1024 * 1024;
 pub(crate) const DATAGRAM_BUFFER: usize = 256 * 1024;
 
 /// Messages a peer may have in flight at the same time.
-const MAX_MESSAGE_STREAMS: u32 = 16;
+pub(crate) const MAX_MESSAGE_STREAMS: u32 = 16;
 
 /// Largest signal, in bytes.
 pub const MAX_SIGNAL_LEN: usize = 1024;

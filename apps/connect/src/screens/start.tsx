@@ -2,9 +2,10 @@ import { useState } from 'preact/hooks';
 import type { FailureCode } from '../backend/types';
 import { errorText, t } from '../i18n';
 import { initial } from '../format';
-import { useStore } from '../store';
+import { useStore, useValue } from '../store';
 import { Icon } from '../ui';
 import { Restore } from './backup';
+import { ArrivalView } from './move';
 
 /** As many letters as fit the smallest limit on names, 128 bytes. */
 export const NAME_LENGTH = 40;
@@ -28,6 +29,7 @@ export function FirstLaunch() {
   const [isBusy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [isRestoring, setRestoring] = useState(false);
+  const arrival = useValue((state) => state.arrival);
   const trimmed = name.trim();
 
   const submit = async (event: Event) => {
@@ -43,6 +45,18 @@ export function FirstLaunch() {
     }
   };
 
+  const move = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await store.backend.prepareArrival();
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+    setBusy(false);
+  };
+
+  if (arrival) return <ArrivalView arrival={arrival} />;
   if (isRestoring) return <Restore onBack={() => setRestoring(false)} />;
   return (
     <main class="start">
@@ -80,8 +94,8 @@ export function FirstLaunch() {
           {isBusy ? t.start.beginning : t.start.begin}
         </button>
         <div class="alt">
-          <button type="button" disabled>
-            {t.start.move} <span>({t.start.notYet})</span>
+          <button type="button" disabled={isBusy} onClick={() => void move()}>
+            {t.start.move}
           </button>
           {store.backend.isPhone() ? (
             <button type="button" disabled>

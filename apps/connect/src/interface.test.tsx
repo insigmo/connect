@@ -1,131 +1,13 @@
 // Draws the real screens on top of a small stand-in for the Rust side.
 
-import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { App } from './app';
-import { type AppEvent, type Backend, BackendError, type Call, type Message, type Overview, type Person } from './backend/types';
+import { describe, expect, it, vi } from 'vitest';
+import { type Backend, BackendError, type Call, type Message } from './backend/types';
 import { t } from './i18n';
-import { setStore, Store } from './store';
+import { Store } from './store';
+import { button, call, message, person, place, press, settle, show, standIn, write } from './stand-in';
 
 const HOSTILE = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>';
-
-const person: Person = {
-  id: 'ab'.repeat(32),
-  name: 'Марина',
-  blocked: false,
-  online: false,
-  unread: 0,
-  addedAt: 1,
-  last: null,
-};
-const message: Message = {
-  id: '01',
-  mine: false,
-  position: 1,
-  text: 'Привет',
-  sentAt: 1000,
-  storedAt: 1000,
-  edited: false,
-  deleted: false,
-  delivery: 'delivered',
-  replyTo: null,
-  reactions: [],
-  files: [],
-  call: null,
-};
-const call: Call = {
-  id: '0a'.repeat(16),
-  contact: person.id,
-  outgoing: false,
-  video: true,
-  phase: 'incoming',
-  end: null,
-  own: { muted: false, camera: false },
-  peer: { muted: false, camera: true },
-  canVideo: true,
-  direct: null,
-  interrupted: false,
-  answeredAt: null,
-};
-
-function standIn(overview: Partial<Overview>, messages: Message[] = [], change: Partial<Backend> = {}) {
-  const calls: unknown[][] = [];
-  let handler: (event: AppEvent) => void = () => {};
-  const known: Partial<Backend> = {
-    listen: async (given) => void (handler = given),
-    status: async () => ({ phase: 'ready', locked: false }),
-    settings: async () => ({ id: 'cd'.repeat(32), name: 'Ира', downloadLimit: 0, version: '1', publicRelays: true }),
-    network: async () => 'reachable',
-    overview: async () => ({ people: [], requests: [], followed: [], ...overview }),
-    messages: async () => messages,
-    takeOpenedInvite: async () => null,
-    pictureUrl: (hash) => `picture:${hash}`,
-    calls: async () => 'available',
-    call: async () => null,
-    callQuality: async () => ({ height: 720, delay: 126 }),
-    callHistory: async () => [],
-    isPhone: () => false,
-    backup: async () => ({ available: true, hasPhrase: false, folder: null, last: null }),
-    ...change,
-  };
-  const backend = new Proxy(known, {
-    get: (target, name: keyof Backend) => (...args: unknown[]) => {
-      calls.push([name, ...args]);
-      const found = target[name] as ((...args: unknown[]) => unknown) | undefined;
-      return found ? found(...args) : Promise.resolve();
-    },
-  }) as Backend;
-  const sent = (name: keyof Backend) => calls.filter((call) => call[0] === name).map((call) => call.slice(1));
-  return { backend, sent, emit: (event: AppEvent) => act(async () => handler(event)) };
-}
-
-let place: HTMLElement;
-
-async function show(backend: Backend) {
-  // The test page has no dialogs.
-  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
-    this.setAttribute('open', '');
-  };
-  place = document.createElement('div');
-  document.body.append(place);
-  const store = new Store(backend);
-  setStore(store);
-  await act(async () => {
-    render(<App />, place);
-    await store.start();
-  });
-  return store;
-}
-
-afterEach(() => {
-  render(null, place);
-  place.remove();
-  localStorage.clear();
-});
-
-const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
-
-function button(name: string | RegExp) {
-  const all = [...document.querySelectorAll('button')];
-  const nameOf = (entry: HTMLElement) => entry.getAttribute('aria-label') ?? entry.textContent?.trim() ?? '';
-  const found = all.filter((entry) => (typeof name === 'string' ? nameOf(entry) === name : name.test(nameOf(entry))));
-  if (found.length !== 1) throw new Error(`${found.length} buttons named ${name}: ${all.map(nameOf).join(' | ')}`);
-  return found[0]!;
-}
-
-async function press(name: string | RegExp) {
-  await act(async () => button(name).click());
-  await settle();
-}
-
-async function write(field: string, value: string) {
-  const input = document.querySelector<HTMLInputElement>(field)!;
-  await act(async () => {
-    input.value = value;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
 
 describe('the interface', () => {
   it('shows untrusted text as text', async () => {
@@ -164,10 +46,10 @@ describe('the interface', () => {
   });
 
   it('creates a profile only with a name and says what does not work yet', async () => {
-    const { backend, sent } = standIn({}, [], { status: async () => ({ phase: 'new' }) });
+    const { backend, sent } = standIn({}, [], { status: async () => ({ phase: 'new' }), isPhone: () => true });
     await show(backend);
     expect(button(t.start.begin).disabled).toBe(true);
-    const later = button(new RegExp(t.start.move));
+    const later = button(new RegExp(t.start.restore));
     expect(later.disabled).toBe(true);
     expect(later.textContent).toContain(t.start.notYet);
     await write('#name', '  Ира ');
@@ -550,6 +432,105 @@ describe('the interface', () => {
     await press(t.restore.withoutDamaged);
     expect(sent('restoreBackup')).toEqual([[false], [true]]);
     expect(place.textContent).toContain(t.restore.lost(1));
+  });
+
+  const openMove = async () => {
+    await press(t.tabs.me);
+    await press(new RegExp(`^${t.move.open}`));
+  };
+
+  it('moves a profile only after the owner was warned', async () => {
+    const { backend, sent, emit } = standIn({}, [], {
+      checkMoveCode: async (text) => {
+        if (!text.startsWith('connect-move:')) throw new BackendError('badMove');
+      },
+    });
+    await show(backend);
+    await openMove();
+    await write('textarea', 'connect://invite/x');
+    await press(t.move.next);
+    expect(place.textContent).toContain(t.errors.badMove!);
+    await write('textarea', 'connect-move:1.x');
+    await press(t.move.next);
+    expect(place.textContent).toContain(t.move.confirmWarning);
+    expect(sent('startMove')).toEqual([]);
+    await press(t.move.start);
+    expect(sent('startMove')).toEqual([['connect-move:1.x']]);
+
+    const state = { phase: 'copying' as const, done: 1024, total: 4096, problem: null };
+    await emit({ type: 'move', state });
+    const bar = document.querySelector('progress')!;
+    expect([bar.getAttribute('value'), bar.getAttribute('max')]).toEqual(['1024', '4096']);
+    expect(place.textContent).toContain(t.move.effects.copying);
+    await emit({ type: 'move', state: { ...state, problem: 'interrupted' } });
+    expect(place.textContent).toContain(t.move.problems.interrupted);
+    await press(t.move.cancel);
+    expect(sent('cancelMove')).toHaveLength(1);
+    await emit({ type: 'move', state: { ...state, phase: 'failed', problem: 'codeRefused' } });
+    expect(place.textContent).toContain(t.move.problems.codeRefused);
+    expect(document.querySelector('textarea')).not.toBeNull();
+  });
+
+  it('takes a profile back only when the new device does not answer', async () => {
+    const given = { phase: 'handingOver' as const, done: 1, total: 1, problem: null };
+    const { backend, sent, emit } = standIn({}, [], { outgoingMove: async () => given });
+    await show(backend);
+    await openMove();
+    expect(() => button(t.move.cancel)).toThrow();
+    expect(() => button(t.move.takeBack)).toThrow();
+    await emit({ type: 'move', state: { ...given, problem: 'unreachable' } });
+    await press(t.move.takeBack);
+    expect(place.textContent).toContain(t.move.takeBackText);
+    expect(sent('takeBackProfile')).toEqual([]);
+    await press(t.move.takeBackConfirm);
+    expect(sent('takeBackProfile')).toHaveLength(1);
+  });
+
+  it('erases an old device only after a question', async () => {
+    const { backend, sent, emit } = standIn({ people: [person] }, [], { status: async () => ({ phase: 'ready', locked: true }) });
+    const store = await show(backend);
+    await press(t.tabs.me);
+    await press(t.move.erase);
+    expect(place.textContent).toContain(t.move.eraseText);
+    expect(sent('eraseProfile')).toEqual([]);
+    await press(t.move.eraseConfirm);
+    expect(sent('eraseProfile')).toHaveLength(1);
+    await emit({ type: 'status', status: { phase: 'new' } });
+    await settle();
+    expect(place.textContent).toContain(t.start.title);
+    expect(place.textContent).not.toContain(t.notice.locked);
+    expect(store.state.overview).toBeNull();
+  });
+
+  it('shows a code on a new device, then from whom the profile comes', async () => {
+    const waiting = { phase: 'waiting' as const, from: null, done: 0, total: 0, problem: null };
+    const text = 'connect-move:1.secret';
+    const { backend, sent, emit } = standIn({}, [], {
+      status: async () => ({ phase: 'new' }),
+      moveCode: async () => ({ text, expiresAt: Math.floor(Date.now() / 1000) + 600 }),
+    });
+    await show(backend);
+    await press(t.start.move);
+    expect(sent('prepareArrival')).toHaveLength(1);
+    await emit({ type: 'arrival', state: waiting });
+    await settle();
+    expect(document.querySelector('.qr path')).not.toBeNull();
+    expect(place.textContent).not.toContain(text);
+    await press(t.arrival.showText);
+    expect(place.textContent).toContain(text);
+
+    const from = { id: 'ab'.repeat(32), name: HOSTILE };
+    await emit({ type: 'arrival', state: { ...waiting, phase: 'copying', from, done: 5, total: 10 } });
+    expect(place.textContent).toContain(HOSTILE);
+    expect(document.querySelectorAll('script, img')).toHaveLength(0);
+    expect(document.querySelector('progress')!.getAttribute('value')).toBe('5');
+    // What has arrived is not thrown away without a question.
+    await press(t.arrival.cancel);
+    expect(sent('cancelArrival')).toEqual([]);
+    await press(t.arrival.cancelConfirm);
+    expect(sent('cancelArrival')).toHaveLength(1);
+    await emit({ type: 'arrival', state: null });
+    expect(place.textContent).toContain(t.start.title);
   });
 
   it('remembers the theme', async () => {

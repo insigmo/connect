@@ -21,14 +21,23 @@ const LEN: usize = 1 + 4 * KEY_LEN;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Unavailable;
 
-/// Keeps small secrets. There is one implementation for all computers and one for
-/// Android, in `phone.rs`. That of the iPhone (Keychain) comes with the app for it.
+/// Keeps small secrets. There is one implementation for Android, in `phone.rs`, and
+/// one for all other systems.
 pub(crate) trait SecretStorage: Send + Sync {
     /// The secret of this name, or nothing if none was saved.
     fn load(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unavailable>;
 
     /// Saves a secret in place of an earlier one.
     fn save(&self, name: &str, secret: &[u8]) -> Result<(), Unavailable>;
+
+    /// Destroys a secret. Its name is not used again. A storage that cannot delete
+    /// entries keeps an empty one.
+    fn forget(&self, name: &str) -> Result<(), Unavailable> {
+        match self.load(name)? {
+            Some(_) => self.save(name, &[]),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Everything secret about a profile on this device.
@@ -94,34 +103,12 @@ impl Keys {
 }
 
 /// The key storage of this system. `service` separates this app from others.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_os = "android"))]
 pub(crate) fn system_storage(service: &str) -> Arc<dyn SecretStorage> {
     Arc::new(system::Keyring::new(service))
 }
 
-/// The key storage of this system, which this version cannot use yet.
-#[cfg(target_os = "ios")]
-pub(crate) fn system_storage(_service: &str) -> Arc<dyn SecretStorage> {
-    Arc::new(NotYet)
-}
-
-/// On the iPhone, until its storage is implemented. The app says that it cannot
-/// keep the keys.
-#[cfg(target_os = "ios")]
-struct NotYet;
-
-#[cfg(target_os = "ios")]
-impl SecretStorage for NotYet {
-    fn load(&self, _name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unavailable> {
-        Err(Unavailable)
-    }
-
-    fn save(&self, _name: &str, _secret: &[u8]) -> Result<(), Unavailable> {
-        Err(Unavailable)
-    }
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_os = "android"))]
 mod system {
     use std::{collections::HashMap, sync::Arc};
 
@@ -130,7 +117,8 @@ mod system {
 
     use super::{SecretStorage, Unavailable};
 
-    /// Credential Manager on Windows, Keychain on macOS, Secret Service on Linux.
+    /// Credential Manager on Windows, Keychain on macOS and iOS, Secret Service on
+    /// Linux.
     pub(super) struct Keyring {
         service: String,
     }
@@ -149,6 +137,11 @@ mod system {
             // domain account, but a device key must not leave its device.
             let modifiers = if cfg!(target_os = "windows") {
                 HashMap::from([("persistence", "Local")])
+            } else if cfg!(target_os = "ios") {
+                // Never in iCloud, and useless in a backup that is restored on
+                // another phone. The app has to work while the phone is locked,
+                // but not before its user has unlocked it once.
+                HashMap::from([("access-policy", "after-first-unlock-this-device-only")])
             } else {
                 HashMap::new()
             };
@@ -170,6 +163,13 @@ mod system {
             let entry = self.entry(name)?;
             entry.set_secret(secret).map_err(|error| report(&error))
         }
+
+        fn forget(&self, name: &str) -> Result<(), Unavailable> {
+            match self.entry(name)?.delete_credential() {
+                Ok(()) | Err(Error::NoEntry) => Ok(()),
+                Err(error) => Err(report(&error)),
+            }
+        }
     }
 
     #[cfg(target_os = "windows")]
@@ -181,6 +181,12 @@ mod system {
     #[cfg(target_os = "macos")]
     fn store() -> Result<Arc<CredentialStore>, Error> {
         let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()?;
+        Ok(store)
+    }
+
+    #[cfg(target_os = "ios")]
+    fn store() -> Result<Arc<CredentialStore>, Error> {
+        let store: Arc<CredentialStore> = apple_native_keyring_store::protected::Store::new()?;
         Ok(store)
     }
 
@@ -212,6 +218,14 @@ pub(crate) mod tests {
         pub(crate) is_locked: bool,
         /// Claims to save without doing so.
         pub(crate) forgets: bool,
+        pub(crate) refused: Mutex<String>,
+    }
+
+    impl Memory {
+        /// From now on nothing can be saved under this name.
+        pub(crate) fn refuse(&self, name: &str) {
+            name.clone_into(&mut self.refused.lock().unwrap());
+        }
     }
 
     impl SecretStorage for Memory {
@@ -224,13 +238,21 @@ pub(crate) mod tests {
         }
 
         fn save(&self, name: &str, secret: &[u8]) -> Result<(), Unavailable> {
-            if self.is_locked {
+            if self.is_locked || *self.refused.lock().unwrap() == name {
                 return Err(Unavailable);
             }
             if !self.forgets {
                 let mut entries = self.entries.lock().unwrap();
                 entries.insert(name.to_owned(), secret.to_vec());
             }
+            Ok(())
+        }
+
+        fn forget(&self, name: &str) -> Result<(), Unavailable> {
+            if self.is_locked {
+                return Err(Unavailable);
+            }
+            self.entries.lock().unwrap().remove(name);
             Ok(())
         }
     }
@@ -301,7 +323,8 @@ pub(crate) mod tests {
         let store: Arc<keyring_core::CredentialStore> = store;
         let entry = keyring_core::Entry::new_in_store(&store, service, &name).unwrap();
         let attributes = entry.get_attributes().unwrap();
-        entry.delete_credential().unwrap();
+        storage.forget(&name).unwrap();
+        storage.forget(&name).unwrap();
         assert_eq!(*loaded, secret);
         assert_eq!(attributes["persistence"].to_lowercase(), "local");
         assert_eq!(storage.load(&name), Ok(None));

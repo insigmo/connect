@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { useStore, useValue } from '../store';
 import { Choice, Icon } from '../ui';
 import { BackupBox } from './backup';
+import { MoveBox } from './move';
 import { NameField } from './person';
 
 const MIB = 1024 * 1024;
@@ -46,6 +47,8 @@ export function MePage() {
           </span>
           <Icon name="next" />
         </button>
+
+        <MoveBox />
 
         <BackupBox />
 

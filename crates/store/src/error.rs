@@ -2,6 +2,8 @@
 
 use rusqlite::ErrorCode;
 
+use connect_core::group_state::GroupDenied;
+
 use crate::InvalidContent;
 
 /// Why a store operation failed. The failed operation changed nothing.
@@ -65,12 +67,30 @@ pub enum StoreError {
     /// The message was changed as often as the format allows.
     #[error("no revision numbers are left")]
     RevisionsExhausted,
+    /// The owner knows no such group.
+    #[error("no such group")]
+    UnknownGroup,
+    /// The owner does not belong to the group, or has not agreed to.
+    #[error("the owner does not belong to the group")]
+    NotInGroup,
+    /// Only a group that the owner has left can be deleted.
+    #[error("the owner still belongs to the group")]
+    StillInGroup,
+    /// Nobody has invited the owner to the group, or they have joined it already.
+    #[error("there is no invitation to the group")]
+    NotInvited,
+    /// The rules of the group do not allow it.
+    #[error(transparent)]
+    GroupDenied(#[from] GroupDenied),
     /// The content breaks a limit or rule.
     #[error(transparent)]
     InvalidContent(#[from] InvalidContent),
     /// The system could not supply secure random bytes.
     #[error("secure random source failed: {0}")]
     Random(getrandom::Error),
+    /// As before, for the identifier of a group.
+    #[error("secure random source failed")]
+    NoRandomBytes,
     /// Access to a file failed.
     #[error("file access failed: {0}")]
     Io(#[from] std::io::Error),

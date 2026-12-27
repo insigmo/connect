@@ -20,9 +20,11 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use crate::{
-    BindError, CloseReason, ConnectError, INVITE_ALPN, InviteKey, MessageError, PeerAddress,
-    Relays,
-    connection::{CLOSE_DONE, CLOSE_REFUSED, read_frame, read_part, write_frame, write_part},
+    BindError, CloseReason, ConnectError, INVITE_ALPN, InviteKey, MEMBER_ALPN, MessageError,
+    PeerAddress, ReceivedLink, Relays,
+    connection::{
+        CLOSE_DONE, CLOSE_REFUSED, RECEIVE_WINDOW, read_frame, read_part, write_frame, write_part,
+    },
     endpoint::relay_only,
     key,
 };
@@ -184,7 +186,7 @@ enum ReplyWire {
     Approved(IntroductionWire),
 }
 
-/// Where this profile meets strangers, on either side of an invite.
+/// Where this profile meets strangers, on either side of an invite and in groups.
 ///
 /// It has a key of its own, uses only relays and opens no socket on which a peer
 /// could reach the device directly. Clones share the same endpoint. Call
@@ -200,6 +202,9 @@ enum ReplyWire {
 /// the user decides: the same request, repeated later, brings the outcome. With
 /// an approval the issuer sends an [`Introduction`], and only then the other
 /// side sends its own.
+///
+/// Members of a group who are no contacts meet here too, with another protocol; see
+/// [`MemberLink`](crate::MemberLink).
 ///
 /// # What each side learns
 ///
@@ -217,8 +222,8 @@ enum ReplyWire {
 #[derive(Clone)]
 pub struct InviteEndpoint {
     pub(crate) inner: iroh::Endpoint,
-    proof: InviteAddressProof,
-    relays: Vec<RelayUrl>,
+    pub(crate) proof: InviteAddressProof,
+    pub(crate) relays: Vec<RelayUrl>,
     step_limit: Duration,
     strangers: Arc<Semaphore>,
 }
@@ -262,7 +267,7 @@ impl InviteEndpoint {
         }
         let builder = iroh::Endpoint::builder(presets::Minimal)
             .secret_key(key.into_inner())
-            .alpns(vec![INVITE_ALPN.to_vec()])
+            .alpns(vec![INVITE_ALPN.to_vec(), MEMBER_ALPN.to_vec()])
             .relay_mode(relay_mode)
             .transport_config(transport_config());
         let inner = adjust(relay_only(builder))
@@ -406,7 +411,7 @@ impl InviteEndpoint {
 
     /// Waits for the next stranger. Returns `None` once the endpoint is closed.
     ///
-    /// Finish each one with [`IncomingRequest::read`] in its own task, so that a
+    /// Finish each one with [`IncomingRequest::meet`] in its own task, so that a
     /// slow peer does not hold up the others. While 32 of them are unfinished,
     /// this method waits and further attempts stay in a bounded queue. It can be
     /// cancelled without losing a connection.
@@ -426,7 +431,7 @@ impl InviteEndpoint {
         self.inner.close().await;
     }
 
-    async fn within_limit<T>(
+    pub(crate) async fn within_limit<T>(
         &self,
         step: impl Future<Output = Result<T, ContactError>>,
     ) -> Result<T, ContactError> {
@@ -452,19 +457,45 @@ pub struct IncomingRequest {
     permit: OwnedSemaphorePermit,
 }
 
+/// What a stranger wants.
+#[derive(Debug)]
+pub enum Stranger {
+    /// To become a contact.
+    Request(ReceivedRequest),
+    /// To talk about a group.
+    Member(ReceivedLink),
+}
+
 impl IncomingRequest {
-    /// Reads the request and checks that the sender's profile confirms the
-    /// address it came from. The peer has been told nothing yet.
+    /// Finds out what the stranger wants, and checks that their profile confirms the
+    /// address they come from. They have been told nothing yet.
     ///
     /// # Errors
     ///
-    /// Returns [`ContactError`] if the peer does not send a proper request in
-    /// time. It then sees the same refusal as for a wrong secret.
-    pub async fn read(self) -> Result<ReceivedRequest, ContactError> {
+    /// Returns [`ContactError`] if the peer does not send anything proper in time. It
+    /// then sees the same refusal as for a wrong secret.
+    pub async fn meet(self) -> Result<Stranger, ContactError> {
         let endpoint = self.endpoint;
         let conn = endpoint
             .within_limit(async { Ok(self.inner.accept()?.await.map_err(ConnectError::from)?) })
             .await?;
+        if conn.alpn() == MEMBER_ALPN {
+            let reading = ReceivedLink::read(conn.clone(), endpoint.clone(), self.permit);
+            let result = endpoint.within_limit(reading).await;
+            if result.is_err() {
+                conn.close(CLOSE_REFUSED, b"");
+            }
+            return result.map(Stranger::Member);
+        }
+        let request = Self::read_request(conn, endpoint, self.permit).await;
+        request.map(Stranger::Request)
+    }
+
+    async fn read_request(
+        conn: iroh::endpoint::Connection,
+        endpoint: InviteEndpoint,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<ReceivedRequest, ContactError> {
         let result = endpoint
             .within_limit(async {
                 let (send, mut recv) = conn.accept_bi().await?;
@@ -491,7 +522,7 @@ impl IncomingRequest {
                 name,
                 secret,
                 endpoint,
-                _permit: self.permit,
+                _permit: permit,
             }),
             Err(error) => {
                 conn.close(CLOSE_REFUSED, b"");
@@ -604,24 +635,26 @@ impl fmt::Debug for ReceivedRequest {
     }
 }
 
-fn encode(message: &impl Serialize) -> Result<Vec<u8>, ContactError> {
+pub(crate) fn encode(message: &impl Serialize) -> Result<Vec<u8>, ContactError> {
     postcard::to_stdvec(message).map_err(|_| ContactError::Malformed)
 }
 
-fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, ContactError> {
+pub(crate) fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, ContactError> {
     match postcard::take_from_bytes(bytes) {
         Ok((message, [])) => Ok(message),
         _ => Err(ContactError::Malformed),
     }
 }
 
-/// One small stream and nothing else.
-fn transport_config() -> QuicTransportConfig {
+/// One small stream and nothing else. More is allowed only after somebody was let in, see
+/// [`MemberLink`](crate::MemberLink).
+pub(crate) fn transport_config() -> QuicTransportConfig {
     QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(VarInt::from_u32(1))
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         .receive_window(VarInt::from_u32(WINDOW))
-        .send_window(u64::from(WINDOW))
+        // What this device sends is its own decision.
+        .send_window(u64::from(RECEIVE_WINDOW))
         .datagram_receive_buffer_size(None)
         .build()
 }

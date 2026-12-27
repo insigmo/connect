@@ -54,7 +54,17 @@ export type ErrorCode =
   | 'backupTooNew'
   | 'backupStorage'
   | 'backupInUse'
-  | 'backupRunning';
+  | 'backupRunning'
+  | 'moving'
+  | 'noMove'
+  | 'badMove'
+  | 'moveCodeTooNew'
+  | 'unknownGroup'
+  | 'notInGroup'
+  | 'stillInGroup'
+  | 'alreadyMember'
+  | 'groupFull'
+  | 'notAllowed';
 
 export type Delivery = 'waiting' | 'delivered' | 'read';
 
@@ -159,10 +169,69 @@ export interface Followed {
   followedAt: number;
 }
 
+/** Somebody in a group. A contact has the name that the user gave them. */
+export interface Author {
+  id: string;
+  /** Nothing if they have not told one. */
+  name: string | null;
+}
+
+export type GroupRole = 'member' | 'admin' | 'creator';
+
+export interface Member extends Author {
+  mine: boolean;
+  role: GroupRole;
+  /** Whether they have accepted the invitation. */
+  joined: boolean;
+  /** There is no room for them yet. */
+  waiting: boolean;
+  blocked: boolean;
+  /** Whether the user knows them apart from the group. */
+  contact: boolean;
+  /** They have signed contradicting messages. */
+  split: boolean;
+}
+
+export interface LastInGroup {
+  mine: boolean;
+  author: Author;
+  text: string;
+  fileName: string | null;
+  deleted: boolean;
+  hidden: boolean;
+  at: number;
+}
+
+export interface Group {
+  id: string;
+  /** Nothing if it has not arrived yet. */
+  name: string | null;
+  /** `gone`: the user has left or was removed. */
+  standing: 'invited' | 'joined' | 'gone';
+  role: GroupRole | null;
+  invitedBy: Author[];
+  /** Those who belong to it now. */
+  members: Member[];
+  unread: number;
+  last: LastInGroup | null;
+  addedAt: number;
+}
+
+/** Who should have a message, and whether they do. */
+export interface Recipient extends Author {
+  received: boolean;
+}
+
+/** Messages that are missing here and that somebody else says to have. */
+export interface Gap extends Author {
+  count: number;
+}
+
 export interface Overview {
   people: Person[];
   requests: ContactRequest[];
   followed: Followed[];
+  groups: Group[];
 }
 
 export type FileState = 'present' | 'wanted' | 'tooLarge' | 'unavailable';
@@ -185,6 +254,8 @@ export interface Quote extends MessageRef {
   text: string;
   fileName: string | null;
   position: number | null;
+  /** Only in a group, and only if the message is known. */
+  author?: Author | null;
 }
 
 export interface Message extends MessageRef {
@@ -196,10 +267,17 @@ export interface Message extends MessageRef {
   deleted: boolean;
   delivery: Delivery;
   replyTo: Quote | null;
-  reactions: { mine: boolean; reaction: string }[];
+  reactions: { mine: boolean; reaction: string; author?: Author }[];
   files: MessageFile[];
   /** Set if this is a call and not a message. */
   call: CallRecord | null;
+  /** Only in a group, as everything below. */
+  author?: Author;
+  /** The user has blocked the author, so the content was left out. */
+  hidden?: boolean;
+  /** Of the user's own message: how many of the `recipients` have it. */
+  received?: number;
+  recipients?: number;
 }
 
 export type PageStart = { from: 'newest' } | { from: 'before' | 'after'; position: number };
@@ -280,6 +358,37 @@ export type FoundBackup =
   | { result: 'found'; createdAt: number; size: number }
   | { result: 'unknownWord'; number: number };
 
+/** Why a move does not go on. The devices try again by themselves, except after `codeRefused`. */
+export type MoveProblem = 'unreachable' | 'interrupted' | 'codeRefused' | 'newDeviceOutdated' | 'storage' | 'unusable';
+
+/** The move of the profile from this device to another one. */
+export interface OutgoingMove {
+  /**
+   * `finishing`: this device has paused, but can still go on as before.
+   * `handingOver`: the profile was given away, and nobody has confirmed yet.
+   */
+  phase: 'connecting' | 'copying' | 'finishing' | 'handingOver' | 'failed';
+  done: number;
+  total: number;
+  problem: MoveProblem | null;
+}
+
+/** The arrival of a profile on this device. */
+export interface Arrival {
+  phase: 'waiting' | 'copying' | 'checking';
+  /** Set once the old device has used a code. */
+  from: { id: string; name: string } | null;
+  done: number;
+  total: number;
+  problem: MoveProblem | null;
+}
+
+/** What the old device has to read. It holds a secret. */
+export interface MoveCode {
+  text: string;
+  expiresAt: number;
+}
+
 /**
  * `none`: no servers are configured. `intercepted`: something else answered in
  * the place of a server. `wrongClock`: a server's certificate is not valid now.
@@ -294,6 +403,9 @@ export type AppEvent =
   | { type: 'conversation'; contact: string }
   | { type: 'presence'; contact: string; online: boolean }
   | { type: 'progress'; contact: string; hash: string; received: number; size: number }
+  | { type: 'groups' }
+  | { type: 'group'; group: string }
+  | { type: 'groupProgress'; group: string; hash: string; received: number; size: number }
   | { type: 'deviceConflict'; contact: string }
   | { type: 'unreadable'; contact: string }
   | { type: 'storageFailed' }
@@ -301,7 +413,9 @@ export type AppEvent =
   | { type: 'inviteOpened' }
   | { type: 'filesDropped'; files: PickedFile[] }
   | { type: 'call'; call: Call }
-  | { type: 'backupProgress'; done: number; total: number };
+  | { type: 'backupProgress'; done: number; total: number }
+  | { type: 'move'; state: OutgoingMove | null }
+  | { type: 'arrival'; state: Arrival | null };
 
 export type Theme = 'system' | 'light' | 'dark';
 
@@ -330,6 +444,30 @@ export interface Backend {
   remove(contact: string, id: string): Promise<void>;
   react(contact: string, message: MessageRef, reaction: string | null): Promise<void>;
   markRead(contact: string, through: number): Promise<void>;
+
+  /** Returns the id of the new group. */
+  createGroup(name: string, members: string[]): Promise<string>;
+  addToGroup(group: string, contact: string): Promise<void>;
+  removeFromGroup(group: string, member: string): Promise<void>;
+  setGroupAdmin(group: string, member: string, admin: boolean): Promise<void>;
+  renameGroup(group: string, name: string): Promise<void>;
+  joinGroup(group: string): Promise<void>;
+  /** Declines an invitation as well. */
+  leaveGroup(group: string): Promise<void>;
+  /** Only after leaving. */
+  deleteGroup(group: string): Promise<void>;
+  /** Oldest first. */
+  groupMessages(group: string, start: PageStart, limit: number): Promise<Message[]>;
+  sendToGroup(group: string, draft: Draft): Promise<void>;
+  editInGroup(group: string, id: string, text: string): Promise<void>;
+  deleteInGroup(group: string, id: string): Promise<void>;
+  reactInGroup(group: string, id: string, reaction: string | null): Promise<void>;
+  markGroupRead(group: string, through: number): Promise<void>;
+  requestGroupFile(group: string, message: string, hash: string): Promise<void>;
+  groupRecipients(group: string, id: string): Promise<Recipient[]>;
+  groupGaps(group: string): Promise<Gap[]>;
+  /** For members who are no contacts. */
+  setMemberBlocked(id: string, blocked: boolean): Promise<void>;
 
   pickFiles(): Promise<PickedFile[]>;
   forgetFiles(tokens: string[]): Promise<void>;
@@ -378,6 +516,23 @@ export interface Backend {
   findBackup(phrase: string): Promise<FoundBackup>;
   /** Restores what was found. Returns how many files could not be had. */
   restoreBackup(withoutDamaged: boolean): Promise<number>;
+
+  /** The move that is going on, or the last one if it has failed. */
+  outgoingMove(): Promise<OutgoingMove | null>;
+  /** Fails if the text is no code. Nothing is sent. */
+  checkMoveCode(text: string): Promise<void>;
+  startMove(text: string): Promise<void>;
+  cancelMove(): Promise<void>;
+  /** Makes this device the one of the profile again after it was given away. */
+  takeBackProfile(): Promise<void>;
+  /** Deletes everything here after the profile has moved away. */
+  eraseProfile(): Promise<void>;
+  /** The profile that this device waits for. */
+  arrival(): Promise<Arrival | null>;
+  prepareArrival(): Promise<void>;
+  /** The code before stops working. */
+  moveCode(): Promise<MoveCode>;
+  cancelArrival(): Promise<void>;
 
   settings(): Promise<Settings>;
   setName(name: string): Promise<void>;

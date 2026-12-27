@@ -4,14 +4,16 @@
 #![allow(clippy::needless_pass_by_value)]
 
 pub(crate) mod backup;
+pub(crate) mod groups;
+pub(crate) mod moving;
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 use std::sync::Arc;
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 use tauri::Manager;
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 use tauri::Theme;
 use tauri::{AppHandle, State, Url, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -27,8 +29,11 @@ use crate::{
     error::{Code, Failure},
     files::safe_name,
 };
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 use crate::{files::random_name, phone::Phone};
+
+#[cfg(target_os = "ios")]
+use crate::files::{copy_out, file_name};
 
 type Shared<'a> = State<'a, Arc<App>>;
 
@@ -82,6 +87,24 @@ macro_rules! handler {
             crate::commands::set_call_muted,
             crate::commands::set_call_camera,
             crate::commands::call_history,
+            crate::commands::groups::create_group,
+            crate::commands::groups::add_to_group,
+            crate::commands::groups::remove_from_group,
+            crate::commands::groups::set_group_admin,
+            crate::commands::groups::rename_group,
+            crate::commands::groups::join_group,
+            crate::commands::groups::leave_group,
+            crate::commands::groups::delete_group,
+            crate::commands::groups::group_messages,
+            crate::commands::groups::send_to_group,
+            crate::commands::groups::edit_in_group,
+            crate::commands::groups::delete_in_group,
+            crate::commands::groups::react_in_group,
+            crate::commands::groups::mark_group_read,
+            crate::commands::groups::request_group_file,
+            crate::commands::groups::group_recipients,
+            crate::commands::groups::group_gaps,
+            crate::commands::groups::set_member_blocked,
             crate::commands::backup::backup,
             crate::commands::backup::new_phrase,
             crate::commands::backup::forget_phrase,
@@ -91,6 +114,16 @@ macro_rules! handler {
             crate::commands::backup::choose_restore_folder,
             crate::commands::backup::find_backup,
             crate::commands::backup::restore_backup,
+            crate::commands::moving::outgoing_move,
+            crate::commands::moving::check_move_code,
+            crate::commands::moving::start_move,
+            crate::commands::moving::cancel_move,
+            crate::commands::moving::take_back_profile,
+            crate::commands::moving::erase_profile,
+            crate::commands::moving::arrival,
+            crate::commands::moving::prepare_arrival,
+            crate::commands::moving::move_code,
+            crate::commands::moving::cancel_arrival,
             #[cfg(debug_assertions)]
             crate::commands::test_path,
         ]
@@ -232,7 +265,7 @@ pub(crate) async fn pick_files(
     take(&app, &window, files).await
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 async fn take(
     app: &Arc<App>,
     _window: &WebviewWindow,
@@ -240,6 +273,22 @@ async fn take(
 ) -> Result<Vec<PickedFile>, Code> {
     let paths: Result<_, _> = files.into_iter().map(into_path).collect();
     app.pick(paths?).await
+}
+
+/// The dialog of iOS has made a copy of each file for this app.
+#[cfg(target_os = "ios")]
+async fn take(
+    app: &Arc<App>,
+    _window: &WebviewWindow,
+    files: Vec<FilePath>,
+) -> Result<Vec<PickedFile>, Code> {
+    let take = |file| {
+        let path = into_path(file)?;
+        let name = file_name(&path)?;
+        let metadata = path.metadata().map_err(|_| Code::FileUnavailable)?;
+        app.add_copy(path, &name, metadata.len())
+    };
+    files.into_iter().map(take).collect()
 }
 
 /// Android names what the user picked by an address, not by a path.
@@ -304,6 +353,35 @@ pub(crate) async fn request_file(
     app.request_file(&contact, &message, &hash).await
 }
 
+/// Offers a copy to the user, who may save it or pass it on.
+#[cfg(target_os = "ios")]
+#[tauri::command]
+pub(crate) async fn save_file(
+    app: Shared<'_>,
+    window: WebviewWindow,
+    hash: String,
+    name: String,
+) -> Result<Option<SavedDto>, Code> {
+    let source = app.stored_file(&hash).await?;
+    let folder = crate::copies_folder(window.app_handle()).ok_or(Failure::Internal)?;
+    let folder = folder.join(random_name()?);
+    std::fs::create_dir_all(&folder).map_err(|_| Code::Storage)?;
+    let copy = folder.join(safe_name(&name));
+    let target = copy.clone();
+    let copied = tokio::task::spawn_blocking(move || copy_out(&source, &target)).await;
+    let saved = match copied {
+        Ok(Ok(())) => {
+            let phone = window.state::<Phone>().inner().clone();
+            phone.save(&copy).await
+        }
+        _ => Err(Code::Storage),
+    };
+    // What is left behind is removed at the next start.
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(saved?.then_some(SavedDto { token: None }))
+}
+
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub(crate) async fn save_file(
     app: Shared<'_>,
@@ -322,7 +400,7 @@ pub(crate) async fn save_file(
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 async fn save(
     app: &Arc<App>,
     _window: &WebviewWindow,
@@ -346,6 +424,7 @@ async fn save(
     Ok(SavedDto { token: None })
 }
 
+#[cfg(not(target_os = "ios"))]
 async fn ask_for_target(window: &WebviewWindow, name: String) -> Result<Option<FilePath>, Code> {
     let (answer, answered) = oneshot::channel();
     let dialog = window.dialog().file().set_file_name(name);
@@ -359,7 +438,7 @@ async fn ask_for_target(window: &WebviewWindow, name: String) -> Result<Option<F
 
 /// Answers a dialog in the place of a user, for tests of the whole app. Only
 /// development builds listen to it.
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn test_answer(_window: &WebviewWindow, variable: &str) -> Option<FilePath> {
     if cfg!(debug_assertions) {
         std::env::var_os(variable).map(|path| PathBuf::from(path).into())
@@ -368,13 +447,14 @@ fn test_answer(_window: &WebviewWindow, variable: &str) -> Option<FilePath> {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn test_answer(window: &WebviewWindow, variable: &str) -> Option<FilePath> {
     let address = crate::phone::test_setting(window.app_handle(), variable)?;
     Url::parse(&address).ok().map(FilePath::Url)
 }
 
 /// The file `name` in the folder that a test has chosen.
+#[cfg(not(target_os = "ios"))]
 fn inside(folder: FilePath, name: &str) -> FilePath {
     match folder {
         FilePath::Path(path) => path.join(name).into(),
@@ -512,7 +592,7 @@ pub(crate) async fn call_history(
 }
 
 /// Gives the frame of the window the theme that the interface has.
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 #[tauri::command]
 pub(crate) async fn set_theme(handle: AppHandle, theme: String) -> Result<(), Code> {
     let phone = handle.state::<Phone>().inner().clone();
@@ -520,7 +600,7 @@ pub(crate) async fn set_theme(handle: AppHandle, theme: String) -> Result<(), Co
 }
 
 /// Gives the frame of the window the theme that the interface has.
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 #[tauri::command]
 pub(crate) fn set_theme(handle: AppHandle, theme: String) {
     handle.set_theme(match theme.as_str() {
@@ -531,7 +611,7 @@ pub(crate) fn set_theme(handle: AppHandle, theme: String) {
 }
 
 /// Opens a web address in the browser, after the user has seen and confirmed it.
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 #[tauri::command]
 pub(crate) async fn open_link(handle: AppHandle, url: String) -> Result<(), Code> {
     let url = web_address(&url)?;
@@ -540,7 +620,7 @@ pub(crate) async fn open_link(handle: AppHandle, url: String) -> Result<(), Code
 }
 
 /// Lets the user choose an app that gets the text.
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 #[tauri::command]
 pub(crate) async fn share_text(handle: AppHandle, text: String) -> Result<(), Code> {
     let phone = handle.state::<Phone>().inner().clone();
@@ -548,14 +628,14 @@ pub(crate) async fn share_text(handle: AppHandle, text: String) -> Result<(), Co
 }
 
 /// Computers have nothing like it, and their interface does not offer it.
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 #[tauri::command]
 pub(crate) fn share_text(_text: String) -> Result<(), Code> {
     Err(Failure::Internal.into())
 }
 
 /// Opens a web address in the browser, after the user has seen and confirmed it.
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 #[tauri::command]
 pub(crate) async fn open_link(url: String) -> Result<(), Code> {
     let url = web_address(&url)?;

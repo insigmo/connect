@@ -60,7 +60,9 @@ export function checkPage() {
       control.textContent.trim() ||
       [...(control.labels ?? [])].map((other) => other.textContent.trim()).join('');
     if (!name) problems.push(`no name: ${label(control)}`);
-    const { width, height } = control.getBoundingClientRect();
+    // A click on its label works as well.
+    const target = (control.type === 'checkbox' && control.closest('label')) || control;
+    const { width, height } = target.getBoundingClientRect();
     const isInText = control.matches('.link-in-text, .cover, .quote, h1 button');
     if (!isInText && (width < 44 || height < 44)) {
       problems.push(`target ${Math.round(width)}×${Math.round(height)}: ${label(control)}`);

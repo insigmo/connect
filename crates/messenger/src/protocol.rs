@@ -19,7 +19,7 @@
 //! | `0x0200` | [`FileRequest`] | Asks for a part of a file |
 //! | `0x0201` | [`FilePart`] | The answer |
 //! | `0x0202` | [`FileUnavailable`] | The other answer, without a reason |
-//! | `0x04..` | | Kept for groups |
+//! | `0x04..` | [`GroupWire`] | What concerns [groups](crate::groups) |
 //!
 //! The control of calls follows the same rules, but travels as signals, see
 //! [`Connection::send_signal`], so that it does not wait behind files:
@@ -44,12 +44,17 @@ use connect_core::content_store::ContentHash;
 use connect_store::EventId;
 use serde::{Deserialize, Serialize};
 
+use crate::groups::wire::GroupWire;
+
 /// Number of this protocol. It grows when a new kind or field appears that the
 /// other side should know about before it is used.
-pub(crate) const VERSION: u16 = 2;
+pub(crate) const VERSION: u16 = 3;
 
 /// The first version that can make calls.
 pub(crate) const FIRST_WITH_CALLS: u16 = 2;
+
+/// The first version that knows groups. Nothing about them is sent to an older one.
+pub(crate) const FIRST_WITH_GROUPS: u16 = 3;
 
 /// More codecs than this in an offer are ignored.
 const MAX_CODECS: usize = 16;
@@ -134,6 +139,7 @@ pub(crate) enum Message {
     FileRequest(FileRequest),
     FilePart(FilePart),
     FileUnavailable(FileUnavailable),
+    Group(GroupWire),
 }
 
 /// Names a call on the way. The caller picks it at random.
@@ -248,6 +254,7 @@ impl Message {
             Self::FileRequest(body) => frame(FILE_REQUEST, body),
             Self::FilePart(body) => frame(FILE_PART, body),
             Self::FileUnavailable(body) => frame(FILE_UNAVAILABLE, body),
+            Self::Group(message) => message.encode(),
         }
     }
 
@@ -274,18 +281,18 @@ impl Message {
                 Self::FilePart(part)
             }
             FILE_UNAVAILABLE => Self::FileUnavailable(read(body)?),
-            _ => return Ok(None),
+            kind => return Ok(GroupWire::decode(kind, body)?.map(Self::Group)),
         }))
     }
 }
 
-fn frame(kind: u16, body: &impl Serialize) -> Vec<u8> {
+pub(crate) fn frame(kind: u16, body: &impl Serialize) -> Vec<u8> {
     // Appending to a Vec cannot fail and these types use no serde feature that
     // postcard lacks, so no input can reach this panic.
     postcard::to_extend(body, kind.to_be_bytes().to_vec()).expect("in-memory types serialise")
 }
 
-fn read<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, Violation> {
+pub(crate) fn read<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, Violation> {
     match postcard::take_from_bytes(body) {
         Ok((message, _later_fields)) => Ok(message),
         Err(_) => Err(Violation),

@@ -22,13 +22,13 @@ use super::App;
 use crate::{
     dto::{AppEvent, Status},
     error::{Code, Failure},
-    profile::{Folder, RECORD},
+    profile::RECORD,
 };
 
 /// Settings in the database. They belong to this device and not into the backup.
 const FOLDER: &str = "backup-folder";
 const LAST: &str = "backup-last";
-const OF_THIS_DEVICE: &[&str] = &[RECORD, FOLDER, LAST];
+pub(crate) const OF_THIS_DEVICE: &[&str] = &[RECORD, FOLDER, LAST];
 
 /// Words that the user has to repeat, to show that the phrase was written down.
 const REPEATED_WORDS: usize = 3;
@@ -104,11 +104,6 @@ pub(crate) enum FindDto {
 impl App {
     fn pending<T>(&self, change: impl FnOnce(&mut Pending) -> T) -> T {
         change(&mut self.state().backup)
-    }
-
-    fn profile_folder(&self) -> Result<Arc<Folder>, Code> {
-        let folder = self.state().folder.clone();
-        Ok(folder.ok_or(Failure::Internal)?)
     }
 
     async fn backup_secret(&self) -> Result<Option<BackupSecret>, Code> {
@@ -293,7 +288,7 @@ impl App {
         without_damaged: bool,
     ) -> Result<usize, Code> {
         let _changing = self.changing.lock().await;
-        if self.status() != Status::New {
+        if self.status() != Status::New || self.state().receiving.is_some() {
             return Err(Failure::Internal.into());
         }
         let found = self.pending(|pending| pending.found.clone());

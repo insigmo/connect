@@ -18,8 +18,8 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DatabaseKey, Store, StoreError, contacts::SUPERSEDING_RECORD, database::OWNER, schema, search,
-    settings,
+    DatabaseKey, Store, StoreError, contacts::SUPERSEDING_RECORD, database::OWNER,
+    moving::OUTGOING_MOVE, schema, search, settings,
 };
 
 /// Numbers of rows that belong into one piece.
@@ -48,8 +48,15 @@ const TABLES: &[Table] = &[
     table("attachments", "message, number", Some("message")),
     table("reactions", "message, outgoing", Some("message")),
     table("outbox", "number", Some("number")),
+    table("groups", "id", None),
+    table("group_chains", "id", None),
     table("group_entries", "id", Some("id")),
-    table("group_starts", "group_id, author", None),
+    table("group_messages", "id", Some("id")),
+    table("group_attachments", "message, number", Some("message")),
+    table("group_edits", "group_number, target, author", None),
+    table("group_reactions", "group_number, target, author", None),
+    table("group_receipts", "chain, member", None),
+    table("group_people", "profile", None),
     table("followed_invites", "issuer", None),
 ];
 const META: &str = "meta";
@@ -100,12 +107,13 @@ impl ToSql for Cell {
 
 impl Store {
     /// Passes the content of the database to `take`, piece by piece: contacts,
-    /// conversations, the delivery queue, invites, requests, group entries and
+    /// conversations, the delivery queue, invites, requests, groups and
     /// settings. The same content always gives the same pieces.
     ///
     /// Left out is what belongs to this device: the record that
-    /// [supersedes](Self::superseding_record) it, the call that is going on, and
-    /// the settings named in `without_settings`.
+    /// [supersedes](Self::superseding_record) it, its [move](Self::outgoing_move) to
+    /// another device, the call that is going on, and the settings named in
+    /// `without_settings`.
     ///
     /// # Errors
     ///
@@ -116,7 +124,8 @@ impl Store {
         mut take: impl FnMut(Vec<u8>),
     ) -> Result<(), StoreError> {
         let version = schema::version(&self.conn)?;
-        let mut left_out = vec![OWNER.to_owned(), SUPERSEDING_RECORD.to_owned()];
+        let own = [OWNER, SUPERSEDING_RECORD, OUTGOING_MOVE];
+        let mut left_out: Vec<_> = own.map(str::to_owned).to_vec();
         let settings = without_settings.iter();
         left_out.extend(settings.map(|name| format!("{}{name}", settings::PREFIX)));
 

@@ -49,7 +49,7 @@ impl Paths {
 
     /// Takes a copy that the app has made of what the user picked. `name` comes
     /// from another app.
-    #[cfg(any(test, target_os = "android"))]
+    #[cfg(any(test, mobile))]
     pub(crate) fn add_copy(
         &self,
         path: PathBuf,
@@ -128,7 +128,7 @@ pub(crate) fn random_name() -> Result<String, Code> {
     Ok(hex(&bytes))
 }
 
-fn file_name(path: &Path) -> Result<String, Code> {
+pub(crate) fn file_name(path: &Path) -> Result<String, Code> {
     let name = path.file_name().ok_or(Code::BadFileName)?;
     Ok(name.to_string_lossy().into_owned())
 }
@@ -153,7 +153,7 @@ pub(crate) fn safe_name(name: &str) -> String {
 }
 
 /// Copies a stored file to where the user wants it. On Android only the system's
-/// own interface can write there.
+/// own interface can write there. That of iOS takes a copy with the right name.
 #[cfg(any(test, not(target_os = "android")))]
 pub(crate) fn copy_out(from: &Path, to: &Path) -> io::Result<()> {
     let mut source = File::open(from)?;

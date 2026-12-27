@@ -1,4 +1,4 @@
-//! The 1:1 messenger of Connect without a user interface.
+//! The messenger of Connect without a user interface: conversations of two and groups.
 //!
 //! [`Messenger::start`] joins the database and the content store with the
 //! network and returns the one object an application talks to, together with a
@@ -29,11 +29,29 @@
 //! Everything else is done here: ringing, agreeing on the codec, hanging up, the
 //! path, and the history.
 //!
+//! # Groups
+//!
+//! [`Messenger::create_group`] makes a group of contacts, and every member keeps a copy of
+//! it. An entry is signed by its author, so it can be fetched from anybody who has it.
+//! [`Messenger::read`] with [`Store::groups`](connect_store::Store::groups) and
+//! [`Store::group_messages`](connect_store::Store::group_messages) shows what is there.
+//!
+//! Members do not have to be contacts of each other. Then they connect through a relay at
+//! an address that says nothing about the device, and neither learns the IP address of the
+//! other. Without relays only contacts exchange anything.
+//!
 //! # Backups
 //!
 //! [`Messenger::back_up`] writes what has changed into an encrypted backup.
 //! [`FoundBackup`] opens one on a new device and puts the profile together again,
 //! before there is a messenger. The format is that of [`storage`].
+//!
+//! # Moving to a new device
+//!
+//! The new device waits as an [`Arrival`] and shows a [`MoveCode`].
+//! [`Messenger::start_move`] on the old device reads it and sends everything
+//! directly. At no moment both devices act for the profile, and an interruption leaves
+//! the old one usable until the new one is complete.
 //!
 //! # Threads
 //!
@@ -47,6 +65,9 @@
 //! they send what they have. Later it connects when something waits, with pauses
 //! that grow up to an hour. [`Messenger::retry_now`] ends the pauses: call it
 //! when the network is back or the application comes to the foreground.
+//!
+//! After a move or a restored backup every contact counts as someone for whom
+//! something waits, until they have accepted the new device record.
 
 mod backup;
 mod calls;
@@ -54,7 +75,9 @@ mod context;
 mod error;
 mod events;
 mod files;
+mod groups;
 mod messenger;
+mod moving;
 mod network;
 mod peers;
 mod protocol;
@@ -72,5 +95,10 @@ pub use connect_backup as storage;
 pub use connect_call as call;
 pub use error::Error;
 pub use events::{Event, Events};
+pub use groups::commands::{GroupDraft, GroupGap};
 pub use messenger::{Config, Draft, Messenger, OutgoingFile};
+pub use moving::{
+    Arrival, ArrivalConfig, ArrivalPhase, ArrivalState, Arrived, Confirmation, InvalidMoveCode,
+    MoveCode, MovePhase, MoveProblem, MoveProgress, MoveState,
+};
 pub use snapshot::Destination;

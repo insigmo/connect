@@ -67,6 +67,21 @@ pub(crate) enum Code {
     /// Another profile or a newer device writes there.
     BackupInUse,
     BackupRunning,
+    /// The profile is on its way to another device.
+    Moving,
+    /// There is no move that could be cancelled or taken back.
+    NoMove,
+    BadMove,
+    UnknownGroup,
+    /// The user does not belong to the group, or has not agreed to.
+    NotInGroup,
+    /// The user still belongs to the group.
+    StillInGroup,
+    AlreadyMember,
+    GroupFull,
+    /// The role in the group does not allow it.
+    NotAllowed,
+    MoveCodeTooNew,
     /// Written like the others, as one word.
     #[serde(untagged)]
     Failure(Failure),
@@ -124,6 +139,9 @@ impl From<Error> for Code {
         match error {
             Error::Stopped => Self::Stopped,
             Error::Locked => Self::Locked,
+            Error::Moving => Self::Moving,
+            Error::NoMove => Self::NoMove,
+            Error::Network(_) => Self::Failure(Failure::Network),
             Error::InvalidName => Self::InvalidName,
             Error::NoRelay => Self::NoRelay,
             Error::UnknownRequest => Self::UnknownRequest,
@@ -165,6 +183,10 @@ impl From<StoreError> for Code {
             StoreError::OwnProfile => Self::OwnInvite,
             StoreError::UnknownMessage | StoreError::NotAuthor => Self::UnknownMessage,
             StoreError::MessageDeleted => Self::MessageDeleted,
+            StoreError::UnknownGroup => Self::UnknownGroup,
+            StoreError::NotInGroup | StoreError::NotInvited => Self::NotInGroup,
+            StoreError::StillInGroup => Self::StillInGroup,
+            StoreError::GroupDenied(denied) => denied.into(),
             StoreError::InvalidContent(InvalidContent::TextTooLong) => Self::TextTooLong,
             StoreError::InvalidContent(InvalidContent::TooManyAttachments) => Self::TooManyFiles,
             StoreError::InvalidContent(InvalidContent::FileName) => Self::BadFileName,

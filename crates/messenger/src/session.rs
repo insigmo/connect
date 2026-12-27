@@ -28,10 +28,15 @@ use crate::{
     Error, Event,
     context::{Context, now, placeholder_name},
     files,
+    groups::{
+        Listed,
+        exchange::{Exchange, Inbox, Queues, inbox},
+        files as group_files,
+    },
     peers::{Dial, Session},
     protocol::{
-        Acknowledgement, ConversationEvent, Hello, MAX_FILE_REQUESTS, MAX_UNACKNOWLEDGED, Message,
-        Outdated, Signal, VERSION, Violation,
+        Acknowledgement, ConversationEvent, FIRST_WITH_GROUPS, Hello, MAX_FILE_REQUESTS,
+        MAX_UNACKNOWLEDGED, Message, Outdated, Signal, VERSION, Violation,
     },
     transfer::{self, Answer},
 };
@@ -40,11 +45,11 @@ use crate::{
 /// [`MAX_UNACKNOWLEDGED`] acknowledgements at a time, and this side adds a
 /// bounded number of its own, so the queue fills up only if the peer breaks the
 /// rules.
-const MAX_QUEUED: usize = 256;
+pub(crate) const MAX_QUEUED: usize = 256;
 
 /// Parts of files that wait to be sent. Few, so that nothing is read from the
 /// disk long before it is needed.
-const MAX_QUEUED_PARTS: usize = 2;
+pub(crate) const MAX_QUEUED_PARTS: usize = 2;
 
 /// Direct addresses that are accepted from a contact.
 const MAX_DIRECT_ADDRESSES: usize = 16;
@@ -174,6 +179,8 @@ fn admit(
     if profile == own.profile() {
         return Ok(match own.evaluate(peer) {
             RecordDecision::Replace => Admission::Superseded(peer.clone()),
+            // The old device after a move whose confirmation was lost.
+            RecordDecision::Outdated => Admission::TellOutdated(own.clone()),
             _ => Admission::Refuse,
         });
     }
@@ -261,6 +268,10 @@ pub(crate) struct Outbound {
 }
 
 impl Outbound {
+    pub(crate) fn new(urgent: mpsc::Sender<Vec<u8>>, parts: mpsc::Sender<Vec<u8>>) -> Self {
+        Self { urgent, parts }
+    }
+
     /// For the part that reads: it must not wait for the peer to read, or two
     /// devices could wait for each other.
     fn reply(&self, message: &Message) -> Result<(), End> {
@@ -304,7 +315,8 @@ async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: imp
     let (parts, part_queue) = mpsc::channel(MAX_QUEUED_PARTS);
     let (requests, request_queue) = mpsc::channel(MAX_FILE_REQUESTS);
     let (answers, answer_queue) = mpsc::channel(MAX_FILE_REQUESTS);
-    let outbound = Outbound { urgent, parts };
+    let (group_inbox, group_queues) = inbox();
+    let outbound = Outbound::new(urgent, parts);
     let hello = Message::Hello(Hello {
         version: VERSION,
         name: context.name(),
@@ -327,7 +339,9 @@ async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: imp
         outbound: outbound.clone(),
         requests,
         answers,
+        group_inbox,
     };
+    let is_greeted_too = is_greeted.clone();
     let result = select! {
         () = session.is_outdated.notified() => Err(End::Outdated),
         result = write(&session.conn, urgent_queue, part_queue) => result,
@@ -337,6 +351,9 @@ async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: imp
         result = send_events(context, session, &outbound) => result,
         result = transfer::serve(context, session, &outbound, request_queue) => result,
         result = transfer::fetch(context, session, &outbound, answer_queue) => result,
+        result = talk_about_groups(context, session, &outbound, is_greeted_too, group_queues) => {
+            result
+        }
     };
     match result {
         Ok(never) => match never {},
@@ -397,6 +414,31 @@ async fn read_signals(
     }
 }
 
+/// Everything about groups, once both sides have said hello and if the contact's app knows
+/// them.
+async fn talk_about_groups(
+    context: &Arc<Context>,
+    session: &Session,
+    outbound: &Outbound,
+    mut is_greeted: watch::Receiver<bool>,
+    queues: Queues,
+) -> Endless {
+    let _ = is_greeted.wait_for(|greeted| *greeted).await;
+    if session.version() < FIRST_WITH_GROUPS {
+        return std::future::pending().await;
+    }
+    let listed = Listed::new(context, session.contact);
+    let progress = &session.has_progress;
+    let exchange = Exchange::new(context, &listed, outbound, queues.messages, progress, true);
+    let is_in_call = Some(session.is_in_call.subscribe());
+    let (requests, answers) = (queues.file_requests, queues.file_answers);
+    select! {
+        result = exchange.run() => result,
+        result = group_files::serve(context, session.contact, outbound, requests) => result,
+        result = group_files::fetch(context, &listed, outbound, answers, is_in_call) => result,
+    }
+}
+
 /// Sends the queue in order whenever this is the connection in use.
 async fn send_events(context: &Arc<Context>, session: &Session, outbound: &Outbound) -> Endless {
     let contact = session.contact;
@@ -434,6 +476,7 @@ struct Reader<'a> {
     outbound: Outbound,
     requests: mpsc::Sender<crate::protocol::FileRequest>,
     answers: mpsc::Sender<Answer>,
+    group_inbox: Inbox,
 }
 
 impl Reader<'_> {
@@ -460,6 +503,7 @@ impl Reader<'_> {
                 Message::FileUnavailable(answer) => {
                     queue(&self.answers, Answer::Unavailable(answer.hash))?;
                 }
+                Message::Group(message) => self.group_inbox.put(message)?,
             }
         }
     }
@@ -485,6 +529,9 @@ impl Reader<'_> {
             .context
             .db
             .run(move |store| {
+                // The hello comes only after the contact has stored this device's
+                // record.
+                store.contact_informed(&contact)?;
                 if let Some(address) = address {
                     store.set_contact_address(&contact, &address)?;
                 }
@@ -596,7 +643,7 @@ fn receive(
     Ok((outcome, used))
 }
 
-fn queue<T>(queue: &mpsc::Sender<T>, item: T) -> Result<(), End> {
+pub(crate) fn queue<T>(queue: &mpsc::Sender<T>, item: T) -> Result<(), End> {
     queue.try_send(item).map_err(|error| match error {
         TrySendError::Full(_) => End::Refused,
         TrySendError::Closed(_) => End::Closed,

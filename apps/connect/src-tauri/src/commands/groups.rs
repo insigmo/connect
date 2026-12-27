@@ -1,0 +1,156 @@
+//! Groups: members, messages, and who has received what.
+
+use super::Shared;
+use crate::{
+    app::groups::{GapDto, GroupMessageDto, RecipientDto},
+    dto::{DraftDto, PageStartDto},
+    error::Code,
+};
+
+/// Returns the id of the new group.
+#[tauri::command]
+pub(crate) async fn create_group(
+    app: Shared<'_>,
+    name: String,
+    members: Vec<String>,
+) -> Result<String, Code> {
+    app.create_group(name, &members).await
+}
+
+#[tauri::command]
+pub(crate) async fn add_to_group(
+    app: Shared<'_>,
+    group: String,
+    contact: String,
+) -> Result<(), Code> {
+    app.add_to_group(&group, &contact).await
+}
+
+#[tauri::command]
+pub(crate) async fn remove_from_group(
+    app: Shared<'_>,
+    group: String,
+    member: String,
+) -> Result<(), Code> {
+    app.remove_from_group(&group, &member).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_group_admin(
+    app: Shared<'_>,
+    group: String,
+    member: String,
+    admin: bool,
+) -> Result<(), Code> {
+    app.set_group_admin(&group, &member, admin).await
+}
+
+#[tauri::command]
+pub(crate) async fn rename_group(app: Shared<'_>, group: String, name: String) -> Result<(), Code> {
+    app.rename_group(&group, name).await
+}
+
+#[tauri::command]
+pub(crate) async fn join_group(app: Shared<'_>, group: String) -> Result<(), Code> {
+    app.join_group(&group).await
+}
+
+#[tauri::command]
+pub(crate) async fn leave_group(app: Shared<'_>, group: String) -> Result<(), Code> {
+    app.leave_group(&group).await
+}
+
+#[tauri::command]
+pub(crate) async fn delete_group(app: Shared<'_>, group: String) -> Result<(), Code> {
+    app.delete_group(&group).await
+}
+
+#[tauri::command]
+pub(crate) async fn group_messages(
+    app: Shared<'_>,
+    group: String,
+    start: PageStartDto,
+    limit: usize,
+) -> Result<Vec<GroupMessageDto>, Code> {
+    app.group_messages(&group, start, limit).await
+}
+
+#[tauri::command]
+pub(crate) async fn send_to_group(
+    app: Shared<'_>,
+    group: String,
+    draft: DraftDto,
+) -> Result<(), Code> {
+    app.send_to_group(&group, draft).await
+}
+
+#[tauri::command]
+pub(crate) async fn edit_in_group(
+    app: Shared<'_>,
+    group: String,
+    id: String,
+    text: String,
+) -> Result<(), Code> {
+    app.edit_in_group(&group, &id, text).await
+}
+
+#[tauri::command]
+pub(crate) async fn delete_in_group(
+    app: Shared<'_>,
+    group: String,
+    id: String,
+) -> Result<(), Code> {
+    app.delete_in_group(&group, &id).await
+}
+
+#[tauri::command]
+pub(crate) async fn react_in_group(
+    app: Shared<'_>,
+    group: String,
+    id: String,
+    reaction: Option<String>,
+) -> Result<(), Code> {
+    app.react_in_group(&group, &id, reaction).await
+}
+
+#[tauri::command]
+pub(crate) async fn mark_group_read(
+    app: Shared<'_>,
+    group: String,
+    through: i64,
+) -> Result<(), Code> {
+    app.mark_group_read(&group, through).await
+}
+
+#[tauri::command]
+pub(crate) async fn request_group_file(
+    app: Shared<'_>,
+    group: String,
+    message: String,
+    hash: String,
+) -> Result<(), Code> {
+    app.request_group_file(&group, &message, &hash).await
+}
+
+#[tauri::command]
+pub(crate) async fn group_recipients(
+    app: Shared<'_>,
+    group: String,
+    id: String,
+) -> Result<Vec<RecipientDto>, Code> {
+    app.group_recipients(&group, &id).await
+}
+
+#[tauri::command]
+pub(crate) async fn group_gaps(app: Shared<'_>, group: String) -> Result<Vec<GapDto>, Code> {
+    app.group_gaps(&group).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_member_blocked(
+    app: Shared<'_>,
+    id: String,
+    blocked: bool,
+) -> Result<(), Code> {
+    app.set_member_blocked(&id, blocked).await
+}

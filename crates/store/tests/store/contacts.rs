@@ -1,8 +1,7 @@
-//! Contacts, invites and group entries.
+//! Contacts and invites.
 
 use connect_core::{
     contact_request::{Admission, ContactRequests, RequestState},
-    group_log::{GroupId, GroupLog},
     identity::{DeviceRecord, RecordDecision},
     invite::{Invite, InviteBook, InviteRefusal},
 };
@@ -204,79 +203,4 @@ fn a_used_invite_and_its_request_survive_reopening_together() {
     let mut ask = |seed| requests.receive(profile(seed), "Боб", invite.secret(), NOW);
     assert_eq!(ask(2), Ok(Admission::Waiting));
     assert_eq!(ask(3), Err(InviteRefusal::AlreadyUsed.into()));
-}
-
-#[test]
-fn a_group_history_is_rebuilt_from_stored_entries() {
-    let (group, other_group) = (GroupId::from_bytes([1; 32]), GroupId::from_bytes([2; 32]));
-    let mut alice = Person::new(1);
-    let mut log = GroupLog::new(group);
-    let entries: Vec<_> = (0..4)
-        .map(|number| log.append(&key(2), vec![number]).unwrap())
-        .collect();
-    let other = GroupLog::new(other_group).append(&key(2), vec![9]).unwrap();
-
-    // Out of order, one twice and one missing.
-    for number in [3, 0, 0, 1] {
-        alice.store.add_group_entry(&entries[number]).unwrap();
-    }
-    assert!(alice.store.add_group_entry(&other).unwrap());
-    assert!(!alice.store.add_group_entry(&entries[3]).unwrap());
-
-    let mut alice = alice.reopen();
-    let stored = alice.store.group_log(group).unwrap();
-    let held: Vec<_> = stored.entries(&profile(2)).cloned().collect();
-    assert_eq!(
-        held,
-        [entries[0].clone(), entries[1].clone(), entries[3].clone()]
-    );
-    assert_eq!(stored.missing(&profile(2), None), [2..=2]);
-    assert_eq!(alice.store.groups().unwrap(), [group, other_group]);
-
-    alice.store.remove_group(group).unwrap();
-    assert_eq!(alice.store.groups().unwrap(), [other_group]);
-}
-
-#[test]
-fn proof_of_two_versions_of_one_entry_survives_reopening() {
-    let group = GroupId::from_bytes([1; 32]);
-    let version = |payload| GroupLog::new(group).append(&key(2), vec![payload]).unwrap();
-    let mut alice = Person::new(1);
-    assert!(alice.store.add_group_entry(&version(7)).unwrap());
-    assert!(alice.store.add_group_entry(&version(3)).unwrap());
-    assert!(!alice.store.add_group_entry(&version(5)).unwrap());
-
-    let log = alice.reopen().store.group_log(group).unwrap();
-    let proof = log.equivocation(&profile(2)).unwrap();
-    assert_eq!(proof.kept, version(7));
-    assert_eq!(proof.rejected, version(3));
-}
-
-#[test]
-fn the_start_of_visible_history_survives_reopening() {
-    let group = GroupId::from_bytes([1; 32]);
-    let mut log = GroupLog::new(group);
-    let entries: Vec<_> = (0..3)
-        .map(|number| log.append(&key(2), vec![number]).unwrap())
-        .collect();
-    let mut alice = Person::new(1);
-    assert!(alice.store.set_group_start(group, profile(2), 9).unwrap());
-    assert!(alice.store.set_group_start(group, profile(2), 1).unwrap());
-    assert!(
-        alice
-            .store
-            .set_group_start(group, profile(3), u64::MAX)
-            .unwrap()
-    );
-    alice.store.add_group_entry(&entries[0]).unwrap();
-    alice.store.add_group_entry(&entries[2]).unwrap();
-    assert!(!alice.store.set_group_start(group, profile(2), 0).unwrap());
-
-    let log = alice.reopen().store.group_log(group).unwrap();
-    assert_eq!(log.missing(&profile(2), None), [1..=1]);
-    assert_eq!(log.get(&profile(2), 0), None);
-    assert_eq!(
-        log.missing(&profile(3), Some(u64::MAX)),
-        [u64::MAX..=u64::MAX]
-    );
 }

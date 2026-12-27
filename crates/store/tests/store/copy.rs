@@ -4,8 +4,8 @@ use std::path::Path;
 
 use connect_core::{identity::ProfileId, invite::Invite};
 use connect_store::{
-    CallOutcome, CallRecord, ContactState, DatabaseKey, MessageContent, MessageId, OpenCall, Store,
-    StoreError,
+    CallOutcome, CallRecord, ContactState, DatabaseKey, MessageContent, MessageId, OpenCall,
+    SCHEMA_VERSION, Store, StoreError,
 };
 
 use crate::{
@@ -177,7 +177,7 @@ fn a_piece_names_the_version_of_its_tables() {
     let alice = busy_alice();
     let mut pieces = export(&alice.store);
     // The number is the first field, twice as large and with the sign at the end.
-    assert_eq!(pieces[0][0], 8);
+    assert_eq!(u32::from(pieces[0][0]), 2 * SCHEMA_VERSION);
     for piece in &mut pieces {
         piece[0] = 120;
     }

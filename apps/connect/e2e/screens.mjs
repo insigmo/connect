@@ -84,6 +84,28 @@ const screens = [
     await open('Марина')(page);
     await page.locator('.chead h1 button').click();
   }],
+  ['groups', 'groups'],
+  ['group-invitation', 'groups', (page) => page.getByRole('button', { name: /Хор на Пушкинской/ }).click()],
+  ['group-new', 'groups', async (page) => {
+    await open('Новая группа')(page);
+    await page.getByRole('textbox').fill('Дача');
+    await page.getByRole('checkbox').first().check();
+  }],
+  ['group', 'groups', open('Поход в субботу')],
+  ['group-recipients', 'groups', async (page) => {
+    await open('Поход в субботу')(page);
+    await rowMenu(page);
+    await open('Кто получил')(page);
+  }],
+  ['group-members', 'groups', async (page) => {
+    await open('Поход в субботу')(page);
+    await open('Участники: Поход в субботу')(page);
+  }],
+  ['group-member', 'groups', async (page) => {
+    await open('Поход в субботу')(page);
+    await open('Участники: Поход в субботу')(page);
+    await page.locator('.members').getByRole('button', { name: /Вера/ }).click();
+  }],
   ['share-qr', 'people', open('Добавить человека')],
   ['share-link', 'people', async (page) => {
     await open('Добавить человека')(page);
@@ -118,6 +140,28 @@ const screens = [
   }],
   ['me', 'people', tab('Я')],
   ['backup', 'backup', tab('Я')],
+  ['move', 'people', async (page) => {
+    await tab('Я')(page);
+    await page.getByRole('button', { name: /Перенести на новое устройство/ }).click();
+  }],
+  ['move-confirm', 'people', async (page) => {
+    await tab('Я')(page);
+    await page.getByRole('button', { name: /Перенести на новое устройство/ }).click();
+    await page.locator('.link-field').fill('connect-move:1.x');
+    await open('Дальше')(page);
+    await page.getByRole('heading', { name: 'Перенести профиль?' }).waitFor();
+  }],
+  ['move-copying', 'move-copying', async (page) => {
+    await tab('Я')(page);
+    await page.getByRole('button', { name: /Перенести на новое устройство/ }).click();
+  }],
+  ['move-lost', 'move-lost', async (page) => {
+    await tab('Я')(page);
+    await page.getByRole('button', { name: /Перенести на новое устройство/ }).click();
+  }],
+  ['move-erase', 'locked', tab('Я')],
+  ['arrival', 'arrival', (page) => page.locator('.qr path').waitFor()],
+  ['arrival-copying', 'arrival-copying'],
   ['backup-phrase', 'people', async (page) => {
     await tab('Я')(page);
     await open('Создать фразу восстановления')(page);
