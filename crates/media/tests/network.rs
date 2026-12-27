@@ -138,6 +138,37 @@ fn jitter_is_not_taken_for_a_queue() {
     }
 }
 
+/// Slower than the jitter above, so a few hundred milliseconds without a low delay
+/// look like a queue. Some calls still lose the video for a while.
+#[test]
+fn a_drifting_delay_seldom_stops_the_video() {
+    let mut rates = Vec::new();
+    for slot in [100, 300] {
+        for seed in 3..9 {
+            let mut shape = Shape::new(20.0, 50).jitter(130 * MS);
+            shape.jitter_slot = slot * MS;
+            let mut world = World::call(seed, shape, Direct);
+            world.run(40 * SECOND);
+            rates.push(world.video(10 * SECOND, 40 * SECOND).mbits);
+        }
+    }
+    let mean = rates.iter().sum::<f64>() / rates.len() as f64;
+    let without = rates.iter().filter(|mbits| **mbits < 0.1).count();
+    println!("drifting delay: {rates:.2?}, mean {mean:.2} Mbit/s, {without} without video");
+    assert!(mean > 4.0 && without <= 2, "{rates:?}");
+}
+
+/// Everything arrives at once after a pause, so there is room for the old rate.
+#[test]
+fn pauses_of_a_radio_do_not_stop_the_video() {
+    let shape = Shape::new(20.0, 50).loss(Loss::Random(0.05));
+    let mut world = World::call(1, shape.pause(SECOND, 0, 350 * MS), Direct);
+    world.run(30 * SECOND);
+    let video = world.video(10 * SECOND, 30 * SECOND);
+    println!("pauses up to 350 ms, 5% loss: {video:.2?}");
+    assert!(video.mbits > 5.0, "{video:?}");
+}
+
 #[test]
 fn calls_share_a_link() {
     for count in [2, 3] {

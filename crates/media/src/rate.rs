@@ -81,6 +81,9 @@ pub(crate) struct RateControl {
     decreased_at: Micros,
     queue_at_decrease: Micros,
     futile: u32,
+    /// Delivery rate at the second of these decreases. The first is measured
+    /// too high when the link has just become narrow.
+    found: f64,
     calm_since: Micros,
     inherent: f64,
     trial: Option<Trial>,
@@ -104,6 +107,7 @@ impl RateControl {
             decreased_at: -SECOND,
             queue_at_decrease: 0,
             futile: 0,
+            found: 0.0,
             calm_since: 0,
             inherent: 0.0,
             trial: None,
@@ -184,8 +188,10 @@ impl RateControl {
             return;
         }
         let is_old = now - self.decreased_at > CAPACITY_MEMORY;
-        if is_old || self.capacity.is_none_or(|found| self.target > found * 0.95) {
-            // It works at the rate that was too high before, or nearly.
+        let is_calm = now - self.calm_since > SECOND;
+        if is_old || is_calm && self.target > self.found * 0.95 {
+            // It works for a while at the rate that was too high before, or nearly.
+            // One moment proves nothing when the delay goes up and down by itself.
             self.futile = 0;
         }
         if self.standing > QUEUE_LIMIT {
@@ -275,6 +281,9 @@ impl RateControl {
         self.decreased_at = now;
         if draining {
             return;
+        }
+        if self.futile <= 1 {
+            self.found = delivered;
         }
         self.futile += 1;
         if self.futile > FUTILE {

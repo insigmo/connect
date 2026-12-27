@@ -65,6 +65,11 @@ pub struct Shape {
     pub delay: Time,
     /// Additional delay varies between zero and this, changing every 10 ms.
     pub jitter: Time,
+    /// How fast that delay changes.
+    pub jitter_slot: Time,
+    /// Mean time between two pauses of a radio, shortest and longest pause.
+    /// Nothing arrives in a pause, and everything at once after it.
+    pub pause: (Time, Time, Time),
     pub loss: Loss,
     pub duplicates: f64,
     /// Share of datagrams delayed by 20 ms so that others overtake them.
@@ -79,6 +84,8 @@ impl Shape {
             queue: 200 * MS,
             delay: round_trip_ms * MS / 2,
             jitter: 4 * MS,
+            jitter_slot: 10 * MS,
+            pause: (0, 0, 0),
             loss: Loss::None,
             duplicates: 0.0,
             reordered: 0.0,
@@ -93,6 +100,11 @@ impl Shape {
 
     pub fn jitter(mut self, jitter: Time) -> Self {
         self.jitter = jitter;
+        self
+    }
+
+    pub fn pause(mut self, every: Time, shortest: Time, longest: Time) -> Self {
+        self.pause = (every, shortest, longest);
         self
     }
 
@@ -118,6 +130,8 @@ pub struct Link {
     busy_until: Time,
     latest: Time,
     jitter: (Time, Time, Time),
+    /// Start and end of the latest pause.
+    paused: (Time, Time),
     in_burst: bool,
     flight: BinaryHeap<Flight>,
     count: u64,
@@ -134,6 +148,7 @@ impl Link {
             busy_until: 0,
             latest: 0,
             jitter: (0, 0, 0),
+            paused: (0, 0),
             in_burst: false,
             flight: BinaryHeap::new(),
             count: 0,
@@ -174,13 +189,35 @@ impl Link {
     /// Jitter moves in a line between random points 10 ms apart: a real queue
     /// does not jump between two datagrams.
     fn jitter(&mut self, now: Time) -> Time {
-        let slot = now / (10 * MS);
+        let length = self.shape.jitter_slot;
+        let slot = now / length;
         if slot != self.jitter.0 {
             let next = (self.rng.unit() * self.shape.jitter as f64) as Time;
             self.jitter = (slot, self.jitter.2, next);
         }
-        let part = now % (10 * MS);
-        self.jitter.1 + (self.jitter.2 - self.jitter.1) * part / (10 * MS)
+        let part = now % length;
+        self.jitter.1 + (self.jitter.2 - self.jitter.1) * part / length
+    }
+
+    /// When a datagram gets through that would arrive at the given time.
+    fn after_pause(&mut self, arrival: Time) -> Time {
+        let (every, shortest, longest) = self.shape.pause;
+        if every == 0 {
+            return arrival;
+        }
+        while arrival >= self.paused.1 {
+            let start = self.paused.1 + ((0.5 + self.rng.unit()) * every as f64) as Time;
+            let length = shortest + (self.rng.unit() * (longest - shortest) as f64) as Time;
+            self.paused = (start, start + length);
+            if arrival < start {
+                break;
+            }
+        }
+        if arrival >= self.paused.0 {
+            self.paused.1
+        } else {
+            arrival
+        }
     }
 
     pub fn send(&mut self, now: Time, flow: usize, datagram: Vec<u8>) {
@@ -193,7 +230,8 @@ impl Link {
         if self.lost() {
             return;
         }
-        let mut arrival = self.busy_until + self.shape.delay + self.jitter(now);
+        let arrival = self.busy_until + self.shape.delay + self.jitter(now);
+        let mut arrival = self.after_pause(arrival);
         if self.rng.chance(self.shape.reordered) {
             arrival += 20 * MS;
         } else {
