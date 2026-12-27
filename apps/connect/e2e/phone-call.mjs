@@ -231,6 +231,9 @@ const steps = {
     const hidden = lines.at(-1);
     const services = shell(`dumpsys activity services ${app} | grep -E 'isForeground|foregroundServiceType' || true`);
     console.log('hidden:', JSON.stringify(hidden), services.trim());
+    // What keeps the processor and the radio awake now.
+    console.log(shell(`dumpsys power | grep -E '(PARTIAL|PROXIMITY)[A-Z_]*WAKE_LOCK' || true`).trim());
+    console.log(shell(`dumpsys wifi | grep -iE 'connect:call|Current operation mode|UidRec' | head || true`).trim());
     if (hidden.sounds < 40) {
       for (const line of lines) console.log(JSON.stringify(line));
       fail('the sound stopped in the background');

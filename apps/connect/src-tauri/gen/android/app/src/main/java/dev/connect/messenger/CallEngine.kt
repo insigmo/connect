@@ -55,9 +55,9 @@ internal class CallEngine(
   )
   private var sound: CallSound? = null
   /** Between small packets the radio of a phone sleeps, which delays sound by up to 100 ms. */
-  private val radio = context.getSystemService(WifiManager::class.java)
-    .createWifiLock(wakefulRadio(), "connect:call")
-    .apply { setReferenceCounted(false) }
+  private val radio = context.getSystemService(WifiManager::class.java).let { wifi ->
+    wakefulRadio().map { mode -> wifi.createWifiLock(mode, "connect:call").apply { setReferenceCounted(false) } }
+  }
   private var isVisible = false
   private var isClosed = false
   /** Whether the messenger was told that the camera is on. */
@@ -187,7 +187,7 @@ internal class CallEngine(
     toldCamera = null
     applyCamera()
     if (sound != null) return
-    radio.acquire()
+    radio.forEach { it.acquire() }
     routes.open()
     sound = CallSound(id).apply {
       isMuted = state.isMuted
@@ -225,7 +225,7 @@ internal class CallEngine(
 
   private fun close() {
     isClosed = true
-    radio.release()
+    radio.forEach { it.release() }
     ended?.invoke()
     // The threads end by themselves within a moment, which the screen should not
     // wait for.
@@ -237,10 +237,15 @@ internal class CallEngine(
     }.start()
   }
 
-  @Suppress("DEPRECATION") // Before Android 10 there is nothing else.
-  private fun wakefulRadio() =
-    if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-    else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+  /**
+   * Low latency works only while the app is in front and the screen is on. Until Android 13
+   * the older mode helps in the background. Since Android 14 nothing does.
+   */
+  @Suppress("DEPRECATION")
+  private fun wakefulRadio() = buildList {
+    if (Build.VERSION.SDK_INT >= 29) add(WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
+    if (Build.VERSION.SDK_INT < 34) add(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+  }
 
   private inline fun change(new: CallState.() -> CallState) {
     val next = state.new()
