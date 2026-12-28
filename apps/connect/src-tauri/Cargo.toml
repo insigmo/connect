@@ -54,6 +54,9 @@ opener = { version = "0.8.5", features = ["reveal"] }
 tauri-plugin-single-instance = "2.5.5"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+connect-windows = { path = "../../../crates/windows" }
+opus = "0.4.0"
+sonora = "0.3.0"
 windows-native-keyring-store = { version = "1.1.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
