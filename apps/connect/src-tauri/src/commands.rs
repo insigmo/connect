@@ -22,9 +22,9 @@ use tokio::sync::oneshot;
 use crate::{
     app::App,
     dto::{
-        CallDto, CallQualityDto, CallsDto, DraftDto, FoundDto, InviteDto, InviteKindDto,
-        MessageDto, NetworkState, Overview, PageStartDto, PickedFile, ReadInviteDto, ReferenceDto,
-        SavedDto, SettingsDto, Status,
+        CallDevicesDto, CallDto, CallQualityDto, CallsDto, DeviceKindDto, DraftDto, FoundDto,
+        InviteDto, InviteKindDto, MessageDto, NetworkState, Overview, PageStartDto, PickedFile,
+        ReadInviteDto, ReferenceDto, SavedDto, SettingsDto, Status,
     },
     error::{Code, Failure},
     files::safe_name,
@@ -81,6 +81,9 @@ macro_rules! handler {
             crate::commands::call,
             crate::commands::call_quality,
             crate::commands::show_call,
+            crate::commands::place_video,
+            crate::commands::call_devices,
+            crate::commands::choose_call_device,
             crate::commands::start_call,
             crate::commands::accept_call,
             crate::commands::end_call,
@@ -554,6 +557,29 @@ pub(crate) fn call_quality(app: Shared<'_>, id: String) -> Result<Option<CallQua
 #[tauri::command]
 pub(crate) async fn show_call(app: Shared<'_>) -> Result<(), Code> {
     app.show_call();
+    Ok(())
+}
+
+/// Where the page leaves room for video, in pixels: left, top, width and height.
+#[tauri::command]
+pub(crate) fn place_video(app: Shared<'_>, rectangle: Option<[i32; 4]>) {
+    app.place_video(rectangle);
+}
+
+/// Cameras, microphones and loudspeakers, and what is wrong with them.
+#[tauri::command]
+pub(crate) async fn call_devices(app: Shared<'_>) -> Result<Option<CallDevicesDto>, Code> {
+    Ok(app.call_devices().await)
+}
+
+// Not `async` would mean outside of the runtime that stores the choice.
+#[tauri::command]
+pub(crate) async fn choose_call_device(
+    app: Shared<'_>,
+    kind: DeviceKindDto,
+    id: Option<String>,
+) -> Result<(), Code> {
+    app.choose_call_device(kind, id);
     Ok(())
 }
 

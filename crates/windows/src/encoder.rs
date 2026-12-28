@@ -101,7 +101,8 @@ pub struct Encoder {
     /// Pictures that the encoder is ready to take, and results that are ready.
     wanted: usize,
     ready: usize,
-    started: Instant,
+    /// When the first picture was captured.
+    started: Option<Instant>,
     /// Time of a picture inside of the encoder, and when it was captured.
     waiting: VecDeque<(i64, Instant)>,
     last_time: i64,
@@ -186,7 +187,7 @@ impl Encoder {
                 activate: activate.clone(),
                 wanted: 0,
                 ready: 0,
-                started: Instant::now(),
+                started: None,
                 waiting: VecDeque::new(),
                 last_time: -1,
                 transform,
@@ -268,14 +269,23 @@ impl Encoder {
         self.settings
     }
 
-    /// Changes the bitrate from the next picture on. `false` if the encoder cannot do
-    /// that; then a new one is needed.
+    /// Changes the bitrate from the next picture on. `false` if the encoder goes on with
+    /// the old one; for the new one another encoder is needed.
     pub fn set_bitrate(&mut self, bitrate: u32) -> bool {
-        self.settings.bitrate = bitrate;
+        // The buffer was made for the first bitrate. The encoder of Intel stops working if
+        // it holds less than a tenth of a second.
+        let most = u64::from(self.buffer_size()) * 8 * 9;
+        if u64::from(bitrate) > most {
+            return false;
+        }
         self.set(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
         // Some say yes and go on as before.
         let now = unsafe { self.api.GetValue(&CODECAPI_AVEncCommonMeanBitRate) };
-        now.is_ok_and(|now| u32::try_from(&now) == Ok(bitrate))
+        let is_set = now.is_ok_and(|now| u32::try_from(&now) == Ok(bitrate));
+        if is_set {
+            self.settings.bitrate = bitrate;
+        }
+        is_set
     }
 
     /// Whether it refuses another bitrate while it works. Not every encoder answers.
@@ -314,7 +324,10 @@ impl Encoder {
         }
         // The time between two pictures decides how many bits they may have. It has to
         // grow, whatever the camera says.
-        let time = captured.saturating_duration_since(self.started).as_micros() * 10;
+        let time = captured
+            .saturating_duration_since(*self.started.get_or_insert(captured))
+            .as_micros()
+            * 10;
         let time = i64::try_from(time).unwrap_or(i64::MAX - 1);
         let time = time.max(self.last_time + 1);
         self.last_time = time;

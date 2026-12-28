@@ -10,9 +10,6 @@
 //! media with [`CallScreen::connect`], and hears what the user pressed from
 //! [`Actions`].
 
-mod picture;
-mod sound;
-
 #[cfg(target_os = "android")]
 mod bridge;
 #[cfg(any(test, debug_assertions))]
@@ -41,7 +38,10 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use sound::{SoundDecoder, SoundEncoder};
+use super::{
+    picture,
+    sound::{SoundDecoder, SoundEncoder},
+};
 
 /// The threads of the screen look at least this often whether they should end.
 const PATIENCE: Duration = Duration::from_millis(300);

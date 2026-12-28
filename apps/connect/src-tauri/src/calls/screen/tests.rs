@@ -6,7 +6,7 @@ use connect_call::media::Config;
 use connect_core::identity::{DeviceRecord, ProfileKey};
 use connect_net::{Connection, DeviceKey, Endpoint, Relays};
 
-use super::{probe::Way, sound::FRAME, *};
+use super::{super::sound::FRAME, probe::Way, *};
 
 const LIMIT: Duration = Duration::from_secs(20);
 const BLOCK: Duration = Duration::from_millis(20);

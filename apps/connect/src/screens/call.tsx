@@ -1,7 +1,7 @@
 // The call that is going on, over everything else, and the list of past calls.
 
-import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Call, CallQuality, CallRecord, Found } from '../backend/types';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { Call, CallDeviceKind, CallDevices, CallQuality, CallRecord, Found } from '../backend/types';
 import { dateAndTime, listTime, nowSeconds, plain } from '../format';
 import { errorText, t } from '../i18n';
 import { useStore, useValue } from '../store';
@@ -165,9 +165,11 @@ function Talk({ call, name }: { call: Call; name: string }) {
     quality?.delay != null && t.calls.delay(quality.delay),
   ].filter(Boolean);
   const { own, peer } = call;
+  // Only the system can draw the video of a call, in a place that the page leaves free.
+  const hasVideo = useValue((state) => state.calls === 'available') && call.canVideo && (own.camera || peer.camera);
   const toggle = (command: Promise<void>) => void store.attempt(command);
   return (
-    <div class="call-talk">
+    <div class={hasVideo ? 'call-talk with-video' : 'call-talk'}>
       <header>
         <div class="call-title">
           <h1 id="call-name" tabIndex={-1} autofocus>
@@ -193,7 +195,7 @@ function Talk({ call, name }: { call: Call; name: string }) {
         </div>
       </header>
       <div class="call-person">
-        <Face id={call.contact} name={name} />
+        {hasVideo ? <VideoRoom name={name} /> : <Face id={call.contact} name={name} />}
         <div role="status">
           {peer.muted && <p>{t.calls.peerMuted}</p>}
           {call.canVideo && !peer.camera && <p>{t.calls.peerWithoutVideo}</p>}
@@ -201,6 +203,7 @@ function Talk({ call, name }: { call: Call; name: string }) {
         </div>
         <Imitated />
       </div>
+      <Devices />
       <div class="call-controls">
         <button type="button" aria-pressed={own.muted} onClick={() => toggle(backend.setCallMuted(call.id, !own.muted))}>
           <Icon name="mic" />
@@ -220,6 +223,85 @@ function Talk({ call, name }: { call: Call; name: string }) {
           {t.calls.hangUp}
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Keeps a place free, on which the system draws the video. */
+function VideoRoom({ name }: { name: string }) {
+  const { backend } = useStore();
+  const element = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const { left, top, width, height } = element.current!.getBoundingClientRect();
+      const [x, y, w, h] = [left, top, width, height].map((side) => Math.round(side * devicePixelRatio));
+      // It fails only while the app is closing.
+      void backend.placeVideo([x!, y!, w!, h!]).catch(() => {});
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(element.current!);
+    // The place can also move without a new size.
+    addEventListener('resize', place);
+    return () => {
+      observer.disconnect();
+      removeEventListener('resize', place);
+      void backend.placeVideo(null).catch(() => {});
+    };
+  }, []);
+  return <div ref={element} class="call-video" role="img" aria-label={t.calls.videoOf(name)} />;
+}
+
+const DEVICE_KINDS: CallDeviceKind[] = ['camera', 'microphone', 'speaker'];
+
+/** What is wrong with camera and sound, and which ones to use. */
+function Devices() {
+  const store = useStore();
+  const { backend } = store;
+  const [devices, setDevices] = useState<CallDevices | null>(null);
+  const [isOpen, setOpen] = useState(false);
+  const look = () => backend.callDevices().then(setDevices, () => {});
+  useEffect(() => {
+    void look();
+    const pause = setInterval(() => void look(), QUALITY_PAUSE);
+    return () => clearInterval(pause);
+  }, []);
+  if (!devices) return null;
+  const choose = async (kind: CallDeviceKind, id: string) => {
+    await store.attempt(backend.chooseCallDevice(kind, id || null));
+    await look();
+  };
+  return (
+    <div class="call-devices">
+      <div role="status">
+        {DEVICE_KINDS.map((kind) => {
+          const { problem } = devices[kind];
+          return problem && <p key={kind}>{t.calls.problems[kind][problem]}</p>;
+        })}
+      </div>
+      <button type="button" class="link" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+        {t.calls.devices}
+      </button>
+      {isOpen &&
+        DEVICE_KINDS.map((kind) => {
+          const { devices: known, chosen } = devices[kind];
+          return (
+            <label key={kind}>
+              {t.calls.device[kind]}
+              <select
+                value={known.some(({ id }) => id === chosen) ? chosen! : ''}
+                onChange={(event) => void choose(kind, event.currentTarget.value)}
+              >
+                <option value="">{t.calls.systemDevice}</option>
+                {known.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
     </div>
   );
 }

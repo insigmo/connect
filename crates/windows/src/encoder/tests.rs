@@ -31,7 +31,7 @@ fn settings(codec: Codec, bitrate: u32) -> Settings {
         height: 720,
         frame_rate: 30,
         bitrate,
-        max_keyframe_len: 60_000,
+        max_keyframe_len: 100_000,
     }
 }
 
@@ -81,5 +81,43 @@ fn every_chip_follows_the_bitrate_or_says_that_it_does_not() {
                 );
             }
         }
+    }
+}
+
+/// The bitrate of a call begins low and grows quickly.
+#[test]
+fn no_change_of_the_bitrate_stops_the_encoder() {
+    for codec in [Codec::H265, Codec::H264] {
+        let of = |bitrate| Settings {
+            width: 640,
+            height: 360,
+            max_keyframe_len: bitrate as usize * 3 / 80,
+            ..settings(codec, bitrate)
+        };
+        let Ok(mut encoder) = Encoder::new(of(170_000)) else {
+            println!("SKIPPED {codec:?}");
+            continue;
+        };
+        let (mut at, mut state, mut renewed) = (Instant::now(), 1, 0);
+        let bitrates = [
+            430_000, 455_000, 510_000, 1_300_000, 9_000_000, 12_000_000, 100_000,
+        ];
+        for bitrate in bitrates {
+            if !encoder.set_bitrate(bitrate) {
+                drop(encoder);
+                encoder = Encoder::new(of(bitrate)).unwrap();
+                renewed += 1;
+            }
+            assert_eq!(encoder.settings().bitrate, bitrate);
+            for number in 0..12 {
+                at += Duration::from_secs(1) / 30;
+                let picture = grain(number, &mut state).scaled(640, 360);
+                encoder.encode(&picture, at, false).unwrap();
+            }
+        }
+        println!(
+            "{codec:?}: {renewed} new encoders for {} changes",
+            bitrates.len()
+        );
     }
 }

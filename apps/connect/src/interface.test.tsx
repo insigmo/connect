@@ -2,7 +2,7 @@
 
 import { act } from 'preact/test-utils';
 import { describe, expect, it, vi } from 'vitest';
-import { type Backend, BackendError, type Call, type Message } from './backend/types';
+import { type Backend, BackendError, type Call, type CallDevice, type Message } from './backend/types';
 import { t } from './i18n';
 import { Store } from './store';
 import { button, call, message, person, place, press, settle, show, standIn, write } from './stand-in';
@@ -187,6 +187,55 @@ describe('the interface', () => {
     expect(sent('endCall')).toEqual([[call.id]]);
     await emit({ type: 'call', call: { ...active, phase: 'ended', end: 'hungUp' } });
     expect(document.querySelector('.call-screen')).toBeNull();
+  });
+
+  it('leaves room for video only while there is some', async () => {
+    const { backend, sent, emit } = standIn({ people: [person] });
+    await show(backend);
+    const active: Call = { ...call, phase: 'active', own: { muted: false, camera: false }, peer: { muted: false, camera: true } };
+    await emit({ type: 'call', call: active });
+    expect(document.querySelector('.call-video')!.getAttribute('aria-label')).toBe(t.calls.videoOf('Марина'));
+    expect(sent('placeVideo').at(-1)).toEqual([[0, 0, 0, 0]]);
+    await emit({ type: 'call', call: { ...active, peer: { muted: false, camera: false } } });
+    expect(document.querySelector('.call-video')).toBeNull();
+    expect(sent('placeVideo').at(-1)).toEqual([null]);
+    // The own picture alone is worth showing.
+    await emit({ type: 'call', call: { ...active, own: { muted: false, camera: true }, peer: { muted: false, camera: false } } });
+    expect(document.querySelector('.call-video')).toBeTruthy();
+    // The video would cover the messages.
+    await press(t.calls.hide);
+    expect(sent('placeVideo').at(-1)).toEqual([null]);
+    await emit({ type: 'call', call: { ...active, canVideo: false } });
+    await press(new RegExp(t.calls.back));
+    expect(document.querySelector('.call-video')).toBeNull();
+  });
+
+  it('says what is wrong with a device and lets the user choose another', async () => {
+    const devices = (names: string[], problem: CallDevice['problem']): CallDevice => ({
+      devices: names.map((name) => ({ id: `id of ${name}`, name })),
+      chosen: null,
+      problem,
+    });
+    const { backend, sent, emit } = standIn({ people: [person] }, [], {
+      callDevices: async () => ({
+        camera: devices([], 'missing'),
+        microphone: devices(['A', HOSTILE], 'busy'),
+        speaker: devices(['C'], null),
+      }),
+    });
+    await show(backend);
+    await emit({ type: 'call', call: { ...call, phase: 'active' } });
+    await settle();
+    const text = document.querySelector('.call-devices')!.textContent;
+    expect(text).toContain(t.calls.problems.camera.missing);
+    expect(text).toContain(t.calls.problems.microphone.busy);
+    await press(t.calls.devices);
+    const microphone = document.querySelectorAll<HTMLSelectElement>('.call-devices select')[1]!;
+    expect([...microphone.options].map((option) => option.textContent)).toEqual([t.calls.systemDevice, 'A', HOSTILE]);
+    microphone.value = 'id of A';
+    microphone.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(sent('chooseCallDevice')).toEqual([['microphone', 'id of A']]);
   });
 
   it('leaves the call to the screen of a phone and leads back to it', async () => {

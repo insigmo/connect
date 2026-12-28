@@ -2,14 +2,11 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use connect_messenger::{
-    CallId, CallPhase, CallState, CallSupport, Messenger,
-    call::{Call, media::VideoStep},
-};
+use connect_messenger::{CallId, CallPhase, CallState, CallSupport, Messenger, call::Call};
 use tokio::runtime::Handle;
 
 use super::{
-    Devices,
+    Devices, best_step,
     screen::{Action, Actions, CallScreen, Party, View},
 };
 
@@ -43,20 +40,6 @@ fn view(state: &CallState) -> View {
         interrupted: state.interrupted,
         can_video: state.codec.is_some(),
     }
-}
-
-/// The best step that needs neither more lines nor more pictures per second.
-fn best_step(lines: u32, per_second: u32) -> VideoStep {
-    let steps = [
-        VideoStep::P1080F60,
-        VideoStep::P1080F30,
-        VideoStep::P720F30,
-        VideoStep::P540F30,
-        VideoStep::P360F30,
-        VideoStep::P360F15,
-    ];
-    let fits = |step: &VideoStep| step.height() <= lines && step.frame_rate() <= per_second;
-    steps.into_iter().find(fits).unwrap_or(VideoStep::P180F15)
 }
 
 impl ScreenDevices {
@@ -223,7 +206,7 @@ impl Devices for ScreenDevices {
 
 #[cfg(test)]
 mod tests {
-    use connect_messenger::VideoCodec;
+    use connect_messenger::{VideoCodec, call::media::VideoStep};
 
     use super::*;
 

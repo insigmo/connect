@@ -28,6 +28,9 @@ pedantic = { level = "warn", priority = -1 }
 [features]
 # Calls without camera and sound, for development. A release refuses it.
 imitated-calls = ["connect-call/synthetic"]
+# Calls on Windows with a test picture and a tone in place of camera, microphone and
+# loudspeaker; codecs and network are the real ones. A release refuses it.
+test-devices = []
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }

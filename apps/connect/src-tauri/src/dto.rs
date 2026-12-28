@@ -338,6 +338,48 @@ impl From<Stats> for CallQualityDto {
     }
 }
 
+/// Which device of a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DeviceKindDto {
+    Camera,
+    Microphone,
+    Speaker,
+}
+
+/// Why a device cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) enum DeviceProblemDto {
+    Missing,
+    Busy,
+    Denied,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DeviceNameDto {
+    pub(crate) id: String,
+    pub(crate) name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct CallDeviceDto {
+    pub(crate) devices: Vec<DeviceNameDto>,
+    /// Nothing while the system chooses.
+    pub(crate) chosen: Option<String>,
+    pub(crate) problem: Option<DeviceProblemDto>,
+}
+
+/// The devices for calls that the user can choose from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct CallDevicesDto {
+    pub(crate) camera: CallDeviceDto,
+    pub(crate) microphone: CallDeviceDto,
+    pub(crate) speaker: CallDeviceDto,
+}
+
 /// A call in the history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) struct CallRecordDto {

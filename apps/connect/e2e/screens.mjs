@@ -133,6 +133,8 @@ const screens = [
   ['call-ringing', 'call-ringing'],
   ['call-active', 'call-active'],
   ['call-server', 'call-server'],
+  ['call-devices', 'call-active', open('Камера и звук')],
+  ['call-problems', 'call-problems'],
   ['call-ended', 'call-ended'],
   ['call-hidden', 'call-active', async (page) => {
     await open('Свернуть звонок')(page);

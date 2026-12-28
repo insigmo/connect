@@ -9,6 +9,7 @@ import {
   type BackupState,
   BackendError,
   type Call,
+  type CallDevices,
   type CallRecord,
   type Calls,
   type FailureCode,
@@ -238,7 +239,7 @@ const settings: Settings = {
 };
 
 // Scenes `call-incoming`, `call-ringing`, `call-active`, `call-server`,
-// `call-ended` and `no-calls` show a call in this state.
+// `call-problems`, `call-ended` and `no-calls` show a call in this state.
 const calls: Calls = scene === 'no-calls' ? 'unavailable' : 'available';
 const newCall = (contact: string, more: Partial<Call>): Call => ({
   id: id('8').slice(0, 32),
@@ -261,7 +262,18 @@ const callScenes: Record<string, Partial<Call>> = {
   'call-ringing': { phase: 'ringing' },
   'call-active': { ...talking, direct: true },
   'call-server': { ...talking, direct: false, own: { muted: true, camera: false }, peer: { muted: true, camera: false } },
+  'call-problems': { ...talking, direct: true, own: { muted: false, camera: false } },
   'call-ended': { phase: 'ended', end: 'noAnswer' },
+};
+const device = (names: string[], problem: CallDevices['camera']['problem'] = null) => ({
+  devices: names.map((name) => ({ id: name, name })),
+  chosen: null,
+  problem,
+});
+const callDevices: CallDevices = {
+  camera: scene === 'call-problems' ? device([], 'missing') : device(['Встроенная камера', 'USB-камера']),
+  microphone: device(['Микрофон ноутбука', 'Гарнитура'], scene === 'call-problems' ? 'denied' : null),
+  speaker: device(['Динамики', 'Гарнитура']),
 };
 let call: Call | null = callScenes[scene] ? newCall(TIMUR, callScenes[scene]) : null;
 const changeCall = (change: Partial<Call>) => {
@@ -646,6 +658,11 @@ export const backend: Backend = {
   call: async () => call,
   callQuality: async () => ({ height: call?.own.camera ? 1080 : null, delay: 48 }),
   showCall: async () => {},
+  placeVideo: async () => {},
+  callDevices: async () => structuredClone(callDevices),
+  async chooseCallDevice(kind, id) {
+    callDevices[kind].chosen = id;
+  },
   async startCall(contact, video) {
     const { online } = find(contact);
     call = newCall(contact, { video, own: { muted: false, camera: video }, peer: { muted: false, camera: video } });

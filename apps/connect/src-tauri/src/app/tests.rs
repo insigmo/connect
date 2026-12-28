@@ -288,6 +288,42 @@ async fn the_call_screen_of_a_phone_and_the_messenger_agree() {
     until("no call", async || ira.app.call() == Ok(None)).await;
 }
 
+/// Ira has a computer, whose camera stops working.
+#[cfg(target_os = "windows")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_camera_is_off_for_both() {
+    use crate::dto::DeviceProblemDto;
+
+    let (relays, _server) = relay().await;
+    let (devices, break_camera) = crate::calls::ComputerDevices::made_up();
+    let mut ira = Computer::with_devices(&relays, Arc::new(devices)).await;
+    ira.app.create_profile("Ира".into()).await.unwrap();
+    let mut oleg = Computer::new("Олег", &relays).await;
+    let (_, oleg_id) = introduce(&ira, &oleg).await;
+    assert_eq!(ira.app.calls(), CallsDto::Available);
+    ira.app.start_call(&oleg_id, true).await.unwrap();
+    let incoming = oleg
+        .until_call(|call| call.phase == CallPhaseDto::Incoming)
+        .await;
+    oleg.app.accept_call(&incoming.id, true).unwrap();
+    let call = ira
+        .until_call(|call| call.phase == CallPhaseDto::Active)
+        .await;
+    let devices = ira.app.call_devices().await.unwrap();
+    assert_eq!(devices.camera.problem, None);
+    if call.can_video {
+        break_camera();
+        ira.until_call(|call| !call.own.camera).await;
+        oleg.until_call(|call| !call.peer.camera).await;
+        let devices = ira.app.call_devices().await.unwrap();
+        assert_eq!(devices.camera.problem, Some(DeviceProblemDto::Busy));
+    } else {
+        println!("SKIPPED: this computer has no codec for video");
+    }
+    ira.app.end_call(&call.id).unwrap();
+    oleg.until_call(|call| call.end.is_some()).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn two_people_meet_and_talk() {
     let (relays, _server) = relay().await;

@@ -13,6 +13,7 @@
     "tauri": "tauri",
     "screens": "node e2e/screens.mjs",
     "e2e": "node e2e/two-profiles.mjs",
+    "e2e:computer-call": "node e2e/computer-call.mjs",
     "e2e:phone": "node e2e/phone.mjs",
     "e2e:phone-call": "node e2e/phone-call.mjs"
   },

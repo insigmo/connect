@@ -23,9 +23,10 @@ use tokio::{
 use crate::{
     calls::Devices,
     dto::{
-        AppEvent, CallDto, CallQualityDto, CallsDto, DraftDto, FoundDto, InviteDto, InviteKindDto,
-        MessageDto, NetworkState, Overview, PageStartDto, PickedFile, ReadInviteDto, ReferenceDto,
-        SettingsDto, Status, hex, now, parse_call, parse_hash, parse_message, parse_profile,
+        AppEvent, CallDevicesDto, CallDto, CallQualityDto, CallsDto, DeviceKindDto, DraftDto,
+        FoundDto, InviteDto, InviteKindDto, MessageDto, NetworkState, Overview, PageStartDto,
+        PickedFile, ReadInviteDto, ReferenceDto, SettingsDto, Status, hex, now, parse_call,
+        parse_hash, parse_message, parse_profile,
     },
     error::{Code, Failure},
     files::{self, Paths},
@@ -354,6 +355,26 @@ impl App {
     pub(crate) fn show_call(&self) {
         if let Some(devices) = &self.devices {
             devices.show();
+        }
+    }
+
+    /// Leaves room for the video of a call, or takes it back.
+    pub(crate) fn place_video(&self, rectangle: Option<[i32; 4]>) {
+        if let Some(devices) = &self.devices {
+            devices.place_video(rectangle);
+        }
+    }
+
+    /// Nothing if there is no choice.
+    pub(crate) async fn call_devices(&self) -> Option<CallDevicesDto> {
+        let devices = self.devices.clone()?;
+        // The system may have to ask every device.
+        spawn_blocking(move || devices.describe()).await.ok()?
+    }
+
+    pub(crate) fn choose_call_device(&self, kind: DeviceKindDto, id: Option<String>) {
+        if let Some(devices) = &self.devices {
+            devices.choose(kind, id);
         }
     }
 

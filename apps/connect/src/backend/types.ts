@@ -134,6 +134,22 @@ export interface Call {
   answeredAt: number | null;
 }
 
+export interface CallDevice {
+  /** What is plugged in. */
+  devices: { id: string; name: string }[];
+  /** `null` while the system chooses. */
+  chosen: string | null;
+  /** Why it does not work at the moment. */
+  problem: 'missing' | 'busy' | 'denied' | 'failed' | null;
+}
+
+export type CallDeviceKind = 'camera' | 'microphone' | 'speaker';
+
+export type CallDevices = Record<CallDeviceKind, CallDevice>;
+
+/** Pixels of the window: left, top, width and height. */
+export type Rectangle = [number, number, number, number];
+
 export interface CallQuality {
   /** Lines of the picture that this device sends. */
   height: number | null;
@@ -492,6 +508,11 @@ export interface Backend {
   callQuality(id: string): Promise<CallQuality | null>;
   /** Brings a call screen of the system back. */
   showCall(): Promise<void>;
+  /** Where the page leaves room for the video of a call, which the system draws. */
+  placeVideo(rectangle: Rectangle | null): Promise<void>;
+  /** `null` if there is nothing to choose from. */
+  callDevices(): Promise<CallDevices | null>;
+  chooseCallDevice(kind: CallDeviceKind, id: string | null): Promise<void>;
   startCall(contact: string, video: boolean): Promise<void>;
   acceptCall(id: string, video: boolean): Promise<void>;
   /** Declines, gives up or hangs up, depending on the phase. */
