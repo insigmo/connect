@@ -352,8 +352,15 @@ fn the_choice_of_devices_can_be_stored() {
 #[ignore = "a measurement"]
 async fn measure() {
     let _alone = ONE_AT_A_TIME.lock().await;
-    for codec in formats().await {
+    let runs = formats()
+        .await
+        .iter()
+        .flat_map(|codec| [(codec, true), (codec, false)]);
+    for (codec, both) in runs {
         let two = Two::new(Some(*codec), VideoStep::P1080F60).await;
+        // In a real call a chip encodes only one picture.
+        two.b.engine.set_camera(both);
+        two.b.call.set_video_enabled(both);
         let start = Instant::now();
         let is_best = || {
             let seen = lock(&two.b.eyes);
@@ -381,7 +388,7 @@ async fn measure() {
         delays.sort();
         let at = |share: usize| delays[(delays.len() - 1) * share / 100];
         println!(
-            "{codec:?}: first picture after {first:?}, 1080 lines after {best:?}, {:.1} different \
+            "{codec:?}, video from both {both}: first picture after {first:?}, 1080 lines after {best:?}, {:.1} different \
              pictures/s of {:?}, camera to decoded picture p50 {:?} p95 {:?}; {:?}",
             f64::from(u32::try_from(numbers.len()).unwrap()) / 20.0,
             seen.last().unwrap().size,

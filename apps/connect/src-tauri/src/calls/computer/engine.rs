@@ -36,6 +36,10 @@ const RETRY: Duration = Duration::from_secs(2);
 const SOUND: Duration = Duration::from_millis(20);
 /// The own picture alone does not have to be drawn more often.
 const OWN_PAUSE: Duration = Duration::from_millis(30);
+/// A camera that gives a picture so quickly had it ready.
+const AT_ONCE: Duration = Duration::from_millis(1);
+/// Then a picture of this age is left out.
+const OLD: Duration = Duration::from_millis(100);
 /// So many encoders in a row may fail before video is given up.
 const MOST_FAILURES: u32 = 5;
 
@@ -415,8 +419,15 @@ fn film(shared: &Shared, _: &Handle) {
         };
         shared.report(Kind::Camera, None);
         while shared.needs_camera() && shared.chosen(Kind::Camera) == chosen {
+            let asked = Instant::now();
             let done = camera.next().and_then(|shot| {
                 shared.set_own(Some(shot.picture.clone()));
+                // It was waiting already, so the encoder is too slow for this camera. Old
+                // pictures would pile up in front of it.
+                let is_queued = asked.elapsed() < AT_ONCE;
+                if is_queued && shot.captured.elapsed() > OLD {
+                    return Ok(());
+                }
                 film.add(shared, &shot, camera.rate())
             });
             if let Err(problem) = done {
