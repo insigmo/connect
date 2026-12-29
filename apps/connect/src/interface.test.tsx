@@ -616,6 +616,45 @@ describe('the interface', () => {
     expect(place.textContent).toContain(t.start.title);
   });
 
+  it('shows a notice on a computer and opens its conversation', async () => {
+    const takeOpenedTalk = vi.fn<Backend['takeOpenedTalk']>().mockResolvedValueOnce(null).mockResolvedValue(person.id);
+    const { backend, sent, emit } = standIn({ people: [person] }, [message], { takeOpenedTalk });
+    const store = await show(backend);
+    const nothing = { request: false, group: false, title: null, author: null, text: null, file: null, missedCall: false, unread: 2 };
+    await emit({ type: 'notice', notice: { ...nothing, talk: person.id, title: 'Марина', text: 'Привет' } });
+    await emit({ type: 'notice', notice: { ...nothing, talk: person.id } });
+    expect(sent('showNotice')).toEqual([['Марина', 'Привет'], ['Новое сообщение', '2 новых сообщения']]);
+    await emit({ type: 'talkOpened' });
+    await settle();
+    expect(store.state.pages).toEqual([{ kind: 'chat', contact: person.id }]);
+  });
+
+  it('lets the user choose about notices and says what the phone refuses', async () => {
+    const { backend, sent } = standIn({}, [], { noticeAccess: async () => ({ allowed: false, awake: false }), isPhone: () => true });
+    await show(backend);
+    await openSection('notices');
+    expect(place.textContent).toContain(t.notices.refused);
+    await press(t.notices.allow);
+    await press(t.notices.keepAwake);
+    expect(sent('askNoticeAccess')).toEqual([['allowed'], ['awake']]);
+    await press(t.notices.kinds.off);
+    expect(sent('setNotices')).toEqual([['off']]);
+    expect(place.textContent).not.toContain(t.notices.refused);
+  });
+
+  it('reads nothing while the phone shows something else', async () => {
+    const texts = [{ ...message }];
+    document.hasFocus = () => true;
+    const { backend, sent, emit } = standIn({ people: [{ ...person, unread: 1 }] }, [], { messages: async () => [...texts] });
+    await show(backend);
+    await emit({ type: 'visible', on: false });
+    await press('Марина');
+    expect(sent('markRead')).toEqual([]);
+    await emit({ type: 'visible', on: true });
+    await settle();
+    expect(sent('markRead')).toEqual([[person.id, message.position]]);
+  });
+
   it('begins with one look and remembers another', async () => {
     const { backend, sent } = standIn({});
     await show(backend);

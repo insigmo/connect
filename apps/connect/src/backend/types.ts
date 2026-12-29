@@ -343,6 +343,7 @@ export interface Settings {
   id: string;
   name: string;
   downloadLimit: number;
+  notices: Notices;
   version: string;
   publicRelays: boolean;
 }
@@ -431,7 +432,36 @@ export type AppEvent =
   | { type: 'call'; call: Call }
   | { type: 'backupProgress'; done: number; total: number }
   | { type: 'move'; state: OutgoingMove | null }
-  | { type: 'arrival'; state: Arrival | null };
+  | { type: 'arrival'; state: Arrival | null }
+  | { type: 'visible'; on: boolean }
+  | { type: 'notice'; notice: Notice }
+  | { type: 'talkOpened' };
+
+/** How much a notice tells to whoever sees the screen. */
+export type Notices = 'full' | 'plain' | 'off';
+
+/** Something new while the user looks at something else. Phones show it by themselves. */
+export interface Notice {
+  /** The conversation, as everywhere else in the interface, or `request:` with an id. */
+  talk: string;
+  /** Somebody asks to become a contact, or invites into a group. */
+  request: boolean;
+  group: boolean;
+  /** Nothing if the notice must not say from whom. */
+  title: string | null;
+  author: string | null;
+  text: string | null;
+  file: string | null;
+  missedCall: boolean;
+  unread: number;
+}
+
+/** What the system lets the app do. */
+export interface NoticeAccess {
+  allowed: boolean;
+  /** The system does not put the app to sleep to save power. */
+  awake: boolean;
+}
 
 export type Theme = 'system' | 'light' | 'dark';
 
@@ -563,6 +593,14 @@ export interface Backend {
   setDownloadLimit(bytes: number): Promise<void>;
   /** `chat` says that the heading of a conversation is below the clock of a phone. */
   setTheme(theme: Theme, look: Look, chat: boolean): Promise<void>;
+  setNotices(notices: Notices): Promise<void>;
+  noticeAccess(): Promise<NoticeAccess>;
+  /** Opens the page of the system where the user decides. */
+  askNoticeAccess(wanted: keyof NoticeAccess): Promise<void>;
+  /** Only on a computer. */
+  showNotice(title: string, text: string): Promise<void>;
+  /** The conversation of a notice that was pressed, once. */
+  takeOpenedTalk(): Promise<string | null>;
   /** Opens a web address in the browser. */
   openLink(url: string): Promise<void>;
   /** A phone can pass a text to another app, and it stops apps in the background. */

@@ -23,7 +23,7 @@ use tauri::{
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    calls::Party,
+    commands::notice::NoticeAccess,
     dto::{bytes_from_hex, hex},
     error::{Code, Failure},
     secrets::{SecretStorage, Unavailable},
@@ -139,23 +139,14 @@ impl Phone {
         done.await.map(drop).map_err(|_| Failure::Internal.into())
     }
 
-    /// Shows the call with this number above everything else.
-    pub(crate) async fn show_call(&self, id: i64, party: &Party) -> Result<(), Code> {
-        #[derive(Serialize)]
-        struct Shown<'a> {
-            id: i64,
-            name: &'a str,
-            video: bool,
-        }
-        let shown = Shown {
-            id,
-            name: &party.name,
-            video: party.video,
-        };
-        let done = self
-            .0
-            .run_mobile_plugin_async::<Option<Done>>("showCall", shown);
-        done.await.map(drop).map_err(|_| Failure::Internal.into())
+    pub(crate) async fn notice_access(&self) -> Result<NoticeAccess, Code> {
+        let access = self.0.run_mobile_plugin_async("noticeAccess", ());
+        access.await.map_err(|_| Failure::Internal.into())
+    }
+
+    pub(crate) async fn ask_notice_access(&self, awake: bool) -> Result<(), Code> {
+        self.tell("askNoticeAccess", if awake { "awake" } else { "allowed" })
+            .await
     }
 
     /// What the chips of this phone can do. Blocks the thread for a moment.

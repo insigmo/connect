@@ -1,15 +1,19 @@
 package dev.connect.messenger
 
+import android.Manifest.permission.POST_NOTIFICATIONS
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.LayerDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -24,6 +28,10 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    current = this
+    // The Rust side starts with the first activity of a process and goes on after its end.
+    if (ConnectionService.isAppRunning) AppCore.openWindow() else AppCore.start(this)
+    ConnectionService.isAppRunning = true
     keepClearOfBars(findViewById(android.R.id.content))
     if (BuildConfig.DEBUG && File(dataDir, "test-settings").hasLine("KEEP_SCREEN_ON=1")) {
       window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -44,6 +52,22 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (intent.action != Intent.ACTION_VIEW) CallService.showAgain(this)
+  }
+
+  override fun onDestroy() {
+    if (current === this) current = null
+    super.onDestroy()
+    // Nobody else ends the page. It would go on reading messages without a window.
+    webView?.let { page ->
+      (page.parent as? ViewGroup)?.removeView(page)
+      page.destroy()
+    }
+    webView = null
+  }
+
+  /** Android asks at most twice and then remembers the answer. */
+  fun askForNotices() {
+    if (Build.VERSION.SDK_INT >= 33) ActivityCompat.requestPermissions(this, arrayOf(POST_NOTIFICATIONS), 1)
   }
 
   override fun onStart() {
@@ -109,6 +133,12 @@ class MainActivity : TauriActivity() {
 
   /** As in `styles.css`: the list and a conversation stand side by side. */
   private fun isWide() = resources.configuration.screenWidthDp >= 820
+
+  internal companion object {
+    /** The one that lives, for the thread that draws. */
+    var current: MainActivity? = null
+      private set
+  }
 
   private fun File.hasLine(line: String) = exists() && line in readLines()
 

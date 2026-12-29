@@ -1,6 +1,7 @@
 // The pages behind the rows of the settings.
 
-import type { Look, Settings, Theme } from '../backend/types';
+import { useEffect, useState } from 'preact/hooks';
+import type { Look, NoticeAccess, Notices, Settings, Theme } from '../backend/types';
 import { fileSize, fingerprint, plain } from '../format';
 import { t } from '../i18n';
 import { type Section, useStore, useValue } from '../store';
@@ -22,6 +23,7 @@ export function SectionPage({ section }: { section: Section }) {
       <div class="scroll">
         <div class="pad">
           {section === 'profile' && <Profile settings={settings} />}
+          {section === 'notices' && <NoticesSection settings={settings} />}
           {section === 'look' && <Looks />}
           {section === 'files' && <Files settings={settings} />}
           {section === 'blocked' && <Blocked />}
@@ -51,6 +53,58 @@ function Profile({ settings }: { settings: Settings }) {
         <h2>{t.me.fingerprint}</h2>
         <p class="print">{fingerprint(settings.id)}</p>
       </section>
+    </>
+  );
+}
+
+function NoticesSection({ settings }: { settings: Settings }) {
+  const store = useStore();
+  const { backend } = store;
+  const { notices } = settings;
+  const [access, setAccess] = useState<NoticeAccess | null>(null);
+  // Again when the user comes back from the page of the system.
+  useEffect(() => {
+    const look = () => void backend.noticeAccess().then(setAccess, () => {});
+    look();
+    addEventListener('focus', look);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      removeEventListener('focus', look);
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, [notices]);
+  const choose = async (value: Notices) => {
+    if (await store.attempt(backend.setNotices(value))) store.set({ settings: { ...settings, notices: value } });
+  };
+  const ask = (wanted: keyof NoticeAccess) => () => void store.attempt(backend.askNoticeAccess(wanted));
+  return (
+    <>
+      {notices !== 'off' && access && !access.allowed && (
+        <section class="box warn">
+          <p>{t.notices.refused}</p>
+          <button type="button" class="big go" onClick={ask('allowed')}>
+            {t.notices.allow}
+          </button>
+        </section>
+      )}
+      <section class="box">
+        <Choice
+          label={t.me.sections.notices}
+          value={notices}
+          onChange={(value) => void choose(value)}
+          options={(['full', 'plain', 'off'] as Notices[]).map((value) => ({ value, label: t.notices.kinds[value] }))}
+        />
+        <p class="hint">{t.notices.texts[notices]}</p>
+        {backend.isPhone() && notices !== 'off' && <p class="hint">{t.notices.phone}</p>}
+      </section>
+      {notices !== 'off' && access && !access.awake && (
+        <section class="box">
+          <p>{t.notices.asleep}</p>
+          <button type="button" class="big quiet" onClick={ask('awake')}>
+            {t.notices.keepAwake}
+          </button>
+        </section>
+      )}
     </>
   );
 }

@@ -33,5 +33,7 @@
     <color name="marshmallow_call_hang_up">#C62F58</color>
 
     <color name="call_answer">#1C7345</color>
+    <!-- Behind the icon of a notice. -->
+    <color name="notice">#7A4FE0</color>
     <color name="ic_launcher_background">#15171A</color>
 </resources>

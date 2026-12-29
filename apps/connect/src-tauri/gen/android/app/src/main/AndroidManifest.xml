@@ -16,6 +16,15 @@
     <!-- Android demands it from the service of a call. -->
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
 
+    <!-- To hear of messages and calls while the app is not on the screen. The first is asked for. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Without a server that wakes the phone, only the user can keep Android from putting the app to sleep. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- An invite can also be opened by its link. -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
@@ -60,5 +69,20 @@
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone"
             android:name=".CallService" />
+        <service
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging"
+            android:name=".ConnectionService" />
+        <receiver
+            android:exported="false"
+            android:name=".LookAround" />
+        <receiver
+            android:exported="false"
+            android:name=".StartReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

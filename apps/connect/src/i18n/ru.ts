@@ -1,7 +1,7 @@
 // Every text of the interface. A further language is a second file of the type
 // `Texts` and a line in ./index.ts.
 
-import type { ErrorCode, FailureCode } from '../backend/types';
+import type { ErrorCode, FailureCode, Notice } from '../backend/types';
 
 const plural = new Intl.PluralRules('ru');
 const count = (n: number, one: string, few: string, many: string) => {
@@ -519,10 +519,33 @@ export const ru = {
     asked: 'Просьба отправляется. Когда вас одобрят, человек появится в списке.',
   },
 
+  notices: {
+    kinds: { full: 'С текстом', plain: 'Без текста', off: 'Выключены' },
+    texts: {
+      full: 'Видно, кто и что написал. На заблокированном экране телефона только «Новое сообщение».',
+      plain: 'Видно только, что пришло новое. Имени и текста нет.',
+      off: 'Новое придёт, только пока приложение открыто.',
+    },
+    phone:
+      'Приложение остаётся на связи в фоне, поэтому Android показывает постоянное уведомление «На связи». Его можно скрыть в настройках телефона. После перезагрузки телефона приложение нужно один раз открыть.',
+    refused: 'Телефон не разрешает этому приложению показывать уведомления.',
+    allow: 'Открыть настройки телефона',
+    asleep: 'Чтобы сберечь заряд, телефон может усыпить приложение. Тогда новое придёт с опозданием.',
+    keepAwake: 'Не усыплять приложение',
+    show: ({ request, group, title, author, text, file, missedCall, unread }: Notice) => {
+      const many = count(unread, 'новое сообщение', 'новых сообщения', 'новых сообщений');
+      if (request) return { title: title ?? (group ? 'Приглашение в группу' : 'Новый запрос'), text: group ? 'Вас приглашают в группу' : 'Хочет добавить вас' };
+      if (title === null) return { title: 'Новое сообщение', text: many };
+      const said = missedCall ? 'Пропущенный звонок' : text || (file ? `Файл: ${file}` : many);
+      return { title, text: author ? `${author}: ${said}` : said };
+    },
+  },
+
   me: {
     title: 'Настройки',
     sections: {
       profile: 'Имя и отпечаток',
+      notices: 'Уведомления',
       look: 'Оформление',
       files: 'Загрузка файлов',
       blocked: 'Заблокированные',
@@ -548,7 +571,7 @@ export const ru = {
     unblock: (name: string) => `Разблокировать: ${name}`,
     running: 'Сообщения приходят, только пока приложение открыто.',
     runningOnPhone:
-      'Сообщения приходят, только пока приложение открыто на экране. В фоне телефон скоро остановит его, и новое придёт, когда вы вернётесь. Уведомлений пока нет.',
+      'Пока включены уведомления, приложение остаётся на связи и в фоне. Серверы переписку не хранят, поэтому собеседники должны хотя бы ненадолго быть в сети одновременно.',
     fingerprint: 'Отпечаток вашего профиля',
     servers: 'Серверы',
     publicServers:

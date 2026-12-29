@@ -22,6 +22,8 @@ mod app;
 mod calls;
 mod commands;
 mod dto;
+#[cfg(target_os = "android")]
+mod errands;
 mod error;
 mod files;
 mod options;
@@ -93,6 +95,8 @@ pub fn run() {
             }
         },
     ));
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     #[cfg(mobile)]
     let builder = builder.plugin(phone::plugin());
     let application = builder
@@ -133,22 +137,10 @@ pub fn run() {
             // With unusable options the app only says so.
             let options = options.unwrap_or_else(|_| fallback_options());
             #[cfg(all(target_os = "android", debug_assertions))]
-            calls::prepare_trials(&handle, options.relays.clone());
+            calls::prepare_trials(options.relays.clone());
             let devices = calls::system(&handle);
             let events = handle.clone();
-            let report = move |event: AppEvent| {
-                #[cfg(desktop)]
-                if let AppEvent::Call { call } = &event
-                    && call.phase == dto::CallPhaseDto::Incoming
-                    && let Some(window) = events.get_webview_window(WINDOW)
-                {
-                    // The app has no sound of its own yet, so the taskbar has to do.
-                    let attention = Some(tauri::UserAttentionType::Critical);
-                    let _ = window.request_user_attention(attention);
-                }
-                // It fails only while the app is closing.
-                let _ = events.emit(EVENT, event);
-            };
+            let report = move |event| report(&events, event);
             let app = App::new(options, folder, storage, devices, report);
             setup.manage(app.clone());
             setup.manage(Closing::default());
@@ -156,7 +148,10 @@ pub fn run() {
             #[cfg(mobile)]
             forget_copies(&handle);
             #[cfg(target_os = "android")]
-            watch_network(&handle, &app);
+            {
+                watch_network(&handle, &app);
+                errands::prepare(&handle);
+            }
             async_runtime::spawn(async move {
                 match problem {
                     None => app.start().await,
@@ -200,6 +195,47 @@ fn watch_network(handle: &AppHandle, app: &Arc<App>) {
             eprintln!("changes of the network will not be noticed");
         }
     });
+}
+
+/// Tells the interface what has happened, and the system what concerns it.
+fn report(events: &AppHandle, event: AppEvent) {
+    #[cfg(desktop)]
+    if let AppEvent::Call { call } = &event
+        && call.phase == dto::CallPhaseDto::Incoming
+        && let Some(window) = events.get_webview_window(WINDOW)
+    {
+        // The app has no sound of its own yet, so the taskbar has to do.
+        let attention = Some(tauri::UserAttentionType::Critical);
+        let _ = window.request_user_attention(attention);
+    }
+    #[cfg(desktop)]
+    if matches!(event, AppEvent::Notice { .. })
+        && let Some(window) = events.get_webview_window(WINDOW)
+    {
+        let attention = Some(tauri::UserAttentionType::Informational);
+        let _ = window.request_user_attention(attention);
+    }
+    // The page of a phone sleeps while nobody sees it.
+    #[cfg(target_os = "android")]
+    if pass_to_phone(&event) {
+        return;
+    }
+    // It fails only while the app is closing.
+    let _ = events.emit(EVENT, event);
+}
+
+/// Lets the system show what the page cannot. Returns whether that was all.
+#[cfg(target_os = "android")]
+fn pass_to_phone(event: &AppEvent) -> bool {
+    use errands::Errand;
+
+    errands::ask(match event.clone() {
+        AppEvent::Notice { notice } => Errand::Notice { notice },
+        AppEvent::NoticeGone { talk } => Errand::NoticeGone { talk },
+        AppEvent::Background { on } => Errand::Background { on },
+        _ => return false,
+    });
+    true
 }
 
 /// The options of an app that will not start. They must do nothing by themselves.
@@ -259,6 +295,21 @@ fn picture_response(picture: Option<(&'static str, Vec<u8>)>) -> Response<Vec<u8
     response.unwrap_or_default()
 }
 
+/// The conversation that a pressed notice names, see `Notices.kt`.
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios", target_os = "android")),
+    allow(dead_code)
+)]
+fn talk_of(url: &Url) -> Option<String> {
+    let id = url.path().trim_start_matches('/');
+    let is_id = id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    match (url.scheme(), url.host_str()) {
+        ("connect", Some("talk")) if is_id => Some(id.to_owned()),
+        ("connect", Some("group")) if is_id => Some(format!("group:{id}")),
+        _ => None,
+    }
+}
+
 fn show_window(handle: &AppHandle) {
     if let Some(window) = handle.get_webview_window(WINDOW) {
         #[cfg(desktop)]
@@ -295,11 +346,17 @@ fn on_window_event(handle: &AppHandle, event: &WindowEvent) {
             api.prevent_close();
             close(handle);
         }
+        #[cfg(desktop)]
+        WindowEvent::Focused(false) => app.set_visible(false),
         WindowEvent::Focused(true) => {
+            app.set_visible(true);
             async_runtime::spawn(async move { app.came_to_front().await });
         }
         #[cfg(mobile)]
+        WindowEvent::Suspended | WindowEvent::Destroyed => app.set_visible(false),
+        #[cfg(mobile)]
         WindowEvent::Resumed => {
+            app.set_visible(true);
             #[cfg(target_os = "android")]
             async_runtime::spawn(async move { app.came_to_front().await });
             // iOS may have taken the sockets away, even after a short pause.
@@ -324,12 +381,22 @@ fn on_run_event(handle: &AppHandle, event: RunEvent) {
             api.prevent_exit();
             close(handle);
         }
+        // The window is gone, but the messages still have to arrive. If the user wants
+        // none, nothing keeps the process, and Android ends it.
+        #[cfg(target_os = "android")]
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
         RunEvent::Opened { urls } => {
+            let app = handle.state::<Arc<App>>().inner().clone();
+            if let Some(talk) = urls.iter().find_map(talk_of) {
+                return app.open_talk(talk);
+            }
             let urls: Vec<_> = urls.iter().map(ToString::to_string).collect();
             if let Some(link) = options::invite_among(&urls) {
                 show_window(handle);
-                handle.state::<Arc<App>>().open_invite(link);
+                app.open_invite(link);
             }
         }
         _ => {}
@@ -353,6 +420,20 @@ mod tests {
             "about:blank",
         ] {
             assert!(!is_own(foreign), "{foreign}");
+        }
+    }
+
+    #[test]
+    fn a_notice_leads_to_one_conversation() {
+        let id = "ab".repeat(32);
+        let talk = |url: String| talk_of(&url.parse().unwrap());
+        assert_eq!(talk(format!("connect://talk/{id}")), Some(id.clone()));
+        assert_eq!(
+            talk(format!("connect://group/{id}")),
+            Some(format!("group:{id}"))
+        );
+        for other in ["connect://invite/Ag", "connect://talk/x", "https://talk/"] {
+            assert_eq!(talk(other.into()), None, "{other}");
         }
     }
 

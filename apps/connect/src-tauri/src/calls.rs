@@ -28,8 +28,6 @@ use crate::dto::{CallDevicesDto, DeviceKindDto};
 pub(crate) use computer::ComputerDevices;
 #[cfg(test)]
 pub(crate) use on_screen::ScreenDevices;
-#[cfg(target_os = "android")]
-pub(crate) use screen::Party;
 #[cfg(all(target_os = "android", debug_assertions))]
 pub(crate) use screen::trial::prepare as prepare_trials;
 #[cfg(test)]

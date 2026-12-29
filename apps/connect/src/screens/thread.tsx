@@ -15,7 +15,7 @@ import {
 } from '../conversation';
 import { dayTitle, isSameDay, messageTime, nowSeconds } from '../format';
 import { errorText, t } from '../i18n';
-import { useStore } from '../store';
+import { useStore, useValue } from '../store';
 import type { Talk } from '../talk';
 import { IconButton, Unread } from '../ui';
 import { CallRow } from './call';
@@ -56,6 +56,7 @@ interface ThreadProps {
 export function Thread(props: ThreadProps) {
   const { talk, name, isOnline, unread, at, canRead } = props;
   const store = useStore();
+  const isVisible = useValue((state) => state.isVisible);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [highlighted, setHighlighted] = useState<number | null>(null);
@@ -149,7 +150,7 @@ export function Thread(props: ThreadProps) {
   const markRead = () => {
     const last = lastReceived(current.current?.messages ?? []);
     const box = list.current;
-    if (!last || !box || current.current?.hasNewer || !canRead) return;
+    if (!last || !box || current.current?.hasNewer || !canRead || !store.state.isVisible) return;
     const isSeen = box.scrollHeight - box.clientHeight - box.scrollTop < AT_END;
     if (store.unreadIn(talk.key) > 0 && isSeen && document.hasFocus() && !document.hidden) {
       void talk.markRead(last.position).catch(() => {});
@@ -159,7 +160,7 @@ export function Thread(props: ThreadProps) {
     markRead();
     addEventListener('focus', markRead);
     return () => removeEventListener('focus', markRead);
-  }, [loaded, isAtEnd, unread, canRead]);
+  }, [loaded, isAtEnd, unread, canRead, isVisible]);
 
   const messages = loaded?.messages ?? [];
   const chosen = messages.find((message) => message.id === selected && !message.deleted && !message.hidden);

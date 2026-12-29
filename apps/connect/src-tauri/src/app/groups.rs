@@ -57,7 +57,7 @@ impl From<Role> for RoleDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct AuthorDto {
     id: String,
-    name: Option<String>,
+    pub(super) name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -85,27 +85,27 @@ pub(crate) struct MemberDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LastInGroupDto {
-    mine: bool,
-    author: AuthorDto,
-    text: String,
-    file_name: Option<String>,
-    deleted: bool,
-    hidden: bool,
+    pub(super) mine: bool,
+    pub(super) author: AuthorDto,
+    pub(super) text: String,
+    pub(super) file_name: Option<String>,
+    pub(super) deleted: bool,
+    pub(super) hidden: bool,
     at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GroupDto {
-    id: String,
-    name: Option<String>,
-    standing: StandingDto,
+    pub(super) id: String,
+    pub(super) name: Option<String>,
+    pub(super) standing: StandingDto,
     role: Option<RoleDto>,
     invited_by: Vec<AuthorDto>,
     /// Those who belong to it now.
     members: Vec<MemberDto>,
-    unread: u64,
-    last: Option<LastInGroupDto>,
+    pub(super) unread: u64,
+    pub(super) last: Option<LastInGroupDto>,
     added_at: u64,
 }
 
@@ -503,7 +503,9 @@ impl App {
 
     pub(crate) async fn mark_group_read(&self, group: &str, through: i64) -> Result<(), Code> {
         let (group, through) = (parse_group(group)?, Position::from_number(through));
-        Ok(self.messenger()?.mark_group_read(group, through).await?)
+        self.messenger()?.mark_group_read(group, through).await?;
+        self.may_have_news();
+        Ok(())
     }
 
     pub(crate) async fn request_group_file(

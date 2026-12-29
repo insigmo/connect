@@ -2,6 +2,30 @@
     <string name="app_name">Connect</string>
     <string name="share_invite">Отправить приглашение</string>
 
+    <!-- Notices -->
+    <string name="notice_channel_messages">Сообщения</string>
+    <string name="notice_channel_calls">Входящие звонки</string>
+    <string name="notice_channel_state">Состояние приложения</string>
+    <string name="notice_channel_connection">Связь в фоне</string>
+    <string name="notice_new_message">Новое сообщение</string>
+    <string name="notice_new_request">Новый запрос в контакты</string>
+    <string name="notice_new_invitation">Приглашение в группу</string>
+    <string name="notice_asks">Хочет добавить вас</string>
+    <string name="notice_invites">Вас приглашают в группу</string>
+    <string name="notice_file">Файл: %1$s</string>
+    <string name="notice_me">Вы</string>
+    <string name="notice_somebody">Без имени</string>
+    <plurals name="notice_unread">
+        <item quantity="one">%1$d новое сообщение</item>
+        <item quantity="few">%1$d новых сообщения</item>
+        <item quantity="many">%1$d новых сообщений</item>
+        <item quantity="other">%1$d новых сообщений</item>
+    </plurals>
+    <string name="notice_connected">На связи</string>
+    <string name="notice_connected_text">Сообщения и звонки приходят</string>
+    <string name="notice_asleep">Сообщения не приходят</string>
+    <string name="notice_asleep_text">Нажмите, чтобы Connect снова был на связи</string>
+
     <!-- The call screen -->
     <string name="call_channel">Текущий звонок</string>
     <string name="call_calling">Звоним…</string>

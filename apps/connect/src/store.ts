@@ -11,6 +11,7 @@ import type {
   Look,
   MessageRef,
   Network,
+  Notice,
   OutgoingMove,
   Overview,
   Person,
@@ -39,7 +40,7 @@ export type Page =
   | { kind: 'settings'; section: Section }
   | { kind: 'move' };
 
-export type Section = 'profile' | 'look' | 'files' | 'blocked' | 'backup' | 'about';
+export type Section = 'profile' | 'notices' | 'look' | 'files' | 'blocked' | 'backup' | 'about';
 
 /** What the user has begun to write to somebody. */
 export interface Composition {
@@ -62,6 +63,8 @@ export interface State {
   network: Network;
   /** What the browser says. It is reliable only when it says `false`. */
   hasNetwork: boolean;
+  /** A phone shows the app. The page itself takes the background for the foreground. */
+  isVisible: boolean;
   tab: Tab;
   /** What the user looks for among the conversations. */
   query: string;
@@ -114,6 +117,7 @@ export class Store {
     settings: null,
     network: 'connecting',
     hasNetwork: navigator.onLine,
+    isVisible: true,
     tab: 'people',
     query: '',
     pages: [],
@@ -201,7 +205,10 @@ export class Store {
       this.set({ arrival: await this.backend.arrival() });
     }
     this.set({ status });
-    if (status.phase === 'ready') await this.openInvite();
+    if (status.phase === 'ready') {
+      await this.openInvite();
+      await this.openTalk();
+    }
   }
 
   handle(event: AppEvent) {
@@ -256,6 +263,15 @@ export class Store {
         break;
       case 'arrival':
         this.set({ arrival: event.state });
+        break;
+      case 'visible':
+        this.set({ isVisible: event.on });
+        break;
+      case 'notice':
+        this.#showNotice(event.notice);
+        break;
+      case 'talkOpened':
+        void this.openTalk();
         break;
       case 'filesDropped': {
         const page = this.state.pages.at(-1);
@@ -405,6 +421,22 @@ export class Store {
     if (this.state.status.phase !== 'ready') return;
     const link = await this.backend.takeOpenedInvite().catch(() => null);
     if (link) this.open({ kind: 'add', link });
+  }
+
+  /** Opens the conversation whose notice the user has pressed. */
+  async openTalk() {
+    if (this.state.status.phase !== 'ready') return;
+    const talk = await this.backend.takeOpenedTalk().catch(() => null);
+    if (!talk) return;
+    this.set({ tab: 'people', query: '' });
+    const group = this.state.overview?.groups.find((entry) => groupKey(entry.id) === talk);
+    if (group) this.open({ kind: 'group', group: group.id });
+    else if (this.person(talk)) this.open({ kind: 'chat', contact: talk });
+  }
+
+  #showNotice(notice: Notice) {
+    const { title, text } = t.notices.show(notice);
+    void this.backend.showNotice(plain(title), plain(text)).catch(() => {});
   }
 
   composition(talk: string): Composition {

@@ -58,19 +58,14 @@ impl ScreenDevices {
 
     #[cfg(target_os = "android")]
     pub(crate) fn of_phone(phone: crate::phone::Phone) -> Self {
-        let asked = phone.clone();
         let support = move || {
             // If the phone does not answer, it still has a microphone.
-            let abilities = asked.video_abilities().unwrap_or_default();
+            let abilities = phone.video_abilities().unwrap_or_default();
             support_of(&abilities.codecs, abilities.lines, abilities.per_second)
         };
         Self::new(support, move |id, party| {
-            let phone = phone.clone();
-            tauri::async_runtime::spawn(async move {
-                if phone.show_call(id, &party).await.is_err() {
-                    eprintln!("the call screen did not open");
-                }
-            });
+            let Party { name, video } = party;
+            crate::errands::ask(crate::errands::Errand::Call { id, name, video });
         })
     }
 

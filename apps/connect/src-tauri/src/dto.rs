@@ -27,6 +27,7 @@ use crate::{
     app::{
         groups::GroupDto,
         moving::{ArrivalDto, MoveDto},
+        notice::{NoticeDto, NoticesDto},
     },
     error::{Code, Failure},
 };
@@ -194,6 +195,28 @@ pub(crate) enum AppEvent {
     Arrival {
         state: Option<ArrivalDto>,
     },
+    /// A phone shows the app or something else. Its page cannot tell by itself.
+    Visible {
+        on: bool,
+    },
+    /// Something new while nobody looks at the app.
+    Notice {
+        notice: NoticeDto,
+    },
+    /// The user has seen it, or it is no longer true.
+    NoticeGone {
+        talk: String,
+    },
+    /// Whether the app has to go on while nobody looks at it.
+    Background {
+        on: bool,
+    },
+    /// The user pressed a notice.
+    #[cfg_attr(
+        any(target_os = "windows", target_os = "linux"),
+        allow(dead_code, reason = "a notice there cannot be pressed yet")
+    )]
+    TalkOpened,
 }
 
 /// What calls can do on this device.
@@ -455,13 +478,29 @@ impl From<MessageStatus> for DeliveryDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LastMessageDto {
-    mine: bool,
-    text: String,
-    file_name: Option<String>,
-    deleted: bool,
+    pub(crate) mine: bool,
+    pub(crate) text: String,
+    pub(crate) file_name: Option<String>,
+    pub(crate) deleted: bool,
     delivery: DeliveryDto,
-    call: Option<CallRecordDto>,
+    pub(crate) call: Option<CallRecordDto>,
     at: u64,
+}
+
+#[cfg(test)]
+impl LastMessageDto {
+    /// A message of somebody else.
+    pub(crate) fn for_test(text: &str) -> Self {
+        Self {
+            mine: false,
+            text: text.into(),
+            file_name: None,
+            deleted: false,
+            delivery: DeliveryDto::Delivered,
+            call: None,
+            at: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -858,6 +897,7 @@ pub(crate) struct SettingsDto {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) download_limit: u64,
+    pub(crate) notices: NoticesDto,
     pub(crate) version: &'static str,
     pub(crate) public_relays: bool,
 }

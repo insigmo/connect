@@ -16,6 +16,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 
 /**
  * Keeps the app running during a call, also in the background. Android demands a
@@ -97,7 +99,7 @@ class CallService : Service() {
   companion object {
     private const val CHANNEL = "calls"
     private const val NOTIFICATION = 1
-    private const val HANG_UP = "dev.connect.messenger.HANG_UP"
+    internal const val HANG_UP = "dev.connect.messenger.HANG_UP"
 
     private var running: CallService? = null
 
@@ -112,6 +114,11 @@ class CallService : Service() {
         // The one before has ended, but its end may not have been noticed yet.
         engine?.ended = null
         engine = call
+        val isInFront = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        // Android opens no screen for an app in the background, but shows a notice.
+        call.moved = { stage ->
+          if (stage == Stage.INCOMING && !isInFront) Notices.ring(call.appContext, call) else Notices.stopRinging(call.appContext)
+        }
         call.ended = {
           if (engine === call) engine = null
           // Only the last start: Android ends the app if one is never answered. That
@@ -121,7 +128,7 @@ class CallService : Service() {
         call.start()
         refresh(context)
       }
-      context.startActivity(CallActivity.intent(context))
+      context.startActivity(CallActivity.intent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** Brings back the screen of a call that goes on. */

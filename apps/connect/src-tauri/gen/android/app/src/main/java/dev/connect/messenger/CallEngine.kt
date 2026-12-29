@@ -38,11 +38,13 @@ internal data class CallState(
  * draws.
  */
 internal class CallEngine(
-  private val context: Context,
+  context: Context,
   val id: Long,
   val name: String,
   val isVideoCall: Boolean,
 ) {
+  val appContext: Context = context.applicationContext
+  private val context = appContext
   private val main = Handler(Looper.getMainLooper())
   private val events = Thread(::listen, "call-events")
   private val camera = CameraFeed(context, id) { main.post { cameraFailed() } }
@@ -65,6 +67,8 @@ internal class CallEngine(
 
   /** Called after every change of [state]. */
   var watcher: (() -> Unit)? = null
+  /** Called for every new stage. */
+  var moved: ((Stage) -> Unit)? = null
   /** Called once, when the call is over. */
   var ended: (() -> Unit)? = null
 
@@ -219,7 +223,9 @@ internal class CallEngine(
 
   private fun setStage(stage: Stage) {
     if (isClosed) return
+    val isNew = stage != state.stage
     change { copy(stage = stage) }
+    if (isNew) moved?.invoke(stage)
     if (stage.isOver) close()
   }
 

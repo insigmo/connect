@@ -21,13 +21,13 @@ use jni::{
     sys::{jboolean, jint},
 };
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, async_runtime};
+use tauri::async_runtime;
 
 use super::{
-    Action, Actions, CALLS, Call, CallEnd, CallPhase, CallScreen, Duration, Handle, Party, Slot,
+    Action, Actions, CALLS, Call, CallEnd, CallPhase, CallScreen, Duration, Handle, Slot,
     VideoCodec, View, lock, probe::Way,
 };
-use crate::phone::Phone;
+use crate::errands::{Errand, ask};
 
 /// Both sides use the same one.
 const CALL: u16 = 1;
@@ -36,7 +36,6 @@ const RELAY_PATIENCE: Duration = Duration::from_secs(10);
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 struct Setting {
-    phone: Phone,
     relays: Relays,
 }
 
@@ -53,9 +52,8 @@ static TRIAL: Mutex<Trial> = Mutex::new(Trial {
 });
 
 /// Has to be called once before the first trial.
-pub(crate) fn prepare(handle: &AppHandle, relays: Relays) {
-    let phone = handle.state::<Phone>().inner().clone();
-    let _ = SETTING.set(Setting { phone, relays });
+pub(crate) fn prepare(relays: Relays) {
+    let _ = SETTING.set(Setting { relays });
 }
 
 async fn run(video: bool, incoming: bool, codec: VideoCodec) -> Result<(), Error> {
@@ -68,18 +66,17 @@ async fn run(video: bool, incoming: bool, codec: VideoCodec) -> Result<(), Error
     }
     lock(&TRIAL).ticket = Some(endpoint.address().to_string());
 
-    let party = Party {
-        name: "Тимур".into(),
-        video,
-    };
     let phase = if incoming {
         CallPhase::Incoming
     } else {
         CallPhase::Calling
     };
     let (screen, mut actions) = CallScreen::new(Handle::current(), view(phase));
-    let shown = setting.phone.show_call(screen.id, &party).await;
-    shown.map_err(|_| "the screen did not open")?;
+    ask(Errand::Call {
+        id: screen.id,
+        name: "Тимур".into(),
+        video,
+    });
     let end = talk(&endpoint, &screen, &mut actions, incoming, codec).await;
     screen.set_view(view(CallPhase::Ended(end)));
     // The end of the call needs a moment to reach the peer.

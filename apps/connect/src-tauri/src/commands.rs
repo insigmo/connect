@@ -6,6 +6,7 @@
 pub(crate) mod backup;
 pub(crate) mod groups;
 pub(crate) mod moving;
+pub(crate) mod notice;
 
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
@@ -75,6 +76,11 @@ macro_rules! handler {
             crate::commands::set_name,
             crate::commands::set_download_limit,
             crate::commands::set_theme,
+            crate::commands::notice::set_notices,
+            crate::commands::notice::take_opened_talk,
+            crate::commands::notice::notice_access,
+            crate::commands::notice::ask_notice_access,
+            crate::commands::notice::show_notice,
             crate::commands::open_link,
             crate::commands::share_text,
             crate::commands::calls,

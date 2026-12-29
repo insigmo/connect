@@ -24,3 +24,6 @@
 -keepclasseswithmembers class dev.connect.messenger.CallCore {
     native <methods>;
 }
+-keepclasseswithmembers class dev.connect.messenger.AppCore {
+    native <methods>;
+}

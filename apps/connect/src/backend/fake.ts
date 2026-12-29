@@ -233,7 +233,7 @@ const groupChanged = (group: string) => emit({ type: 'group', group });
 const settings: Settings = {
   id: id('7'),
   name: 'Ира',
-  downloadLimit: 100 * 1024 * 1024,
+  downloadLimit: 100 * 1024 * 1024, notices: 'full',
   version: '0.1.0',
   publicRelays: true,
 };
@@ -742,6 +742,11 @@ export const backend: Backend = {
     settings.downloadLimit = bytes;
   },
   setTheme: async () => {},
+  setNotices: async () => {},
+  noticeAccess: async () => ({ allowed: true, awake: !matchMedia('(max-width: 819px)').matches }),
+  askNoticeAccess: async () => {},
+  showNotice: async () => {},
+  takeOpenedTalk: async () => null,
   isPhone: () => matchMedia('(max-width: 819px)').matches,
   shareText: async () => {},
   openLink: async () => {},

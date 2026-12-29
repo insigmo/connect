@@ -1,7 +1,7 @@
 // Runs the app on a phone and on this computer, with new profiles, and does what
 // two people would do, calls included. The computer only imitates camera and sound.
 //
-//   npm run e2e:phone -- --serial <serial of adb> [--clear] [--loopback]
+//   npm run e2e:phone -- --serial <serial of adb> [--clear] [--loopback] [--notices]
 //
 // Windows only, like two-profiles.mjs, and it needs the same programs. The phone
 // must be unlocked and have a development build of the app. The run uses the
@@ -15,7 +15,8 @@
 // - At the end the app has no profile and no test settings, and is still installed.
 //
 // Both sides use a relay on this computer, which the phone reaches through
-// `adb reverse`. `--loopback` keeps the computer from connecting directly.
+// `adb reverse`. `--loopback` keeps the computer from connecting directly. `--notices`
+// only looks at what the phone tells while the app is not on its screen.
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,7 @@ import { parseArgs } from 'node:util';
 import { callScreen, Computer, config, fail, LIMIT, Person, sleep, startRelay, stopAll, until } from './people.mjs';
 
 const { values: options } = parseArgs({
-  options: { serial: { type: 'string' }, clear: { type: 'boolean' }, loopback: { type: 'boolean' } },
+  options: { serial: { type: 'string' }, clear: { type: 'boolean' }, loopback: { type: 'boolean' }, notices: { type: 'boolean' } },
 });
 if (!options.serial) fail('--serial is missing, see `adb devices`');
 
@@ -200,6 +201,92 @@ async function removeContact(person, name) {
   await person.page.getByRole('heading', { name: 'Здесь пока никого' }).waitFor();
 }
 
+/** Notices that are on the phone now, of our app only. */
+const notices = () =>
+  shell('dumpsys notification --noredact')
+    .split(/(?=NotificationRecord\()/)
+    .filter((part) => part.startsWith('NotificationRecord(') && part.slice(0, 200).includes(`pkg=${app} `));
+const hasNotice = (...texts) => notices().some((part) => texts.every((text) => part.includes(text)));
+
+/** What the phone tells while the app is not on its screen. */
+async function away(phone, computer) {
+  const id = await phone.contactId(computer.name);
+  const pid = phone.pid();
+  const leave = async () => {
+    shell('input keyevent KEYCODE_HOME');
+    await until('the app in the background', () => !phone.isInFront());
+    await sleep(1000);
+  };
+  const wake = () => {
+    shell('input keyevent KEYCODE_WAKEUP');
+    shell('wm dismiss-keyguard');
+  };
+  const openNotice = () => shell(`am start -n ${app}/.MainActivity -a android.intent.action.VIEW -d connect://talk/${id}`);
+
+  await until('the service', () => hasNotice('channel=connection'));
+  await leave();
+  await computer.say('В кармане');
+  await until('a notice', () => hasNotice('channel=messages', computer.name, 'В кармане'));
+  step('a message arrives in the background and is shown');
+
+  shell('dumpsys battery unplug');
+  shell('input keyevent KEYCODE_SLEEP');
+  shell('dumpsys deviceidle force-idle deep');
+  try {
+    await computer.say('Во сне');
+    await until('a notice of the sleeping phone', () => hasNotice('channel=messages', 'Во сне'));
+  } finally {
+    shell('dumpsys deviceidle unforce');
+    shell('dumpsys battery reset');
+    wake();
+  }
+  step('a message arrives while Android sleeps deeply');
+
+  openNotice();
+  await until('the app in front', () => phone.isInFront());
+  await phone.message('Во сне').waitFor();
+  await until('no notice of what was read', () => !hasNotice('channel=messages'));
+  step('the notice opens its conversation and goes away');
+
+  await leave();
+  await phone.leave();
+  const [, task] = new RegExp(`ActivityRecord\\{[^}]*${app}/\\.MainActivity[^}]* t(\\d+)`).exec(shell('dumpsys activity activities')) ?? fail('no task');
+  shell(`am stack remove ${task}`);
+  await sleep(2000);
+  if (phone.pid() !== pid) fail('the app ended with its window');
+  await computer.say('Окна уже нет');
+  await until('a notice without a window', () => hasNotice('channel=messages', 'Окна уже нет'));
+  openNotice();
+  await until('the app in front', () => phone.isInFront());
+  await phone.look();
+  await phone.message('Окна уже нет').waitFor();
+  if (phone.pid() !== pid) fail('the app was started again');
+  step('removed from the recent apps it goes on, and gets a new window');
+
+  await leave();
+  shell('input keyevent KEYCODE_SLEEP');
+  await sleep(1000);
+  await computer.button('Позвонить').click();
+  await until('a notice of the call', () => hasNotice('channel=incoming-calls', computer.name));
+  await until('the call screen of a sleeping phone', isOnCallScreen);
+  press('answer');
+  await stage('Active');
+  await until('the end of the ringing', () => !hasNotice('channel=incoming-calls'));
+  press('end');
+  await computer.button('Закрыть').click();
+  await until('the closed call screen', () => !isOnCallScreen());
+  step('a call wakes the screen, rings, and is answered');
+
+  wake();
+  await phone.leave();
+  asApp(`kill -9 ${pid}`);
+  await until('the hint that the app sleeps', () => hasNotice('channel=state'));
+  step('after Android has ended the app, it says that nothing arrives');
+  await phone.start();
+  await until('no hint', () => !hasNotice('channel=state') && hasNotice('channel=connection'));
+  await phone.chat(computer.name);
+}
+
 async function run() {
   // Behind the lock the page has no size. Only the owner unlocks it.
   const isLocked = () => shell("dumpsys window | grep -c 'isKeyguardShowing=true' || true").trim() !== '0';
@@ -252,6 +339,13 @@ async function run() {
     await computer.say('Привет с компьютера');
     await phone.message('Привет с компьютера').waitFor();
     step('messages both ways, delivered and read');
+
+    await away(phone, computer);
+    if (options.notices) {
+      await phone.leave();
+      await computer.close();
+      return;
+    }
 
     const id = await phone.contactId(computer.name);
     let path = null;

@@ -155,6 +155,7 @@ const screens = [
   }],
   ['me', 'people', tab('Настройки')],
   ['me-profile', 'people', section('Имя и отпечаток|Ваше имя')],
+  ['me-notices', 'people', section('Уведомления')],
   ['me-look', 'people', section('Оформление')],
   ['me-files', 'people', section('Загрузка файлов')],
   ['me-blocked', 'people', section('Заблокированные')],

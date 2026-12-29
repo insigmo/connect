@@ -59,7 +59,7 @@ export function callScreen(shell) {
     return data;
   };
   const report = () => JSON.parse(tell('report'));
-  const PERMISSIONS = ['CAMERA', 'RECORD_AUDIO'].map((name) => `android.permission.${name}`);
+  const PERMISSIONS = ['CAMERA', 'RECORD_AUDIO', 'POST_NOTIFICATIONS'].map((name) => `android.permission.${name}`);
   return {
     tell,
     report,

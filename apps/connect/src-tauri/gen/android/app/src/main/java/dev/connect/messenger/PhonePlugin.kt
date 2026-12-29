@@ -1,5 +1,6 @@
 package dev.connect.messenger
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
@@ -9,8 +10,10 @@ import android.net.Network
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.appcompat.app.AppCompatDelegate
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -52,13 +55,6 @@ class ThemeArgs {
   lateinit var look: String
   /** The heading of a conversation is on the screen. */
   var chat: Boolean = false
-}
-
-@InvokeArg
-class CallArgs {
-  var id: Long = 0
-  lateinit var name: String
-  var video: Boolean = false
 }
 
 @InvokeArg
@@ -153,7 +149,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   fun setTheme(invoke: Invoke) {
     val args = invoke.parseArgs(ThemeArgs::class.java)
     Look.keep(activity, args.look)
-    (activity as? MainActivity)?.showHeading(args.chat)
+    current?.showHeading(args.chat)
     AppCompatDelegate.setDefaultNightMode(
       when (args.theme) {
         "light" -> AppCompatDelegate.MODE_NIGHT_NO
@@ -164,18 +160,26 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
-  /** Shows a call that the Rust side has begun. */
   @Command
-  fun showCall(invoke: Invoke) {
-    val args = invoke.parseArgs(CallArgs::class.java)
-    main.post {
-      try {
-        CallService.open(activity, args.id, args.name, args.video)
-        invoke.resolve()
-      } catch (error: Exception) {
-        invoke.reject(error.javaClass.simpleName)
-      }
+  fun noticeAccess(invoke: Invoke) {
+    val power = activity.getSystemService(PowerManager::class.java)
+    invoke.resolve(JSObject().apply {
+      put("allowed", Notices.areAllowed(activity))
+      put("awake", power.isIgnoringBatteryOptimizations(activity.packageName))
+    })
+  }
+
+  /** `allowed` or `awake`: the page of the system where the user decides about it. */
+  @Command
+  @SuppressLint("BatteryLife")
+  fun askNoticeAccess(invoke: Invoke) {
+    val name = activity.packageName
+    val page = if (invoke.parseArgs(TextArgs::class.java).text == "awake") {
+      Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$name"))
+    } else {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, name)
     }
+    start(invoke, page)
   }
 
   /** What the camera and the chips of this phone can do with video. */
@@ -197,6 +201,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     val connectivity = activity.getSystemService(ConnectivityManager::class.java)
     networkWatch?.let { connectivity.unregisterNetworkCallback(it) }
     val tell = Runnable { channel.send(JSObject()) }
+    ConnectionService.lookAround = { main.post(tell) }
     val watch = object : ConnectivityManager.NetworkCallback() {
       override fun onAvailable(network: Network) = soon()
 
@@ -212,6 +217,10 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     networkWatch = watch
     invoke.resolve()
   }
+
+  /** The activity on the screen. The first one, which Tauri gave to this plugin, may be gone. */
+  private val current: MainActivity?
+    get() = MainActivity.current
 
   private val resolver: ContentResolver
     get() = activity.contentResolver
@@ -229,7 +238,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun start(invoke: Invoke, intent: Intent) {
     try {
-      activity.startActivity(intent)
+      (current ?: activity).startActivity(intent)
       invoke.resolve()
     } catch (error: Exception) {
       invoke.reject(error.javaClass.simpleName)

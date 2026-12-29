@@ -4,10 +4,11 @@
 pub(crate) mod backup;
 pub(crate) mod groups;
 pub(crate) mod moving;
+pub(crate) mod notice;
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -16,6 +17,7 @@ use connect_messenger::{CallState, Draft, Error, Event, Events, Messenger, call:
 use connect_net::{RelayState, Relays};
 use connect_store::{ContactState, MessageRef, Position, Store};
 use tokio::{
+    sync::Notify,
     task::{AbortHandle, spawn_blocking},
     time::{sleep, timeout},
 };
@@ -62,6 +64,7 @@ struct State {
     /// Kept so that the folder stays locked, and for creating the profile.
     folder: Option<Arc<Folder>>,
     opened_invite: Option<String>,
+    opened_talk: Option<String>,
     last_retry: Option<Instant>,
     /// The media that were given to the devices last. One call can have several in a
     /// row, if its connection broke before anything was heard.
@@ -83,6 +86,10 @@ pub(crate) struct App {
     state: Mutex<State>,
     /// Held while a profile is opened, created or closed.
     changing: tokio::sync::Mutex<()>,
+    /// Whether somebody can see the interface.
+    is_visible: AtomicBool,
+    /// Something has changed that may be news.
+    changed: Notify,
 }
 
 impl App {
@@ -101,6 +108,7 @@ impl App {
             running: None,
             folder: None,
             opened_invite: options.invite.take(),
+            opened_talk: None,
             last_retry: None,
             served: Weak::new(),
             backup: backup::Pending::default(),
@@ -115,6 +123,8 @@ impl App {
             paths: Paths::default(),
             state: Mutex::new(state),
             changing: tokio::sync::Mutex::new(()),
+            is_visible: AtomicBool::new(true),
+            changed: Notify::new(),
         })
     }
 
@@ -206,11 +216,13 @@ impl App {
         let events = self.clone().pass_on(messenger.clone(), events);
         let events = tokio::spawn(events).abort_handle();
         let relay = tokio::spawn(self.clone().watch_relay(messenger.clone())).abort_handle();
+        let news = tokio::spawn(self.clone().watch_news(messenger.clone())).abort_handle();
         self.state().running = Some(Running {
             messenger,
-            tasks: vec![events, relay],
+            tasks: vec![events, relay, news],
         });
         self.set_status(Status::Ready { locked });
+        self.tell_background().await;
         Ok(())
     }
 
@@ -231,6 +243,7 @@ impl App {
             for task in tasks {
                 task.abort();
             }
+            (self.report)(AppEvent::Background { on: false });
         }
     }
 
@@ -247,6 +260,16 @@ impl App {
     async fn pass_on(self: Arc<Self>, messenger: Messenger, mut events: Events) {
         let (mut move_pace, mut last_move) = (moving::Pace::default(), None);
         while let Some(event) = events.next().await {
+            if matches!(
+                event,
+                Event::ContactsChanged
+                    | Event::RequestsChanged
+                    | Event::ConversationChanged { .. }
+                    | Event::GroupsChanged
+                    | Event::GroupChanged { .. }
+            ) {
+                self.may_have_news();
+            }
             let id = |contact: ProfileId| contact.to_string();
             let event = match event {
                 Event::ContactsChanged => AppEvent::People,
@@ -304,6 +327,7 @@ impl App {
                 }
                 Event::Locked => {
                     self.set_status(Status::Ready { locked: true });
+                    self.tell_background().await;
                     continue;
                 }
                 Event::StorageFailed { reason } => {
@@ -620,6 +644,7 @@ impl App {
         self.messenger()?.mark_read(contact, through).await?;
         // The number of unread messages is part of the list of people.
         (self.report)(AppEvent::People);
+        self.may_have_news();
         Ok(())
     }
 
@@ -748,10 +773,12 @@ impl App {
         let messenger = self.messenger()?;
         let read = |store: &Store| Ok((store.setting(NAME)?, store.incoming_file_limit()?));
         let (name, download_limit) = messenger.read(read).await?;
+        let notices = self.notices().await?;
         Ok(SettingsDto {
             id: messenger.profile().to_string(),
             name: String::from_utf8(name.unwrap_or_default()).unwrap_or_default(),
             download_limit,
+            notices,
             version: env!("CARGO_PKG_VERSION"),
             public_relays: self.options.relays == Relays::PublicForDevelopment,
         })

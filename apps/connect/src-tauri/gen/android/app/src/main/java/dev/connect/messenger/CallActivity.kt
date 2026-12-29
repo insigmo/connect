@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Outline
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -61,6 +62,11 @@ class CallActivity : AppCompatActivity() {
     enableEdgeToEdge()
     setTheme(Look.of(this).style)
     super.onCreate(savedInstanceState)
+    // Only the call is above the lock, never the messages.
+    if (Build.VERSION.SDK_INT >= 27) {
+      setShowWhenLocked(true)
+      setTurnScreenOn(true)
+    }
     val call = CallService.engine
     this.call = call
     if (call == null) {
@@ -104,7 +110,19 @@ class CallActivity : AppCompatActivity() {
     if (BuildConfig.DEBUG) shown = this
     call.watcher = showing
     show()
-    if (savedInstanceState == null && call.state.stage != Stage.INCOMING) ask(call)
+    if (savedInstanceState != null) return
+    if (call.state.stage != Stage.INCOMING) ask(call) else answerIfAsked(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    answerIfAsked(intent)
+  }
+
+  /** The button of the notice was pressed. */
+  private fun answerIfAsked(intent: Intent) {
+    val call = call ?: return
+    if (intent.action == ANSWER && call.state.stage == Stage.INCOMING) answer(call)
   }
 
   override fun onStart() {
@@ -297,6 +315,8 @@ class CallActivity : AppCompatActivity() {
   private fun <T : View> find(id: Int): T = findViewById(id)
 
   companion object {
+    internal const val ANSWER = "dev.connect.messenger.ANSWER"
+
     /** For tests with a development build. */
     internal var shown: CallActivity? = null
       private set

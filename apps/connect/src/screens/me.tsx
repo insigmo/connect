@@ -65,6 +65,7 @@ export function MePage() {
           </button>
         </div>
         <div class="row-list">
+          {row('notices', 'bell', t.notices.kinds[settings.notices])}
           {row('look', 'look', `${t.me.looks[look]}, ${t.me.themes[theme].toLocaleLowerCase(t.locale)}`)}
           {row('files', 'download', limitText(settings.downloadLimit))}
           {row('blocked', 'block', blocked === 0 ? t.me.noBlocked : String(blocked))}

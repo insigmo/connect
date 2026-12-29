@@ -118,7 +118,7 @@ its private folder, one `NAME=value` per line. Only `adb shell run-as` can write
 which do not contain the code for it either.
 
 `npm run e2e:phone -- --serial <serial>` does what two people would do, on a phone and on this computer, calls included. It
-deletes the profile of the app on the phone; see the top of `e2e/phone.mjs`. The program for the computer needs the feature
+deletes the profile of the app on the phone; see the top of `e2e/phone.mjs`. `--notices` only looks at notifications. The program for the computer needs the feature
 `imitated-calls`, as for `e2e`.
 
 ### Calls
@@ -172,17 +172,17 @@ paths of one computer (`local.properties`) and keys for signing.
   question needs a text of its own in the interface.
 - **Back.** The button or gesture closes a dialog, then the page, then returns to the list of people, then leaves the app
   without ending it.
-- **In the background** only a call keeps the app running. Otherwise Android stops it soon, and messages arrive after the
-  return. During a call the sound goes on, but the camera rests until the call screen is back.
+- **In the background** `ConnectionService` keeps the app running unless the user has switched off notices. The Rust side
+  starts with the first activity of a process, so after the end of the process the app can only ask to be opened. An
+  activity that comes later gets a new page, see `errands.rs`. During a call the sound goes on, but the camera rests until the call screen is back.
 - **Video codecs** are those of the phone, reached through `MediaCodec`: H.265 only if a chip does it, otherwise H.264.
 - **Opus** comes with the app. Android has an encoder for it only since version 10, cannot change its bitrate during a call
   and has no way to conceal a lost frame.
 - **The picture is turned before it is encoded**, so the other side always gets it upright and needs no angle.
 - **The call screen is an activity of its own** above the web page, and the call lives in a service. The back button returns
-  to the page, where a bar leads back to the call. The notification of a call is not visible without a permission that we do
-  not ask for.
-- **An incoming call** opens its screen only while the app is in front, and without any sound of ringing. The rest needs push
-  messages and a full-screen notification.
+  to the page, where a bar leads back to the call. The permission for notifications is asked for once the profile is open.
+- **An incoming call** opens its screen at once while the app is in front, still without any sound. In the background a
+  notification rings, and Android opens the call screen by itself if the phone is locked.
 
 ## iPhone
 
