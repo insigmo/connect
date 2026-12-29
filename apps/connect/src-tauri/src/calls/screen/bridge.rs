@@ -27,7 +27,7 @@ use jni::{
     sys::{jboolean, jint, jlong},
 };
 
-use super::{Action, ScreenEvent, Slot, find, sound::FRAME};
+use super::{super::sound::FRAME, Action, ScreenEvent, Slot, find};
 
 /// The call is no longer on the screen.
 const GONE: jint = -1;

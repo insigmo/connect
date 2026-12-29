@@ -147,6 +147,7 @@ pub(crate) fn size(texture: &ID3D11Texture2D) -> (u32, u32) {
 
 /// A decoded picture in the memory of the chip.
 #[derive(Clone)]
+#[allow(clippy::struct_field_names, reason = "it is one")]
 pub struct Texture {
     pub(crate) graphics: Graphics,
     pub(crate) texture: ID3D11Texture2D,

@@ -57,14 +57,19 @@ npm run screens
 npm run e2e
 ```
 
-Calls need a camera, a microphone and codecs, which the app cannot use on any system yet. A program without them says so.
-To try everything around a call, build it with imitated devices, which a release refuses:
+Calls work on Android and Windows. On other systems the app cannot use camera and sound yet and says so. To try
+everything around a call without any device, build it with imitated ones, which a release refuses:
 
 ```
 cargo build -p connect-app --features tauri/custom-protocol,imitated-calls
 ```
 
 `e2e` needs such a program. Real devices are added in `src-tauri/src/calls.rs`.
+
+On Windows `test-devices` in place of `imitated-calls` puts a test picture and a tone in place of camera, microphone and
+loudspeaker, with the real codecs, network and video window. `npm run e2e:computer-call` lets two such programs call each
+other and compares pictures of their windows. Like the tests of the repository, it never opens a real device. The tests
+that do are marked `#[ignore = "opens the real …"]` in `crates/windows`.
 
 `screens` takes pictures of all screens with invented people and checks contrast, names and sizes. `e2e` runs two real apps
 with new profiles against a relay on this computer, on Windows only; see the top of `e2e/two-profiles.mjs`.
@@ -116,7 +121,8 @@ one of the steps; their names are in `e2e/phone-call.mjs`.
 |---|---|
 | Joins the messenger and the call screen | `src-tauri/src/calls/on_screen.rs` |
 | A call as the screen sees it | `src-tauri/src/calls/screen.rs` |
-| Opus, and which format a picture has | `sound.rs` and `picture.rs` in `src-tauri/src/calls/screen` |
+| Opus, and which format a picture has | `sound.rs` and `picture.rs` in `src-tauri/src/calls` |
+| Camera, sound and video on Windows | `src-tauri/src/calls/computer`, on top of `crates/windows` |
 | Functions that the Kotlin side calls | `src-tauri/src/calls/screen/bridge.rs`, `CallCore.kt` |
 | State of a call, its threads | `CallEngine.kt`, `CallService.kt` |
 | Camera, drawing, video encoder | `CameraFeed.kt`, `Painter.kt`, `VideoEncoder.kt` |

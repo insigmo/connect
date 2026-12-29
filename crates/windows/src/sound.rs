@@ -2,6 +2,11 @@
 //!
 //! Windows converts between this and what the device does.
 
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "Windows gives memory for whole samples of 16 bits"
+)]
+
 use std::{
     collections::VecDeque,
     slice,

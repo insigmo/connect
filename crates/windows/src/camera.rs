@@ -186,7 +186,7 @@ impl Camera {
     /// # Errors
     ///
     /// Afterwards the camera has to be opened again.
-    pub fn next(&mut self) -> Result<Shot, DeviceError> {
+    pub fn shoot(&mut self) -> Result<Shot, DeviceError> {
         const FAILED: u32 =
             (MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0).cast_unsigned();
         loop {
@@ -419,7 +419,7 @@ mod tests {
         let mut camera = Camera::open(None, 1080, 60).unwrap();
         let start = Instant::now();
         let ages: Vec<_> = (0..60)
-            .map(|_| camera.next().unwrap().captured.elapsed())
+            .map(|_| camera.shoot().unwrap().captured.elapsed())
             .collect();
         println!(
             "{camera:?}, 60 pictures in {:?}, last {:?} old",

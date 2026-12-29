@@ -389,21 +389,21 @@ impl Painter {
                 },
                 D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 },
             );
-            let context = &self.context;
-            context.VideoProcessorSetStreamColorSpace(&processor, 0, &raw const video);
-            context.VideoProcessorSetOutputColorSpace(&processor, &raw const screen);
-            context.VideoProcessorSetStreamFrameFormat(
+            let drawing = &self.context;
+            drawing.VideoProcessorSetStreamColorSpace(&processor, 0, &raw const video);
+            drawing.VideoProcessorSetOutputColorSpace(&processor, &raw const screen);
+            drawing.VideoProcessorSetStreamFrameFormat(
                 &processor,
                 0,
                 D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             );
             // Drivers like to make video "better", which costs time.
-            context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
+            drawing.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
             if which == 1
-                && let Ok(context) = context.cast::<ID3D11VideoContext1>()
+                && let Ok(mirror) = drawing.cast::<ID3D11VideoContext1>()
             {
                 // People know themselves from the mirror.
-                context.VideoProcessorSetStreamMirror(&processor, 0, true, true, false);
+                mirror.VideoProcessorSetStreamMirror(&processor, 0, true, true, false);
             }
             Ok(Converter {
                 from,

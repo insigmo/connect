@@ -3,7 +3,7 @@ name = "connect-windows"
 description = "Camera, video codecs, sound and the video window of a call on Windows"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.91"
+rust-version = "1.93"
 license.workspace = true
 publish.workspace = true
 
@@ -14,6 +14,8 @@ missing_docs = "warn"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+# References to keys and values are how the functions of Windows are written.
+borrow_as_ptr = "allow"
 
 [target.'cfg(windows)'.dependencies]
 thiserror = "2.0.24"

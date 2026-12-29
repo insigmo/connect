@@ -67,7 +67,7 @@ pub(super) trait Hardware: Send + Sync {
 
 impl Pictures for Camera {
     fn next(&mut self) -> Result<Shot, DeviceError> {
-        Camera::next(self)
+        Camera::shoot(self)
     }
 
     fn rate(&self) -> u32 {
@@ -139,6 +139,7 @@ impl Display for WindowDisplay {
 }
 
 /// The devices of this computer.
+#[cfg_attr(feature = "test-devices", allow(dead_code))]
 pub(super) struct Real {
     pub(super) area: Area,
 }

@@ -359,12 +359,14 @@ pub(crate) enum DeviceProblemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct DeviceNameDto {
     pub(crate) id: String,
     pub(crate) name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct CallDeviceDto {
     pub(crate) devices: Vec<DeviceNameDto>,
     /// Nothing while the system chooses.
@@ -374,6 +376,7 @@ pub(crate) struct CallDeviceDto {
 
 /// The devices for calls that the user can choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct CallDevicesDto {
     pub(crate) camera: CallDeviceDto,
     pub(crate) microphone: CallDeviceDto,

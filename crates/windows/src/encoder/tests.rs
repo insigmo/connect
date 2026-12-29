@@ -40,9 +40,9 @@ fn rate(encoder: &mut Encoder, at: &mut Instant, state: &mut u32) -> usize {
     let mut bytes = 0;
     for number in 0..60 {
         *at += Duration::from_secs(1) / 30;
-        let encoded = encoder.encode(&grain(number, state), *at, false).unwrap();
+        let results = encoder.encode(&grain(number, state), *at, false).unwrap();
         if number >= 30 {
-            bytes += encoded.iter().map(|one| one.data.len()).sum::<usize>();
+            bytes += results.iter().map(|one| one.data.len()).sum::<usize>();
         }
     }
     bytes * 8

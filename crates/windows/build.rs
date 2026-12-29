@@ -9,5 +9,7 @@ fn main() {
             println!("cargo::rustc-link-arg=/DELAYLOAD:{library}.dll");
         }
         println!("cargo::rustc-link-arg=delayimp.lib");
+        // Programs that never use them have nothing to load later.
+        println!("cargo::rustc-link-arg=/IGNORE:4199");
     }
 }

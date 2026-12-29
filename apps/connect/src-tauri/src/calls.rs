@@ -6,6 +6,7 @@
 //! make calls, and the interface tells the user.
 
 #[cfg(target_os = "windows")]
+#[cfg_attr(feature = "imitated-calls", allow(dead_code))]
 mod computer;
 #[cfg(any(test, target_os = "android"))]
 mod on_screen;

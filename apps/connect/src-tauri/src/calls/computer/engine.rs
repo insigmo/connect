@@ -15,7 +15,7 @@ use std::{
 
 use connect_messenger::call::{
     Call,
-    media::{AudioPlayout, Event, PushError, VideoTarget},
+    media::{Event, PushError, VideoTarget},
 };
 use connect_windows::{
     Codec, CodecError, Decoder, DeviceError, Encoder, Graphics, Image, Settings, camera::Shot,
@@ -348,8 +348,6 @@ fn play(shared: &Shared, _: &Handle) {
             Some(decoder) => decoder.play(&playout, samples),
             None => samples.fill(0),
         }
-        // While there is nothing to hear, there is no echo either.
-        playout != AudioPlayout::Idle
     };
     while !shared.is_over() {
         let chosen = shared.chosen(Kind::Speaker);
@@ -519,13 +517,13 @@ impl Film {
         };
         let (width, height) = (wanted.width as usize, wanted.height as usize);
         let keyframe = shared.keyframe.swap(false, Ordering::Relaxed);
-        let encoded = if (shot.picture.width(), shot.picture.height()) == (width, height) {
+        let results = if (shot.picture.width(), shot.picture.height()) == (width, height) {
             encoder.encode(&shot.picture, shot.captured, keyframe)?
         } else {
             let scaled = shot.picture.scaled(width, height);
             encoder.encode(&scaled, shot.captured, keyframe)?
         };
-        for picture in encoded {
+        for picture in results {
             let sent = (shared.call).send_video(picture.captured, picture.keyframe, &picture.data);
             if sent == Err(PushError::KeyframeNeeded) {
                 shared.keyframe.store(true, Ordering::Relaxed);
@@ -615,9 +613,7 @@ impl Screen {
                     images
                 })
             }
-            // A keyframe was asked for already.
-            (None, None) if !keyframe => return,
-            // Another keyframe would not help.
+            // A keyframe was asked for already, or this one has a format that nobody knows.
             (None, None) => return,
         };
         match result {
