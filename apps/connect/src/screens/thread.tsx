@@ -169,7 +169,7 @@ export function Thread(props: ThreadProps) {
       <div
         class="scroll"
         ref={list}
-        tabIndex={0}
+        tabIndex={store.scrollStop}
         role="log"
         aria-label={t.chat.log(name)}
         onScroll={() => {

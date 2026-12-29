@@ -7,12 +7,15 @@ export function stayAboveKeyboard(view: VisualViewport | null = window.visualVie
   if (!view) return;
   const root = document.documentElement;
   const fit = () => {
-    // Someone who magnifies the page also sees less of it.
-    const covered = view.scale === 1 ? Math.max(0, Math.round(window.innerHeight - view.height)) : 0;
+    // Someone who magnifies the page also sees less of it. `window.innerHeight`
+    // is of no use here: on an iPhone it gets smaller together with the view.
+    const covered = view.scale === 1 ? Math.max(0, Math.round(root.clientHeight - view.height)) : 0;
     root.style.setProperty('--covered', `${covered}px`);
     root.toggleAttribute('data-keyboard', covered > 0);
-    if (covered > 0 && view.offsetTop > 0) window.scrollTo(0, 0);
+    // Either the view or the whole page was moved, and `pageTop` knows of both.
+    if (covered > 0 && view.pageTop > 0) window.scrollTo(0, 0);
   };
   view.addEventListener('resize', fit);
   view.addEventListener('scroll', fit);
+  window.addEventListener('scroll', fit);
 }

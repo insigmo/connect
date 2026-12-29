@@ -163,9 +163,12 @@ paths of one computer (`local.properties`) and keys for signing.
 
 A development build for iOS 16.4 or later. Needs a Mac with Xcode and its component "iOS", Node 24 and Rust. A Mac with an
 Intel processor takes Xcode 26.6 in the variant "Universal", because Xcode 27 is only made for Apple silicon. The Command Line
-Tools alone are not enough: they have neither the SDK of iOS nor the simulator.
+Tools alone are not enough: they have neither the SDK of iOS nor the simulator. Xcode does not even build for a phone before
+its component is there, which needs no account:
 
-**Nobody has run the builds with Xcode yet**, only what is under "Without Xcode" below.
+```
+xcodebuild -downloadPlatform iOS -architectureVariant universal
+```
 
 In `apps/connect`, on the Mac:
 
@@ -218,6 +221,9 @@ signing off for the simulator: without a signature there is no Keychain.
 - **Backups.** The folder of the profile is marked as excluded at every start.
 - **Files.** The dialog of iOS copies a picked file for the app, which deletes the copy after the message is sent. A received
   file is offered in the system's sheet, from which the user saves it to Files or Photos or passes it on.
+  **To be looked at on a real iPhone:** in the simulator of iOS 26.5 on a slow Mac this sheet appears as a narrow column in a
+  corner, whatever way it is asked to be shown. It works there, and in the Photos app of Apple it looks right.
+- **Upright only.** On its side a phone has too little height for the list of people next to a conversation.
 - **Permissions.** The camera at the first scan, the local network at the first connection to someone in it, and adding to
   Photos when a picture is saved there.
 - **Keyboard.** iOS lays it over the page. `src/keyboard.ts` makes the page smaller by as much.
@@ -225,16 +231,13 @@ signing off for the simulator: without a signature there is no Keychain.
   back on the screen.
 - **Calls** are not possible yet, and the app says so.
 
-### Without Xcode
+### Rust tests in the simulator
 
-A Mac with only the Command Line Tools can run the Rust tests as a program for iOS, by the way of Mac Catalyst. The whole app
-was tried in this way on 26.12.2026. There is no Keychain in it, because that needs a signature of Apple.
+With a simulator running, on a Mac with an Intel processor:
 
 ```
-rustup target add aarch64-apple-ios-macabi
-cargo test --locked -p connect-core -p connect-store --target aarch64-apple-ios-macabi
+export CARGO_TARGET_X86_64_APPLE_IOS_RUNNER='xcrun simctl spawn booted' IPHONEOS_DEPLOYMENT_TARGET=16.4
+cargo test --locked -p connect-core -p connect-store --target x86_64-apple-ios
 ```
 
-On a Mac with an Intel processor the target is `x86_64-apple-ios-macabi`, and there the standard library of Rust 1.97 takes
-an old variant of `stat` and its relatives, so that every file seems to be empty. Real phones and simulators do not have that
-problem. An object file with functions of these names that call the variants ending in `$INODE64`, given to the linker, helps.
+On Apple silicon the target is `aarch64-apple-ios-sim`, and the variable has its name.

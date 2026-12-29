@@ -132,6 +132,14 @@ export class Store {
     this.backend = backend;
   }
 
+  /**
+   * The `tabIndex` of an area that arrow keys scroll. A phone needs none, and on
+   * an iPhone VoiceOver would take such an area for one thing without content.
+   */
+  get scrollStop(): 0 | undefined {
+    return this.backend.isPhone() ? undefined : 0;
+  }
+
   subscribe(subscriber: () => void) {
     this.#subscribers.add(subscriber);
     return () => void this.#subscribers.delete(subscriber);
