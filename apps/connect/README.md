@@ -75,6 +75,24 @@ that do are marked `#[ignore = "opens the real …"]` in `crates/windows`.
 contrast, names and sizes. `npm run screens -- <folder> iphone` takes those of one device. `e2e` runs two real apps
 with new profiles against a relay on this computer, on Windows only; see the top of `e2e/two-profiles.mjs`.
 
+## Releases
+
+Every push to `master` builds installers for Windows, macOS, Linux and Android and publishes them as a GitHub release,
+see `.github/workflows/release.yml`. The version is the major and minor number of `package.json` and the number of the
+run. The iPhone is left out, because installing on one needs an account of Apple.
+
+Set in the settings of the repository:
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `CONNECT_DEFAULT_RELAYS` | Variable | Relays of a release, the public development relays without it |
+| `ANDROID_KEYSTORE_BASE64` | Secret | Keystore that signs the APK, in Base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | Secret | Its password, which is that of the key too |
+| `ANDROID_KEY_ALIAS` | Secret | Name of the key in it |
+
+Without the three secrets every APK has a key of its own and does not install over another one. The key must never
+change once people have the app, so keep a copy of the keystore outside of GitHub.
+
 ## Android
 
 A development build for phones with a 64-bit ARM processor and Android 8 or later. Needs the SDK with the platform 36 and
