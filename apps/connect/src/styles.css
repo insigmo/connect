@@ -344,6 +344,8 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .start { height: 100%; overflow-y: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--bottom) env(safe-area-inset-left); }
 .hello { min-height: 100%; max-width: 440px; margin: 0 auto; display: flex; flex-direction: column; padding: 8px 20px 18px; gap: 16px; }
 .wire { margin: 0 -20px; height: 148px; flex: none; }
+/* Otherwise the keyboard covers the button. */
+:root[data-keyboard] .start .wire { display: none; }
 .wire svg { width: 100%; height: 100%; }
 .wire-line { fill: none; stroke: var(--accent); stroke-width: 7; stroke-linecap: round; }
 .wire-phone { fill: var(--ink); }

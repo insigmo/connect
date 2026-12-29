@@ -30,10 +30,9 @@ targets:
         UILaunchScreen:
           UIColorName: Background
         UIRequiredDeviceCapabilities: [arm64]
+        # On its side a phone has too little height for the list next to a conversation.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
         # An invite. The app asks before it does anything with it.
         CFBundleURLTypes:
           - CFBundleURLName: dev.connect.messenger

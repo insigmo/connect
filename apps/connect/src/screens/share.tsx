@@ -75,7 +75,7 @@ export function SharePage() {
       <div class="scroll">
         <div class="share">
           <WayTabs way={way} onChange={setWay} />
-          <div class="panel" role="tabpanel" id="way" aria-labelledby={`way-${way}`} tabIndex={0}>
+          <div class="panel" role="tabpanel" id="way" aria-labelledby={`way-${way}`} tabIndex={store.scrollStop}>
             {way === 'nfc' ? (
               <Nfc />
             ) : network === 'none' ? (
