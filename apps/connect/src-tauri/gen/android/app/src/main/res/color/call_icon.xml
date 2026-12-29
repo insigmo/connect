@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:color="@color/call_edge" android:state_enabled="false" />
-    <item android:color="@color/background" android:state_activated="true" />
-    <item android:color="@color/call_ink" />
+    <item android:color="?attr/callEdge" android:state_enabled="false" />
+    <item android:color="?attr/callBackground" android:state_activated="true" />
+    <item android:color="?attr/callInk" />
 </selector>

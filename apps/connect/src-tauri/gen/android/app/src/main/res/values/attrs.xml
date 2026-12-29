@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What differs between the looks on the call screen. -->
+    <attr name="callBackground" format="color" />
+    <attr name="callInk" format="color" />
+    <attr name="callMuted" format="color" />
+    <attr name="callRaised" format="color" />
+    <attr name="callQuiet" format="color" />
+    <attr name="callLine" format="color" />
+    <attr name="callEdge" format="color" />
+    <attr name="callAccent" format="color" />
+    <attr name="callContour" format="color" />
+    <attr name="callFace" format="color" />
+    <attr name="callOnFace" format="color" />
+    <attr name="callHangUp" format="color" />
+    <attr name="callContourWidth" format="dimension" />
+    <attr name="callCorner" format="dimension" />
+    <attr name="callFaceCorner" format="dimension" />
+</resources>

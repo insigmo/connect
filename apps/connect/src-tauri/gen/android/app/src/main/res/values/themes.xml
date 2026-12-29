@@ -1,6 +1,41 @@
 <resources>
     <style name="Theme.connect_app" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
+        <item name="callBackground">@color/call_background</item>
+        <item name="callInk">@color/call_ink</item>
+        <item name="callMuted">@color/call_muted</item>
+        <item name="callRaised">@color/call_raised</item>
+        <item name="callQuiet">@color/call_quiet</item>
+        <item name="callLine">@color/call_line</item>
+        <item name="callEdge">@color/call_edge</item>
+        <item name="callAccent">@color/call_accent</item>
+        <item name="callContour">@color/call_contour</item>
+        <item name="callFace">@color/call_face</item>
+        <item name="callOnFace">@color/call_on_face</item>
+        <item name="callHangUp">@color/call_hang_up</item>
+        <item name="callContourWidth">2dp</item>
+        <item name="callCorner">14dp</item>
+        <item name="callFaceCorner">42dp</item>
+    </style>
+
+    <!-- The other look that the user can choose, see `Look.kt`. -->
+    <style name="Theme.connect_app.Marshmallow">
+        <item name="android:windowBackground">@color/marshmallow_background</item>
+        <item name="callBackground">@color/marshmallow_call_background</item>
+        <item name="callInk">@color/marshmallow_call_ink</item>
+        <item name="callMuted">@color/marshmallow_call_muted</item>
+        <item name="callRaised">@color/marshmallow_call_raised</item>
+        <item name="callQuiet">@color/marshmallow_call_quiet</item>
+        <item name="callLine">@color/marshmallow_call_line</item>
+        <item name="callEdge">@color/marshmallow_call_edge</item>
+        <item name="callAccent">@color/marshmallow_call_accent</item>
+        <item name="callContour">@color/marshmallow_call_contour</item>
+        <item name="callFace">@color/marshmallow_call_face</item>
+        <item name="callOnFace">@color/marshmallow_call_on_face</item>
+        <item name="callHangUp">@color/marshmallow_call_hang_up</item>
+        <item name="callContourWidth">0dp</item>
+        <item name="callCorner">28dp</item>
+        <item name="callFaceCorner">80dp</item>
     </style>
 
     <!-- One of the four round buttons. Pressed ones have swapped colours. -->
@@ -13,9 +48,8 @@
         <item name="android:paddingVertical">10dp</item>
         <item name="android:paddingHorizontal">2dp</item>
         <item name="android:gravity">center</item>
-        <item name="android:background">@drawable/call_button</item>
+        <item name="android:background">@drawable/call_button_toggle</item>
         <item name="android:stateListAnimator">@null</item>
-        <item name="backgroundTint">@color/call_toggle</item>
         <item name="android:drawablePadding">4dp</item>
         <item name="android:textColor">@color/call_icon</item>
         <item name="android:textSize">12sp</item>
@@ -27,7 +61,6 @@
     <!-- Answers or ends a call. -->
     <style name="CallDecision" parent="">
         <item name="android:gravity">center</item>
-        <item name="android:background">@drawable/call_button</item>
         <item name="android:stateListAnimator">@null</item>
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textColor">@android:color/white</item>

@@ -5,7 +5,7 @@
     android:id="@+id/call_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/background"
+    android:background="?attr/callBackground"
     android:orientation="vertical">
 
     <FrameLayout
@@ -25,7 +25,7 @@
             android:id="@+id/call_no_peer"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/background">
+            android:background="?attr/callBackground">
 
             <TextView
                 android:id="@+id/call_note"
@@ -33,7 +33,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
                 android:layout_marginTop="120dp"
-                android:textColor="@color/call_muted"
+                android:textColor="?attr/callMuted"
                 android:textSize="15sp" />
 
             <TextView
@@ -45,7 +45,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
                 android:importantForAccessibility="no"
-                android:textColor="@color/call_ink"
+                android:textColor="?attr/callOnFace"
                 android:textSize="64sp"
                 tools:text="Т" />
         </FrameLayout>
@@ -74,7 +74,7 @@
                     android:ellipsize="end"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
-                    android:textColor="@color/call_ink"
+                    android:textColor="?attr/callInk"
                     android:textSize="20sp"
                     tools:text="Тимур" />
 
@@ -85,7 +85,7 @@
                     android:layout_marginStart="8dp"
                     android:fontFamily="sans-serif-medium"
                     android:fontFeatureSettings="tnum"
-                    android:textColor="@color/call_ink"
+                    android:textColor="?attr/callInk"
                     android:textSize="16sp"
                     tools:text="04:12" />
             </LinearLayout>
@@ -118,7 +118,7 @@
                         android:layout_height="wrap_content"
                         android:accessibilityLiveRegion="polite"
                         android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/call_ink"
+                        android:textColor="?attr/callInk"
                         android:textSize="15sp"
                         tools:text="@string/call_direct" />
 
@@ -126,7 +126,7 @@
                         android:id="@+id/call_details"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/call_muted"
+                        android:textColor="?attr/callMuted"
                         android:textSize="13sp"
                         tools:text="1080p, задержка 48 мс" />
                 </LinearLayout>
@@ -139,7 +139,7 @@
             android:layout_height="128dp"
             android:layout_gravity="end|bottom"
             android:layout_margin="12dp"
-            android:background="@color/background"
+            android:background="?attr/callBackground"
             android:padding="3dp">
 
             <TextureView
@@ -154,7 +154,7 @@
         android:id="@+id/call_controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/background"
+        android:background="?attr/callBackground"
         android:orientation="vertical"
         android:paddingHorizontal="10dp"
         android:paddingTop="14dp"
@@ -198,7 +198,7 @@
             android:layout_height="60dp"
             android:layout_marginHorizontal="4dp"
             android:layout_marginTop="10dp"
-            android:backgroundTint="@color/call_hang_up"
+            android:background="@drawable/call_button_end"
             android:text="@string/call_end" />
     </LinearLayout>
 
@@ -224,7 +224,7 @@
             android:layout_height="72dp"
             android:layout_marginHorizontal="5dp"
             android:layout_weight="1"
-            android:backgroundTint="@color/call_hang_up"
+            android:background="@drawable/call_button_end"
             android:text="@string/call_decline" />
 
         <androidx.appcompat.widget.AppCompatButton
@@ -234,7 +234,7 @@
             android:layout_height="72dp"
             android:layout_marginHorizontal="5dp"
             android:layout_weight="1"
-            android:backgroundTint="@color/call_answer"
+            android:background="@drawable/call_button_answer"
             android:text="@string/call_answer" />
         </LinearLayout>
 
@@ -245,8 +245,8 @@
             android:layout_height="60dp"
             android:layout_marginHorizontal="5dp"
             android:layout_marginTop="10dp"
-            android:backgroundTint="@color/call_raised"
+            android:background="@drawable/call_button_quiet"
             android:text="@string/call_answer_audio"
-            android:textColor="@color/call_ink" />
+            android:textColor="?attr/callInk" />
     </LinearLayout>
 </LinearLayout>

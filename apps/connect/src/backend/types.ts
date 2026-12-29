@@ -435,6 +435,9 @@ export type AppEvent =
 
 export type Theme = 'system' | 'light' | 'dark';
 
+/** Shapes and colours. Each look has a light and a dark theme. */
+export type Look = 'poster' | 'marshmallow';
+
 export interface Backend {
   listen(handler: (event: AppEvent) => void): Promise<void>;
   status(): Promise<Status>;
@@ -558,7 +561,7 @@ export interface Backend {
   settings(): Promise<Settings>;
   setName(name: string): Promise<void>;
   setDownloadLimit(bytes: number): Promise<void>;
-  setTheme(theme: Theme): Promise<void>;
+  setTheme(theme: Theme, look: Look): Promise<void>;
   /** Opens a web address in the browser. */
   openLink(url: string): Promise<void>;
   /** A phone can pass a text to another app, and it stops apps in the background. */

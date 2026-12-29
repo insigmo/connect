@@ -125,8 +125,8 @@ impl Phone {
     }
 
     /// Gives the bars of the system, its keyboard and its dialogs the theme of
-    /// the interface.
-    pub(crate) async fn set_theme(&self, theme: &str) -> Result<(), Code> {
+    /// the interface. The page is behind the bars, so the look needs nothing here.
+    pub(crate) async fn set_theme(&self, theme: &str, _look: &str) -> Result<(), Code> {
         let style = match theme {
             "light" => UIUserInterfaceStyle::Light,
             "dark" => UIUserInterfaceStyle::Dark,

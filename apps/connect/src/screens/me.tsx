@@ -1,4 +1,4 @@
-import type { Theme } from '../backend/types';
+import type { Look, Theme } from '../backend/types';
 import { fileSize, fingerprint, plain } from '../format';
 import { t } from '../i18n';
 import { useStore, useValue } from '../store';
@@ -17,6 +17,7 @@ export function MePage() {
   const { backend } = store;
   const settings = useValue((state) => state.settings);
   const theme = useValue((state) => state.theme);
+  const look = useValue((state) => state.look);
   const people = useValue((state) => state.overview?.people);
   const isLocked = useValue((state) => state.status.phase === 'ready' && state.status.locked);
   if (!settings) return null;
@@ -69,7 +70,18 @@ export function MePage() {
         </section>
 
         <section class="box">
-          <h2>{t.me.theme}</h2>
+          <h2>{t.me.look}</h2>
+          <div class="looks" role="group" aria-label={t.me.look}>
+            {(['poster', 'marshmallow'] as Look[]).map((value) => (
+              <button key={value} type="button" aria-pressed={value === look} onClick={() => store.setLook(value)}>
+                <span class={`sample ${value}`} aria-hidden="true">
+                  <i />
+                  <i />
+                </span>
+                {t.me.looks[value]}
+              </button>
+            ))}
+          </div>
           <Choice
             label={t.me.theme}
             value={theme}

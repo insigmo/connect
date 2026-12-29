@@ -59,6 +59,7 @@ class CallActivity : AppCompatActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
+    setTheme(Look.of(this).style)
     super.onCreate(savedInstanceState)
     val call = CallService.engine
     this.call = call

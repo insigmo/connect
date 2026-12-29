@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="oval">
-    <solid android:color="@color/call_raised" />
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="?attr/callFace" />
+    <stroke
+        android:width="?attr/callContourWidth"
+        android:color="?attr/callContour" />
+    <corners android:radius="?attr/callFaceCorner" />
 </shape>

@@ -1,10 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="background">#15171A</color>
-    <!-- As in styles.css. -->
-    <color name="call_ink">#F5F1E9</color>
-    <color name="call_muted">#B7B2A8</color>
-    <color name="call_raised">#2C3035</color>
-    <color name="call_line">#3A3F45</color>
-    <color name="call_edge">#8D897F</color>
+    <!-- As in styles.css. `background` and `bar` are seen behind the bars of the system. -->
+    <color name="background">#1A1E26</color>
+    <color name="bar">#39332A</color>
+    <color name="call_background">#1E2A35</color>
+    <color name="call_ink">#F3EEE1</color>
+    <color name="call_muted">#B9BBC0</color>
+    <color name="call_raised">#262C37</color>
+    <color name="call_quiet">#313947</color>
+    <color name="call_line">#3F4857</color>
+    <color name="call_edge">#8790A0</color>
+    <color name="call_accent">#E3BC5B</color>
+    <color name="call_contour">#6B768A</color>
+    <color name="call_face">#E5A9B0</color>
+    <color name="call_on_face">#232A3A</color>
+    <color name="call_hang_up">#B93A32</color>
+
+    <color name="marshmallow_background">#1C162C</color>
+    <color name="marshmallow_bar">#1C162C</color>
+    <color name="marshmallow_call_background">#1C162C</color>
+    <color name="marshmallow_call_ink">#F2EDFF</color>
+    <color name="marshmallow_call_muted">#BDB2DB</color>
+    <color name="marshmallow_call_raised">#2B2342</color>
+    <color name="marshmallow_call_quiet">#392F56</color>
+    <color name="marshmallow_call_line">#3F3460</color>
+    <color name="marshmallow_call_edge">#9589B8</color>
+    <color name="marshmallow_call_accent">#7A4FE0</color>
+    <color name="marshmallow_call_contour">#00000000</color>
+    <color name="marshmallow_call_face">#FFC2D4</color>
+    <color name="marshmallow_call_on_face">#33235C</color>
+    <color name="marshmallow_call_hang_up">#C62F58</color>
 </resources>

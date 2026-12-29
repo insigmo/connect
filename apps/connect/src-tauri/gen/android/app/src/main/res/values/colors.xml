@@ -1,15 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- `bg` of styles.css, seen behind the bars of the system. -->
-    <color name="background">#F7F5F1</color>
-    <color name="ic_launcher_background">#15171A</color>
-    <!-- As in styles.css. -->
-    <color name="call_ink">#15171A</color>
-    <color name="call_muted">#59554C</color>
-    <color name="call_raised">#ECE7DD</color>
-    <color name="call_line">#D8D2C5</color>
-    <color name="call_edge">#7A756A</color>
-    <color name="call_accent">#F2A33A</color>
+    <!-- As in styles.css. `background` and `bar` are seen behind the bars of the system. -->
+    <color name="background">#FAF5E9</color>
+    <color name="bar">#F6DFA0</color>
+    <color name="call_background">#CFE3EC</color>
+    <color name="call_ink">#232A3A</color>
+    <color name="call_muted">#555B68</color>
+    <color name="call_raised">#FFFFFF</color>
+    <color name="call_quiet">#EFE8D7</color>
+    <color name="call_line">#DDD5C3</color>
+    <color name="call_edge">#6D7280</color>
+    <color name="call_accent">#F0CA6B</color>
+    <color name="call_contour">#3A4356</color>
+    <color name="call_face">#E5A9B0</color>
+    <color name="call_on_face">#232A3A</color>
+    <color name="call_hang_up">#B93A32</color>
+
+    <color name="marshmallow_background">#F3EDFF</color>
+    <color name="marshmallow_bar">#F3EDFF</color>
+    <color name="marshmallow_call_background">#F3EDFF</color>
+    <color name="marshmallow_call_ink">#33235C</color>
+    <color name="marshmallow_call_muted">#65568C</color>
+    <color name="marshmallow_call_raised">#FFFFFF</color>
+    <color name="marshmallow_call_quiet">#E7DDFF</color>
+    <color name="marshmallow_call_line">#E1D6F7</color>
+    <color name="marshmallow_call_edge">#8575B0</color>
+    <color name="marshmallow_call_accent">#7A4FE0</color>
+    <color name="marshmallow_call_contour">#00000000</color>
+    <color name="marshmallow_call_face">#FFC2D4</color>
+    <color name="marshmallow_call_on_face">#33235C</color>
+    <color name="marshmallow_call_hang_up">#C62F58</color>
+
     <color name="call_answer">#1C7345</color>
-    <color name="call_hang_up">#C2301F</color>
+    <color name="ic_launcher_background">#15171A</color>
 </resources>

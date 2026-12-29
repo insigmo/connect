@@ -124,9 +124,18 @@ impl Phone {
             .map_err(|_| Code::BadLink)
     }
 
-    /// Gives the bars of the system the colours of the interface.
-    pub(crate) async fn set_theme(&self, theme: &str) -> Result<(), Code> {
-        self.tell("setTheme", theme).await
+    /// Gives the bars of the system and the call screen the colours of the
+    /// interface.
+    pub(crate) async fn set_theme(&self, theme: &str, look: &str) -> Result<(), Code> {
+        #[derive(Serialize)]
+        struct Colours<'a> {
+            theme: &'a str,
+            look: &'a str,
+        }
+        let done = self
+            .0
+            .run_mobile_plugin_async::<Option<Done>>("setTheme", Colours { theme, look });
+        done.await.map(drop).map_err(|_| Failure::Internal.into())
     }
 
     /// Shows the call with this number above everything else.

@@ -46,6 +46,13 @@ class TextArgs {
 }
 
 @InvokeArg
+class ThemeArgs {
+  /** `light`, `dark`, or anything else for the theme of the phone. */
+  lateinit var theme: String
+  lateinit var look: String
+}
+
+@InvokeArg
 class CallArgs {
   var id: Long = 0
   lateinit var name: String
@@ -140,12 +147,13 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     start(invoke, view)
   }
 
-  /** `light`, `dark`, or anything else for the theme of the phone. */
   @Command
   fun setTheme(invoke: Invoke) {
-    val args = invoke.parseArgs(TextArgs::class.java)
+    val args = invoke.parseArgs(ThemeArgs::class.java)
+    Look.keep(activity, args.look)
+    (activity as? MainActivity)?.showTheme()
     AppCompatDelegate.setDefaultNightMode(
-      when (args.text) {
+      when (args.theme) {
         "light" -> AppCompatDelegate.MODE_NIGHT_NO
         "dark" -> AppCompatDelegate.MODE_NIGHT_YES
         else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM

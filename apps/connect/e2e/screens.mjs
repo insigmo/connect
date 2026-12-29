@@ -1,6 +1,7 @@
-// Takes pictures of every screen with invented people, in both themes, as on an
-// Android phone, on an iPhone and in the window of a computer, and checks what a picture does not show: contrast,
-// names for screen readers, and that nothing is wider than the window.
+// Takes pictures of every screen with invented people, as on an Android phone, on an
+// iPhone and in the window of a computer, in both looks and themes, and checks what a
+// picture does not show: contrast, names for screen readers, and that nothing is
+// wider than the window.
 //
 //   npm run screens [-- <folder for the pictures> [android|iphone|wide]]
 //
@@ -189,27 +190,38 @@ const devices = {
 const problems = [];
 let count = 0;
 
+/** Android has all colours. The others have each look and each theme once. */
+const variants = {
+  android: [['poster', 'light'], ['poster', 'dark'], ['marshmallow', 'light'], ['marshmallow', 'dark']],
+  iphone: [['poster', 'light'], ['marshmallow', 'dark']],
+  wide: [['poster', 'dark'], ['marshmallow', 'light']],
+};
 const chosen = Object.keys(devices).filter((device) => !process.argv[3] || device === process.argv[3]);
 const jobs = chosen.flatMap((device) =>
-  ['light', 'dark'].flatMap((colorScheme) =>
-    screens.filter(([, , , only]) => !only || only === device).map((screen) => ({ device, colorScheme, screen })),
+  variants[device].flatMap(([look, colorScheme]) =>
+    screens
+      .filter(([, , , only]) => !only || only === device)
+      .map((screen) => ({ device, variant: { look, colorScheme }, screen })),
   ),
 );
 const planned = jobs.length;
 
 /** Pages of one context share what they have loaded, which saves most of the time. */
 const contexts = new Map();
-const contextOf = (device, colorScheme) => {
-  const key = device + colorScheme;
-  if (!contexts.has(key)) {
-    contexts.set(key, browser.newContext({ ...devices[device], colorScheme, reducedMotion: 'reduce', locale: 'ru' }));
-  }
+const contextOf = (device, { look, colorScheme }) => {
+  const key = [device, look, colorScheme].join();
+  const open = async () => {
+    const context = await browser.newContext({ ...devices[device], colorScheme, reducedMotion: 'reduce', locale: 'ru' });
+    await context.addInitScript((value) => localStorage.setItem('look', value), look);
+    return context;
+  };
+  if (!contexts.has(key)) contexts.set(key, open());
   return contexts.get(key);
 };
 
-async function take({ device, colorScheme, screen: [name, scene, go] }) {
-  const file = `${name}-${device}-${colorScheme}`;
-  const page = await (await contextOf(device, colorScheme)).newPage();
+async function take({ device, variant, screen: [name, scene, go] }) {
+  const file = `${name}-${device}-${variant.look}-${variant.colorScheme}`;
+  const page = await (await contextOf(device, variant)).newPage();
   page.on('pageerror', (error) => problems.push(`${file}: ${error.message}`));
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(`${file}: ${message.text()}`);

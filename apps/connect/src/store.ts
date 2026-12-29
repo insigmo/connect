@@ -8,6 +8,7 @@ import type {
   Backend,
   Call,
   Calls,
+  Look,
   MessageRef,
   Network,
   OutgoingMove,
@@ -68,6 +69,7 @@ export interface State {
   notices: { key: string; text: string }[];
   toast: Toast | null;
   theme: Theme;
+  look: Look;
   calls: Calls;
   /** It stays for a moment after its end, so that the user learns the reason. */
   call: Call | null;
@@ -86,11 +88,14 @@ export interface State {
 const END_SHOWN = 4000;
 
 const THEME_KEY = 'theme';
+const LOOK_KEY = 'look';
 
 function savedTheme(): Theme {
   const saved = localStorage.getItem(THEME_KEY);
   return saved === 'light' || saved === 'dark' ? saved : 'system';
 }
+
+const savedLook = (): Look => (localStorage.getItem(LOOK_KEY) === 'marshmallow' ? 'marshmallow' : 'poster');
 
 export const emptyComposition: Composition = { text: '', files: [], replyTo: null, editing: null };
 
@@ -110,6 +115,7 @@ export class Store {
     notices: [],
     toast: null,
     theme: savedTheme(),
+    look: savedLook(),
     calls: 'unavailable',
     call: null,
     isCallHidden: false,
@@ -453,11 +459,18 @@ export class Store {
     this.applyTheme();
   }
 
+  setLook(look: Look) {
+    localStorage.setItem(LOOK_KEY, look);
+    this.set({ look });
+    this.applyTheme();
+  }
+
   applyTheme() {
-    const { theme } = this.state;
+    const { theme, look } = this.state;
+    document.documentElement.dataset.look = look;
     if (theme === 'system') delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
-    void this.backend.setTheme(theme).catch(() => {});
+    void this.backend.setTheme(theme, look).catch(() => {});
   }
 }
 

@@ -6,14 +6,14 @@
     android:viewportHeight="28">
     <path
         android:pathData="M9,14h66"
-        android:strokeColor="@color/call_accent"
+        android:strokeColor="?attr/callAccent"
         android:strokeWidth="5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
         android:pathData="M1,14a8,8 0,1 0,16 0a8,8 0,1 0,-16 0z"
-        android:fillColor="@color/call_ink" />
+        android:fillColor="?attr/callInk" />
     <path
         android:pathData="M67,14a8,8 0,1 0,16 0a8,8 0,1 0,-16 0z"
-        android:fillColor="@color/call_ink" />
+        android:fillColor="?attr/callInk" />
 </vector>

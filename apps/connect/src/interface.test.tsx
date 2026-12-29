@@ -584,13 +584,25 @@ describe('the interface', () => {
     expect(place.textContent).toContain(t.start.title);
   });
 
+  it('begins with one look and remembers another', async () => {
+    const { backend, sent } = standIn({});
+    await show(backend);
+    expect(document.documentElement.dataset.look).toBe('poster');
+    await press(t.tabs.me);
+    await press(t.me.looks.marshmallow);
+    expect(document.documentElement.dataset.look).toBe('marshmallow');
+    expect(button(t.me.looks.marshmallow).getAttribute('aria-pressed')).toBe('true');
+    expect(sent('setTheme').at(-1)).toEqual(['system', 'marshmallow']);
+    expect(new Store(backend).state.look).toBe('marshmallow');
+  });
+
   it('remembers the theme', async () => {
     const { backend, sent } = standIn({});
     const store = await show(backend);
     await press(t.tabs.me);
     await press(t.me.themes.dark);
     expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(sent('setTheme').at(-1)).toEqual(['dark']);
+    expect(sent('setTheme').at(-1)).toEqual(['dark', 'poster']);
     expect(new Store(backend).state.theme).toBe('dark');
     await act(async () => store.setTheme('system'));
     expect(document.documentElement.dataset.theme).toBeUndefined();

@@ -2,6 +2,8 @@ package dev.connect.messenger
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -99,16 +101,23 @@ class MainActivity : TauriActivity() {
           WindowInsetsCompat.Type.ime()
       )
       view.setPadding(covered.left, covered.top, covered.right, covered.bottom)
+      showTheme()
       WindowInsetsCompat.CONSUMED
     }
   }
 
   private fun File.hasLine(line: String) = exists() && line in readLines()
 
-  private fun showTheme() {
+  /** The heading of the page goes on behind the clock, and the page itself everywhere else. */
+  fun showTheme() {
     val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     val isLight = night != Configuration.UI_MODE_NIGHT_YES
-    window.decorView.setBackgroundColor(ContextCompat.getColor(this, R.color.background))
+    val look = Look.of(this)
+    val page = ColorDrawable(ContextCompat.getColor(this, look.background))
+    val bar = ColorDrawable(ContextCompat.getColor(this, look.bar))
+    val top = findViewById<View>(android.R.id.content).paddingTop
+    // An `InsetDrawable` would also give the window a padding.
+    window.decorView.background = LayerDrawable(arrayOf(bar, page)).apply { setLayerInset(1, 0, top, 0, 0) }
     WindowCompat.getInsetsController(window, window.decorView).apply {
       isAppearanceLightStatusBars = isLight
       isAppearanceLightNavigationBars = isLight
