@@ -21,6 +21,7 @@ const icons = {
   down: 'm5 9.500 7 7 7-7',
   send: 'M12 20V5M5.500 11 12 4.500 18.500 11',
   attach: 'm19.500 11.500-7.600 7.600a4.800 4.800 0 0 1-6.800-6.800l8-8a3.300 3.300 0 0 1 4.700 4.700l-7.900 7.900a1.700 1.700 0 0 1-2.400-2.400l7-7',
+  move: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
   people: 'M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM2 20c0-8 14-8 14 0M16 4.500a4 4 0 0 1 0 7M18.500 14.500c2.500 1 3.500 3 3.500 5.500',
   me: 'M16.500 8a4.500 4.500 0 1 1-9 0 4.500 4.500 0 0 1 9 0zM4 21c0-9 16-9 16 0',
   qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2M20 14v6h-6v-1',
@@ -63,6 +64,15 @@ export const Face = ({ id, name }: { id: string; name: string }) => (
     {initial(name)}
   </div>
 );
+
+/** The number of new messages. */
+export const Unread = ({ count }: { count: number }) =>
+  count > 0 ? (
+    <span class="unread">
+      <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+      <span class="vh">{t.people.unread(count)}</span>
+    </span>
+  ) : null;
 
 /** A QR code. The text next to it has to say what to do with it. */
 export function QrPicture({ text, label }: { text: string; label: string }) {

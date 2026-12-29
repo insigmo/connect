@@ -381,7 +381,7 @@ export function CallsPage() {
           const name = plain(store.nameOf(contact));
           const isMissed = !message.mine && message.call?.outcome !== 'answered' && message.call?.outcome !== 'declined';
           return (
-            <li key={message.position} class="card small">
+            <li key={message.position} class="card">
               <Face id={contact} name={name} />
               <div class="body">
                 <h2>
@@ -393,14 +393,14 @@ export function CallsPage() {
                     <bdi>{name}</bdi>
                   </button>
                 </h2>
-                {message.call && <p class={isMissed ? 'last new' : 'last'}>{callText(message.call, message.mine)}</p>}
-                <p class="meta">
+                <span class="when">
                   <time title={dateAndTime(message.sentAt)}>{listTime(message.sentAt, nowSeconds())}</time>
-                </p>
+                </span>
+                {message.call && <p class={isMissed ? 'last missed' : 'last'}>{callText(message.call, message.mine)}</p>}
               </div>
               <button
                 type="button"
-                class="call off"
+                class="call go"
                 aria-label={t.people.callTo(name)}
                 title={t.people.callTo(name)}
                 onClick={() => void store.startCall(contact, false)}

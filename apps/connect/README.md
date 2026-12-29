@@ -71,7 +71,8 @@ loudspeaker, with the real codecs, network and video window. `npm run e2e:comput
 other and compares pictures of their windows. Like the tests of the repository, it never opens a real device. The tests
 that do are marked `#[ignore = "opens the real …"]` in `crates/windows`.
 
-`screens` takes pictures of all screens with invented people and checks contrast, names and sizes. `e2e` runs two real apps
+`screens` takes pictures of all screens with invented people, as on Android, on an iPhone and on a computer, and checks
+contrast, names and sizes. `npm run screens -- <folder> iphone` takes those of one device. `e2e` runs two real apps
 with new profiles against a relay on this computer, on Windows only; see the top of `e2e/two-profiles.mjs`.
 
 ## Android

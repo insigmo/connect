@@ -32,7 +32,7 @@ import androidx.core.view.isVisible
 /**
  * The call screen, above the web page of the app. It shows the state of the
  * [CallEngine] and passes on what the user presses. Its look follows
- * `docs/mockups/index.html`.
+ * `src/styles.css`.
  */
 class CallActivity : AppCompatActivity() {
   private val main = Handler(Looper.getMainLooper())

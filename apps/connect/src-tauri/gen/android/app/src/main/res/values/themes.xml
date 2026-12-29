@@ -14,6 +14,7 @@
         <item name="android:paddingHorizontal">2dp</item>
         <item name="android:gravity">center</item>
         <item name="android:background">@drawable/call_button</item>
+        <item name="android:stateListAnimator">@null</item>
         <item name="backgroundTint">@color/call_toggle</item>
         <item name="android:drawablePadding">4dp</item>
         <item name="android:textColor">@color/call_icon</item>
@@ -27,6 +28,7 @@
     <style name="CallDecision" parent="">
         <item name="android:gravity">center</item>
         <item name="android:background">@drawable/call_button</item>
+        <item name="android:stateListAnimator">@null</item>
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textColor">@android:color/white</item>
         <item name="android:textSize">17sp</item>

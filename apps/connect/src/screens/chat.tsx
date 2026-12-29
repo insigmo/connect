@@ -62,6 +62,7 @@ function Head({ person }: { person: Person }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const name = plain(person.name);
   const canCall = useValue((state) => state.calls !== 'unavailable') && !person.blocked;
+  const call = canCall && person.online ? 'plain ready' : 'plain';
   useEffect(() => heading.current?.focus({ preventScroll: true }), [person.id]);
   return (
     <div class="chead">
@@ -81,16 +82,17 @@ function Head({ person }: { person: Person }) {
           {person.online ? t.people.online : t.people.offline}
         </p>
       </div>
-      <IconButton icon="search" label={t.chat.search} onClick={() => store.push({ kind: 'search', contact: person.id })} />
+      <IconButton icon="search" class="plain find" label={t.chat.search} onClick={() => store.push({ kind: 'search', contact: person.id })} />
       <IconButton
         icon="video"
+        class={call}
         label={t.chat.video}
         disabled={person.blocked}
         onClick={() => void store.startCall(person.id, true)}
       />
       <IconButton
         icon="phone"
-        class={canCall && person.online ? 'go' : 'off'}
+        class={call}
         label={t.chat.call}
         disabled={person.blocked}
         onClick={() => void store.startCall(person.id, false)}

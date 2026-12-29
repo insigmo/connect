@@ -27,6 +27,9 @@ const NEAR = 400;
 /** Closer to the end than this, new messages keep the end visible. */
 const AT_END = 60;
 
+/** Messages of one author within so many seconds stand together. */
+const TOGETHER = 300;
+
 /** What stays in place on the screen while messages are added around it. */
 type Anchor = { to: 'end' } | { to: 'message'; id: string; top: number } | { to: 'found'; position: number };
 
@@ -187,6 +190,7 @@ export function Thread(props: ThreadProps) {
               talk={talk}
               name={name}
               isOnline={isOnline}
+              isLast={index === messages.length - 1}
               isHighlighted={message.position === highlighted}
               onSelect={() => setSelected(message.id)}
               onQuote={(position) => void showMessage(position)}
@@ -228,10 +232,18 @@ interface RowProps {
   talk: Talk;
   name: string;
   isOnline: boolean;
+  isLast: boolean;
   isHighlighted: boolean;
   onSelect: () => void;
   onQuote: (position: number) => void;
 }
+
+const follows = (message: Message, previous: Message) =>
+  !previous.call &&
+  previous.reactions.length === 0 &&
+  previous.mine === message.mine &&
+  previous.author?.id === message.author?.id &&
+  message.storedAt - previous.storedAt < TOGETHER;
 
 const Row = ({ previous, ...rest }: RowProps) => {
   const { storedAt, sentAt, call, mine, id, position } = rest.message;
@@ -245,7 +257,7 @@ const Row = ({ previous, ...rest }: RowProps) => {
           <time>{messageTime(sentAt, storedAt)}</time>
         </p>
       ) : (
-        <MessageRow {...rest} />
+        <MessageRow {...rest} follows={!isNewDay && follows(rest.message, previous)} />
       )}
     </>
   );

@@ -23,16 +23,14 @@ const Problem = ({ problem, texts }: { problem: MoveProblem | null; texts: Recor
   </p>
 );
 
-/** What stands about a move in the section of the owner. */
-export function MoveBox() {
+/** Leads from the section of the owner to a move. */
+export function MoveButton() {
   const store = useStore();
   const move = useValue((state) => state.move);
-  const isLocked = useValue((state) => state.status.phase === 'ready' && state.status.locked);
-  if (isLocked) return <EraseBox />;
   const isGoing = move !== null && move.phase !== 'failed';
   return (
     <button type="button" class="row-button" onClick={() => store.open({ kind: 'move' })}>
-      <Icon name="send" />
+      <Icon name="move" />
       <span>
         <strong>{t.move.open}</strong>
         <small>{isGoing ? t.move.phases[move.phase] : t.move.openText}</small>
@@ -43,7 +41,7 @@ export function MoveBox() {
 }
 
 /** The profile is on another device. What is here is only a copy. */
-function EraseBox() {
+export function EraseBox() {
   const store = useStore();
   const [isAsking, setAsking] = useState(false);
   const [isBusy, setBusy] = useState(false);

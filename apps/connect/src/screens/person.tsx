@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { fingerprint, plain } from '../format';
 import { t } from '../i18n';
 import { useStore, useValue } from '../store';
-import { Confirm, Face, PageHead } from '../ui';
+import { Confirm, Face, Icon, PageHead } from '../ui';
 import { NAME_LENGTH } from './start';
 
 /** A name with a button to save it. */
@@ -29,9 +29,11 @@ export function NameField({ label, name, onSave }: { label: string; name: string
           onInput={(event) => setValue(event.currentTarget.value)}
         />
       </label>
-      <button type="submit" class="big quiet" disabled={!trimmed || trimmed === name}>
-        {t.common.save}
-      </button>
+      {value !== name && (
+        <button type="submit" class="big go" disabled={!trimmed || trimmed === name}>
+          {t.common.save}
+        </button>
+      )}
     </form>
   );
 }
@@ -65,6 +67,20 @@ export function PersonPage({ contact }: { contact: string }) {
               </h2>
               <p class={person.online ? 'meta on' : 'meta'}>{person.online ? t.people.online : t.people.offline}</p>
             </div>
+          </div>
+          <div class="quick">
+            <button type="button" disabled={person.blocked} onClick={() => void store.startCall(contact, false)}>
+              <Icon name="phone" />
+              {t.chat.call}
+            </button>
+            <button type="button" disabled={person.blocked} onClick={() => void store.startCall(contact, true)}>
+              <Icon name="video" />
+              {t.chat.video}
+            </button>
+            <button type="button" onClick={() => store.push({ kind: 'search', contact })}>
+              <Icon name="search" />
+              {t.person.search}
+            </button>
           </div>
           <NameField label={t.person.name} name={person.name} onSave={rename} />
           <section class="box">

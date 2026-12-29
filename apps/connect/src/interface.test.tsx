@@ -140,7 +140,8 @@ describe('the interface', () => {
   it('calls and says why it did not work', async () => {
     const { backend, sent, emit } = standIn({ people: [person] });
     await show(backend);
-    await press(t.people.videoTo('Марина'));
+    await press('Марина');
+    await press(t.chat.video);
     expect(sent('startCall')).toEqual([[person.id, true]]);
     const outgoing: Call = { ...call, outgoing: true, phase: 'calling' };
     await emit({ type: 'call', call: outgoing });
@@ -241,7 +242,8 @@ describe('the interface', () => {
   it('leaves the call to the screen of a phone and leads back to it', async () => {
     const { backend, sent, emit } = standIn({ people: [person] }, [], { calls: async () => 'native' });
     await show(backend);
-    await press(t.people.videoTo('Марина'));
+    await press('Марина');
+    await press(t.chat.video);
     expect(sent('startCall')).toEqual([[person.id, true]]);
     await emit({ type: 'call', call: { ...call, phase: 'active', answeredAt: Math.floor(Date.now() / 1000) } });
     expect(document.querySelector('.call-screen')).toBeNull();

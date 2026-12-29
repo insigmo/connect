@@ -5,7 +5,7 @@ import { dateAndTime, fingerprint, listTime, nowSeconds, plain } from '../format
 import { useStore, useValue } from '../store';
 import { callText } from './call';
 import { GroupCard, InvitationDialog, InvitationRow } from './groups';
-import { DeliveryMark, Dialog, Face, Icon, IconButton, Name } from '../ui';
+import { DeliveryMark, Dialog, Face, Icon, IconButton, Name, Unread } from '../ui';
 
 /** Whoever wrote or was added last comes first. Blocked people are in the settings. */
 export const inOrder = (people: Person[]) =>
@@ -47,7 +47,7 @@ export function PeoplePage() {
         <h1>{t.people.title}</h1>
         <IconButton icon="search" label={t.people.search} onClick={() => store.open({ kind: 'search', contact: null })} />
         <IconButton icon="people" label={t.group.create} onClick={() => store.open({ kind: 'newGroup' })} />
-        <IconButton icon="plus" class="" label={t.people.add} onClick={() => store.open({ kind: 'share' })} />
+        <IconButton icon="plus" class="add" label={t.people.add} onClick={() => store.open({ kind: 'share' })} />
       </div>
       {isEmpty ? (
         <div class="empty">
@@ -70,11 +70,11 @@ export function PeoplePage() {
           {invitations.map((group) => (
             <InvitationRow key={group.id} group={group} onOpen={() => setOpened(group.id)} />
           ))}
-          {together(people, groups).map((entry, index) =>
+          {together(people, groups).map((entry) =>
             'members' in entry ? (
               <GroupCard key={entry.id} group={entry} />
             ) : (
-              <Card key={entry.id} person={entry} isLead={index === 0} />
+              <Card key={entry.id} person={entry} />
             ),
           )}
           {requests.filter((entry) => entry.approved).map((entry) => (
@@ -92,17 +92,18 @@ export function PeoplePage() {
   );
 }
 
-function Card({ person, isLead }: { person: Person; isLead: boolean }) {
+function Card({ person }: { person: Person }) {
   const store = useStore();
   const isOpen = useValue((state) => state.pages[0]?.kind === 'chat' && state.pages[0].contact === person.id);
   const { id, last, unread, online } = person;
   const name = plain(person.name);
   const canCall = useValue((state) => state.calls !== 'unavailable');
-  const isReady = online && canCall;
-  const call = (video: boolean) => () => void store.startCall(id, video);
   return (
-    <li class={`card${isLead ? ' lead' : ''}${isOpen ? ' open' : ''}`}>
-      <Face id={id} name={name} />
+    <li class={isOpen ? 'card open' : 'card'}>
+      <div class="avatar">
+        <Face id={id} name={name} />
+        {online && <span class="dot" />}
+      </div>
       <div class="body">
         <h2>
           <button
@@ -113,61 +114,44 @@ function Card({ person, isLead }: { person: Person; isLead: boolean }) {
           >
             <bdi>{name}</bdi>
           </button>
-          {unread > 0 && (
-            <span class="unread">
-              <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>
-              <span class="vh">, {t.people.unread(unread)}</span>
-            </span>
-          )}
+          <span class="vh">{online ? t.people.online : t.people.offline}</span>
         </h2>
+        <When person={person} />
         <p class={unread > 0 ? 'last new' : 'last'}>{lastText(last)}</p>
-        <Meta person={person} />
+        <Unread count={unread} />
       </div>
-      {isLead ? (
-        <div class="acts">
-          <button type="button" class={isReady ? 'big go' : 'big off'} aria-label={t.people.callTo(name)} onClick={call(false)}>
-            <Icon name="phone" />
-            {t.people.call}
-          </button>
-          <button type="button" class="call quiet" aria-label={t.people.videoTo(name)} title={t.people.videoTo(name)} onClick={call(true)}>
-            <Icon name="video" />
-          </button>
-        </div>
-      ) : (
-        <button
-          type="button"
-          class={isReady ? 'call go' : 'call off'}
-          aria-label={t.people.callTo(name)}
-          title={t.people.callTo(name)}
-          onClick={call(false)}
-        >
-          <Icon name="phone" />
-        </button>
-      )}
+      <button
+        type="button"
+        class={online && canCall ? 'call go' : 'call'}
+        aria-label={t.people.callTo(name)}
+        title={t.people.callTo(name)}
+        onClick={() => void store.startCall(id, false)}
+      >
+        <Icon name="phone" />
+      </button>
     </li>
   );
 }
 
-/** Whether the last message still waits, otherwise whether the person is there. */
-function Meta({ person: { last, online } }: { person: Person }) {
+/** The time of the last message, and whether it still waits. */
+function When({ person: { last, online } }: { person: Person }) {
   const isWaiting = last?.mine && !last.deleted && last.delivery === 'waiting';
+  const state = online ? t.people.sending : t.people.waits;
   return (
-    <p class="meta">
-      {isWaiting ? (
-        <>
+    <span class="when">
+      {isWaiting && (
+        <span title={state}>
           <DeliveryMark delivery="waiting" />
-          {online ? t.people.sending : t.people.waits}
-        </>
-      ) : (
-        <span class={online ? 'on' : ''}>{online ? t.people.online : t.people.offline}</span>
+          <span class="vh">{state}</span>
+        </span>
       )}
-      {last && !isWaiting && <time>{listTime(last.at, nowSeconds())}</time>}
-    </p>
+      {last && <time>{listTime(last.at, nowSeconds())}</time>}
+    </span>
   );
 }
 
 const RequestRow = ({ request, onOpen }: { request: ContactRequest; onOpen: () => void }) => (
-  <li>
+  <li class="asked">
     <button type="button" class={request.approved ? 'req' : 'req new'} onClick={onOpen}>
       <span>
         <strong>
@@ -183,7 +167,7 @@ const RequestRow = ({ request, onOpen }: { request: ContactRequest; onOpen: () =
 const followedText = { asking: t.people.asking, refused: t.people.refused, unknownRelay: t.people.unknownServer };
 
 const FollowedRow = ({ followed, onOpen }: { followed: Followed; onOpen: () => void }) => (
-  <li>
+  <li class="asked">
     <button type="button" class="req" onClick={onOpen}>
       <span>
         <strong>

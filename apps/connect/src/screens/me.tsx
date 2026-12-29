@@ -2,9 +2,9 @@ import type { Theme } from '../backend/types';
 import { fileSize, fingerprint, plain } from '../format';
 import { t } from '../i18n';
 import { useStore, useValue } from '../store';
-import { Choice, Icon } from '../ui';
+import { Choice, Face, Icon } from '../ui';
 import { BackupBox } from './backup';
-import { MoveBox } from './move';
+import { EraseBox, MoveButton } from './move';
 import { NameField } from './person';
 
 const MIB = 1024 * 1024;
@@ -18,6 +18,7 @@ export function MePage() {
   const settings = useValue((state) => state.settings);
   const theme = useValue((state) => state.theme);
   const people = useValue((state) => state.overview?.people);
+  const isLocked = useValue((state) => state.status.phase === 'ready' && state.status.locked);
   if (!settings) return null;
   const blocked = (people ?? []).filter((person) => person.blocked);
   const limits = LIMITS.includes(settings.downloadLimit) ? LIMITS : [...LIMITS, settings.downloadLimit];
@@ -39,16 +40,26 @@ export function MePage() {
         <h1>{t.me.title}</h1>
       </div>
       <div class="pad">
-        <button type="button" class="row-button" onClick={() => store.open({ kind: 'share' })}>
-          <Icon name="qr" />
-          <span>
-            <strong>{t.me.share}</strong>
-            <small>{t.me.shareText}</small>
-          </span>
-          <Icon name="next" />
-        </button>
+        <div class="who large">
+          <Face id={settings.id} name={plain(settings.name)} />
+          <h2>
+            <bdi>{plain(settings.name)}</bdi>
+          </h2>
+        </div>
 
-        <MoveBox />
+        {isLocked && <EraseBox />}
+
+        <div class="row-list">
+          <button type="button" class="row-button" onClick={() => store.open({ kind: 'share' })}>
+            <Icon name="qr" />
+            <span>
+              <strong>{t.me.share}</strong>
+              <small>{t.me.shareText}</small>
+            </span>
+            <Icon name="next" />
+          </button>
+          {!isLocked && <MoveButton />}
+        </div>
 
         <BackupBox />
 

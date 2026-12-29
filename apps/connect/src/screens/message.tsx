@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import type { Message, MessageFile } from '../backend/types';
 import { fileSize, messageTime, plain } from '../format';
 import { t } from '../i18n';
+import { useHold } from '../hold';
 import { split } from '../links';
 import { emptyComposition, progressKey, useStore, useValue } from '../store';
 import { authorName, type Talk } from '../talk';
@@ -15,12 +16,17 @@ interface MessageRowProps {
   /** The other person. In a group every message names its author. */
   name: string;
   isOnline: boolean;
+  isLast: boolean;
+  /** Stands right below another message of the same author. */
+  follows: boolean;
   isHighlighted: boolean;
   onSelect: () => void;
   onQuote: (position: number) => void;
 }
 
-export function MessageRow({ message, talk, name, isOnline, isHighlighted, onSelect, onQuote }: MessageRowProps) {
+export function MessageRow(props: MessageRowProps) {
+  const { message, talk, name, isOnline, isLast, follows, isHighlighted, onSelect, onQuote } = props;
+  const hold = useHold(onSelect);
   const { mine, deleted, hidden, delivery, text, files, reactions, replyTo } = message;
   // Nobody else may be in the group yet.
   const isWaiting = mine && !deleted && delivery === 'waiting' && message.recipients !== 0;
@@ -37,12 +43,12 @@ export function MessageRow({ message, talk, name, isOnline, isHighlighted, onSel
       </div>
     );
   }
-  const classes = ['row', mine && 'me', isHighlighted && 'found'].filter(Boolean).join(' ');
+  const classes = ['row', mine && 'me', follows && 'follows', isHighlighted && 'found'].filter(Boolean).join(' ');
   return (
     <div class={classes} {...place} onContextMenu={(event) => openMenu(event, onSelect)}>
-      <div class={isWaiting ? 'm wait' : 'm'}>
+      <div class={isWaiting ? 'm wait' : 'm'} {...hold}>
         {talk.isGroup && !mine ? (
-          <p class="author">
+          <p class={follows ? 'author vh' : 'author'}>
             <bdi>{sender}</bdi>
           </p>
         ) : (
@@ -64,7 +70,7 @@ export function MessageRow({ message, talk, name, isOnline, isHighlighted, onSel
           <FileView key={file.hash} file={file} message={message} talk={talk} />
         ))}
         {text && <TextView text={text} />}
-        <Footer message={message} isWaiting={isWaiting} isOnline={isOnline} />
+        <Footer message={message} isWaiting={isWaiting} isOnline={isOnline} isLast={isLast} />
       </div>
       <IconButton icon="more" class="plain more" label={t.chat.actions} onClick={onSelect} />
       {reactions.length > 0 && (
@@ -102,10 +108,19 @@ export const quoteText = (quote: { state: string; text: string; fileName: string
   return plain(quote.text || (quote.fileName ? t.people.file(quote.fileName) : ''));
 };
 
-function Footer({ message, isWaiting, isOnline }: { message: Message; isWaiting: boolean; isOnline: boolean }) {
+interface FooterProps {
+  message: Message;
+  isWaiting: boolean;
+  isOnline: boolean;
+  isLast: boolean;
+}
+
+function Footer({ message, isWaiting, isOnline, isLast }: FooterProps) {
   const { mine, delivery, edited, sentAt, storedAt, received, recipients } = message;
   const inGroup = recipients ? t.group.received(received ?? 0, recipients) : t.group.nobodyYet;
   const state = recipients !== undefined ? inGroup : isWaiting ? (isOnline ? t.chat.sending : t.chat.waiting) : t.chat[delivery];
+  // The mark says the same. Words stand where somebody waits, and below the last message.
+  const hasWords = isLast || isWaiting || recipients !== undefined;
   return (
     <div class="st">
       {edited && <span>{t.chat.edited}</span>}
@@ -113,7 +128,7 @@ function Footer({ message, isWaiting, isOnline }: { message: Message; isWaiting:
       {mine && (
         <>
           <DeliveryMark delivery={delivery} />
-          <span>{state}</span>
+          <span class={hasWords ? undefined : 'vh'}>{state}</span>
         </>
       )}
     </div>

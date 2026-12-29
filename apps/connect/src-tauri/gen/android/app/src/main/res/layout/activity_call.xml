@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Follows the third screen of docs/mockups/index.html. -->
+<!-- Colours and shapes as in styles.css. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/call_root"
@@ -41,8 +41,7 @@
                 android:layout_width="160dp"
                 android:layout_height="160dp"
                 android:layout_gravity="center"
-                android:background="@drawable/call_card"
-                android:backgroundTint="@color/call_raised"
+                android:background="@drawable/call_face"
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
                 android:importantForAccessibility="no"

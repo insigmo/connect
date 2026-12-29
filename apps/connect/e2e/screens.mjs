@@ -1,12 +1,13 @@
-// Takes pictures of every screen with invented people, in both themes and in a
-// narrow and a wide window, and checks what a picture does not show: contrast,
+// Takes pictures of every screen with invented people, in both themes, as on an
+// Android phone, on an iPhone and in the window of a computer, and checks what a picture does not show: contrast,
 // names for screen readers, and that nothing is wider than the window.
 //
-//   npm run screens [-- <folder for the pictures>]
+//   npm run screens [-- <folder for the pictures> [android|iphone|wide]]
 //
 // It needs an installed Chrome, or another Chromium in CONNECT_BROWSER.
 
 import { mkdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
@@ -178,40 +179,61 @@ const screens = [
   }],
 ];
 
-const sizes = { narrow: { width: 375, height: 760 }, wide: { width: 1280, height: 800 } };
+// The width of small phones of both kinds.
+const phone = { viewport: { width: 375, height: 760 }, hasTouch: true, isMobile: true };
+const devices = {
+  android: { ...phone, userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36' },
+  iphone: { ...phone, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148' },
+  wide: { viewport: { width: 1280, height: 800 } },
+};
 const problems = [];
 let count = 0;
-let planned = 0;
 
-async function take(size, colorScheme) {
-  const context = await browser.newContext({ viewport: sizes[size], colorScheme, reducedMotion: 'reduce', locale: 'ru' });
-  const page = await context.newPage();
-  page.on('pageerror', (error) => problems.push(`${size}: ${error.message}`));
-  page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`${size}: ${message.text()}`);
-  });
-  for (const [name, scene, go, only] of screens) {
-    if (only && only !== size) continue;
-    planned += 1;
-    const file = `${name}-${size}-${colorScheme}`;
-    try {
-      await page.goto(`http://127.0.0.1:5199/?scene=${scene}`);
-      await page.locator('h1').first().waitFor();
-      await go?.(page);
-      await page.mouse.move(0, 0);
-      await page.screenshot({ path: `${folder}/${file}.png` });
-      problems.push(...(await page.evaluate(checkPage)).map((problem) => `${file}: ${problem}`));
-      count += 1;
-    } catch (error) {
-      problems.push(`${file}: ${error.message.split('\n')[0]}`);
-    }
+const chosen = Object.keys(devices).filter((device) => !process.argv[3] || device === process.argv[3]);
+const jobs = chosen.flatMap((device) =>
+  ['light', 'dark'].flatMap((colorScheme) =>
+    screens.filter(([, , , only]) => !only || only === device).map((screen) => ({ device, colorScheme, screen })),
+  ),
+);
+const planned = jobs.length;
+
+/** Pages of one context share what they have loaded, which saves most of the time. */
+const contexts = new Map();
+const contextOf = (device, colorScheme) => {
+  const key = device + colorScheme;
+  if (!contexts.has(key)) {
+    contexts.set(key, browser.newContext({ ...devices[device], colorScheme, reducedMotion: 'reduce', locale: 'ru' }));
   }
-  await context.close();
+  return contexts.get(key);
+};
+
+async function take({ device, colorScheme, screen: [name, scene, go] }) {
+  const file = `${name}-${device}-${colorScheme}`;
+  const page = await (await contextOf(device, colorScheme)).newPage();
+  page.on('pageerror', (error) => problems.push(`${file}: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(`${file}: ${message.text()}`);
+  });
+  try {
+    await page.goto(`http://127.0.0.1:5199/?scene=${scene}`);
+    await page.locator('h1').first().waitFor();
+    await go?.(page);
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: `${folder}/${file}.png` });
+    problems.push(...(await page.evaluate(checkPage)).map((problem) => `${file}: ${problem}`));
+    count += 1;
+  } catch (error) {
+    problems.push(`${file}: ${error.message.split('\n')[0]}`);
+  }
+  await page.close();
 }
 
+const work = async () => {
+  for (let job = jobs.shift(); job; job = jobs.shift()) await take(job);
+};
+
 try {
-  const runs = Object.keys(sizes).flatMap((size) => ['light', 'dark'].map((scheme) => take(size, scheme)));
-  await Promise.all(runs);
+  await Promise.all(Array.from({ length: Math.min(8, Math.max(2, availableParallelism() >> 1)) }, work));
 } finally {
   await browser.close();
   await server.close();

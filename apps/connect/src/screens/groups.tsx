@@ -6,7 +6,7 @@ import { fingerprint, listTime, nowSeconds, plain } from '../format';
 import { t } from '../i18n';
 import { useStore, useValue } from '../store';
 import { authorName, talkIn } from '../talk';
-import { Confirm, Dialog, Face, Icon, IconButton, PageHead } from '../ui';
+import { Confirm, Dialog, Face, Icon, IconButton, PageHead, Unread } from '../ui';
 import { inOrder } from './people';
 import { NameField } from './person';
 import { NAME_LENGTH } from './start';
@@ -57,25 +57,18 @@ export function GroupCard({ group }: { group: Group }) {
           >
             <bdi>{name}</bdi>
           </button>
-          {unread > 0 && (
-            <span class="unread">
-              <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>
-              <span class="vh">, {t.people.unread(unread)}</span>
-            </span>
-          )}
+          <span class="vh">{t.group.count(group.members.length)}</span>
         </h2>
-        <p class={unread > 0 ? 'last new' : 'last'}>{lastText(last)}</p>
-        <p class="meta">
-          <span>{standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</span>
-          {last && <time>{listTime(last.at, nowSeconds())}</time>}
-        </p>
+        <span class="when">{last && <time>{listTime(last.at, nowSeconds())}</time>}</span>
+        <p class={unread > 0 ? 'last new' : 'last'}>{standing === 'gone' ? t.group.gone : lastText(last)}</p>
+        <Unread count={unread} />
       </div>
     </li>
   );
 }
 
 export const InvitationRow = ({ group, onOpen }: { group: Group; onOpen: () => void }) => (
-  <li>
+  <li class="asked">
     <button type="button" class="req new" onClick={onOpen}>
       <span>
         <strong>

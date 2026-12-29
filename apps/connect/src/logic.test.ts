@@ -8,6 +8,7 @@ import { qrCode } from './qr';
 import { decode } from './scan';
 import { excerpt } from './screens/search';
 import { inOrder } from './screens/people';
+import { platformOf } from './platform';
 
 const at = (text: string) => new Date(text).getTime() / 1000;
 
@@ -232,5 +233,17 @@ describe('lists', () => {
     const text = `${'слово '.repeat(40)}Чайник стоит`;
     expect(excerpt(text, 'чайник')).toMatch(/^….*Чайник стоит$/);
     expect(excerpt('Чайник', 'чай')).toBe('Чайник');
+  });
+});
+
+describe('the platform', () => {
+  it.each([
+    ['Mozilla/5.0 (Linux; Android 16; Pixel 9 Pro XL) AppleWebKit/537.36 Mobile Safari/537.36', 5, 'android'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15', 5, 'ios'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 5, 'ios'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 0, 'computer'],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/143.0', 10, 'computer'],
+  ])('is known from %s with %i touch points', (agent, touchPoints, platform) => {
+    expect(platformOf(agent, touchPoints)).toBe(platform);
   });
 });

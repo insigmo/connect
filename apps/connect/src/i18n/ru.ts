@@ -159,9 +159,7 @@ export const ru = {
     deleted: 'Сообщение удалено',
     file: (name: string) => `Файл: ${name}`,
     unread: (n: number) => count(n, 'новое сообщение', 'новых сообщения', 'новых сообщений'),
-    call: 'Позвонить',
     callTo: (name: string) => `Позвонить: ${name}`,
-    videoTo: (name: string) => `Видеозвонок: ${name}`,
     wants: 'хочет добавить вас',
     approvedWaiting: 'появится, когда снова будет в сети',
     asking: 'ждём ответа',
@@ -354,6 +352,7 @@ export const ru = {
   },
 
   person: {
+    search: 'Поиск',
     title: 'О человеке',
     name: 'Имя у вас в списке',
     renamed: 'Имя изменено',
