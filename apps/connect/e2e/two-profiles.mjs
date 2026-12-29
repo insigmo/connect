@@ -201,7 +201,7 @@ async function run() {
     await ira.page.getByRole('navigation').getByRole('button', { name: 'Звонки', exact: true }).click();
     await until('all calls in the list', async () => (await ira.page.locator('.calls li').count()) === 4);
     await ira.picture('calls');
-    await ira.page.getByRole('navigation').getByRole('button', { name: 'Я', exact: true }).click();
+    await ira.page.getByRole('navigation').getByRole('button', { name: 'Настройки', exact: true }).click();
     await ira.picture('me');
     for (const person of people) await person.close();
     step('both apps close properly');

@@ -1,0 +1,61 @@
+import { useState } from 'preact/hooks';
+import { plain } from '../format';
+import { t } from '../i18n';
+import { useStore, useValue } from '../store';
+import { Face, Icon, type IconName, PageHead } from '../ui';
+import { SearchField } from './people';
+
+/** Whom to write to: somebody known, somebody new, or several at once. */
+export function NewChatPage() {
+  const store = useStore();
+  const people = useValue((state) => state.overview?.people) ?? [];
+  const [query, setQuery] = useState('');
+  const wanted = query.trim().toLocaleLowerCase(t.locale);
+  const known = people
+    .filter((person) => !person.blocked && plain(person.name).toLocaleLowerCase(t.locale).includes(wanted))
+    .sort((a, b) => a.name.localeCompare(b.name, t.locale));
+  const ways: { icon: IconName; label: string; run: () => void }[] = [
+    { icon: 'qr', label: t.people.add, run: () => store.push({ kind: 'share' }) },
+    { icon: 'link', label: t.people.haveInvite, run: () => store.push({ kind: 'add', link: '' }) },
+    { icon: 'people', label: t.group.create, run: () => store.push({ kind: 'newGroup' }) },
+  ];
+  return (
+    <>
+      <PageHead title={t.people.newChat} />
+      <div class="scroll">
+        <div class="pad">
+          <div class="row-list">
+            {ways.map(({ icon, label, run }) => (
+              <button key={icon} type="button" class="row-button" onClick={run}>
+                <Icon name={icon} />
+                <span>
+                  <strong>{label}</strong>
+                </span>
+                <Icon name="next" />
+              </button>
+            ))}
+          </div>
+          {people.length > 0 && (
+            <section class="box">
+              <h2>{t.people.contacts}</h2>
+              {people.length > 7 && <SearchField label={t.people.contacts} value={query} onChange={setQuery} />}
+              <ul class="contacts">
+                {known.map(({ id, name, online }) => (
+                  <li key={id}>
+                    <button type="button" onClick={() => store.open({ kind: 'chat', contact: id })}>
+                      <Face id={id} name={plain(name)} />
+                      <span>
+                        <bdi>{plain(name)}</bdi>
+                        <small class={online ? 'on' : undefined}>{online ? t.people.online : t.people.offline}</small>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

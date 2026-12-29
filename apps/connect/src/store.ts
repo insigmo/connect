@@ -35,7 +35,11 @@ export type Page =
   | { kind: 'newGroup' }
   | { kind: 'share' }
   | { kind: 'add'; link: string }
+  | { kind: 'newChat' }
+  | { kind: 'settings'; section: Section }
   | { kind: 'move' };
+
+export type Section = 'profile' | 'look' | 'files' | 'blocked' | 'backup' | 'about';
 
 /** What the user has begun to write to somebody. */
 export interface Composition {
@@ -59,6 +63,8 @@ export interface State {
   /** What the browser says. It is reliable only when it says `false`. */
   hasNetwork: boolean;
   tab: Tab;
+  /** What the user looks for among the conversations. */
+  query: string;
   /** Pages opened one from another. The last one is visible. */
   pages: Page[];
   /** By the key of the conversation, as everything below that belongs to one. */
@@ -109,6 +115,7 @@ export class Store {
     network: 'connecting',
     hasNetwork: navigator.onLine,
     tab: 'people',
+    query: '',
     pages: [],
     compositions: {},
     progress: {},
@@ -376,6 +383,7 @@ export class Store {
     const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
     if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     else if (this.state.pages.length > 0) this.back();
+    else if (this.state.query) this.set({ query: '' });
     else if (this.state.status.phase === 'ready' && this.state.tab !== 'people') this.show('people');
     else return false;
     return true;

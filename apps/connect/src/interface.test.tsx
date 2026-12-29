@@ -9,6 +9,11 @@ import { button, call, message, person, place, press, settle, show, standIn, wri
 
 const HOSTILE = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>';
 
+const openSection = async (section: keyof typeof t.me.sections) => {
+  await press(t.tabs.me);
+  await press(new RegExp(`^${t.me.sections[section]}`));
+};
+
 describe('the interface', () => {
   it('shows untrusted text as text', async () => {
     const hostile: Message = {
@@ -55,6 +60,32 @@ describe('the interface', () => {
     await write('#name', '  Ира ');
     await press(t.start.begin);
     expect(sent('createProfile')).toEqual([['Ира']]);
+  });
+
+  it('finds conversations by name and messages by text in one field', async () => {
+    const found = { contact: person.id, message: { ...message, text: 'Чай в пять' } };
+    const { backend, sent } = standIn({ people: [person, { ...person, id: 'cd'.repeat(32), name: 'Олег' }] }, [], {
+      search: async () => [found],
+    });
+    const store = await show(backend);
+    await write('.finder input', 'мар');
+    expect([...document.querySelectorAll('.card .cover')].map((card) => card.textContent)).toEqual(['Марина']);
+    await vi.waitFor(() => expect(place.textContent).toContain('Чай в пять'));
+    expect(sent('search')).toEqual([['мар', null, null]]);
+    // The back button leaves the search before it leaves the app.
+    await act(async () => expect(store.closeLast()).toBe(true));
+    expect(document.querySelectorAll('.card')).toHaveLength(2);
+  });
+
+  it('shows what was begun to write, and a menu with a right click', async () => {
+    const { backend, sent } = standIn({ people: [{ ...person, unread: 2 }] }, [message]);
+    const store = await show(backend);
+    await act(async () => store.compose(person.id, { text: 'Почти' }));
+    expect(document.querySelector('.card .last')!.textContent).toBe(`${t.people.draft}Почти`);
+    await act(async () => void document.querySelector('.card')!.dispatchEvent(new Event('contextmenu', { cancelable: true })));
+    await press(t.people.markRead);
+    expect(sent('markRead')).toEqual([[person.id, message.position]]);
+    expect(document.querySelector('dialog')).toBeNull();
   });
 
   it('says why it stopped', async () => {
@@ -130,7 +161,8 @@ describe('the interface', () => {
   it('says honestly where calls do not work', async () => {
     const { backend, sent } = standIn({ people: [person] }, [], { calls: async () => 'unavailable' });
     await show(backend);
-    await press(t.people.callTo('Марина'));
+    await press('Марина');
+    await press(t.chat.call);
     expect(place.textContent).toContain(t.calls.unavailable);
     expect(sent('startCall')).toEqual([]);
     await press(t.tabs.calls);
@@ -314,7 +346,7 @@ describe('the interface', () => {
     await press(t.share.send);
     expect(sent('shareText')).toEqual([[invite.link]]);
     await press(t.common.back);
-    await press(t.tabs.me);
+    await openSection('about');
     expect(place.textContent).toContain(t.me.runningOnPhone);
   });
 
@@ -399,7 +431,7 @@ describe('the interface', () => {
       },
     });
     await show(backend);
-    await press(t.tabs.me);
+    await openSection('backup');
     await press(t.backup.createPhrase);
     await press(t.backup.showPhrase);
     expect([...document.querySelectorAll('.phrase li')].map((word) => word.textContent)).toEqual(words);
@@ -422,7 +454,7 @@ describe('the interface', () => {
   it('forgets a phrase that was not confirmed', async () => {
     const { backend, sent } = standIn({}, [], { newPhrase: async () => ({ words: ['legal'], repeated: [0] }) });
     await show(backend);
-    await press(t.tabs.me);
+    await openSection('backup');
     await press(t.backup.createPhrase);
     await press(t.backup.showPhrase);
     await press(t.common.close);
@@ -441,7 +473,7 @@ describe('the interface', () => {
         }),
     });
     await show(backend);
-    await press(t.tabs.me);
+    await openSection('backup');
     expect(place.textContent).toContain(t.backup.none);
     await press(t.backup.now);
     await emit({ type: 'backupProgress', done: 3, total: 4 });
@@ -449,7 +481,7 @@ describe('the interface', () => {
     expect([bar.getAttribute('value'), bar.getAttribute('max')]).toEqual(['3', '4']);
     expect(() => button(t.backup.now)).toThrow();
     await act(async () => finish());
-    await vi.waitFor(() => expect(place.textContent).toContain(t.backup.title));
+    await vi.waitFor(() => expect(place.textContent).toContain(t.backup.unreadable(2)));
     expect(place.textContent).toContain(t.backup.unreadable(2));
     expect(button(t.backup.now).disabled).toBe(false);
   });
@@ -588,7 +620,7 @@ describe('the interface', () => {
     const { backend, sent } = standIn({});
     await show(backend);
     expect(document.documentElement.dataset.look).toBe('poster');
-    await press(t.tabs.me);
+    await openSection('look');
     await press(t.me.looks.marshmallow);
     expect(document.documentElement.dataset.look).toBe('marshmallow');
     expect(button(t.me.looks.marshmallow).getAttribute('aria-pressed')).toBe('true');
@@ -608,7 +640,7 @@ describe('the interface', () => {
   it('remembers the theme', async () => {
     const { backend, sent } = standIn({});
     const store = await show(backend);
-    await press(t.tabs.me);
+    await openSection('look');
     await press(t.me.themes.dark);
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(sent('setTheme').at(-1)).toEqual(['dark', 'poster', false]);

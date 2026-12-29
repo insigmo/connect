@@ -17,7 +17,7 @@ import { dayTitle, isSameDay, messageTime, nowSeconds } from '../format';
 import { errorText, t } from '../i18n';
 import { useStore } from '../store';
 import type { Talk } from '../talk';
-import { IconButton } from '../ui';
+import { IconButton, Unread } from '../ui';
 import { CallRow } from './call';
 import { Composer } from './composer';
 import { MessageRow, MessageSheet } from './message';
@@ -190,7 +190,7 @@ export function Thread(props: ThreadProps) {
               talk={talk}
               name={name}
               isOnline={isOnline}
-              isLast={index === messages.length - 1}
+              canReply={!props.stopped}
               isHighlighted={message.position === highlighted}
               onSelect={() => setSelected(message.id)}
               onQuote={(position) => void showMessage(position)}
@@ -210,6 +210,7 @@ export function Thread(props: ThreadProps) {
               void showNewest();
             }}
           />
+          <Unread count={unread} />
         </div>
       )}
       {props.stopped ?? <Composer key={talk.key} talk={talk} name={name} onSent={() => void showNewest()} />}
@@ -232,7 +233,7 @@ interface RowProps {
   talk: Talk;
   name: string;
   isOnline: boolean;
-  isLast: boolean;
+  canReply: boolean;
   isHighlighted: boolean;
   onSelect: () => void;
   onQuote: (position: number) => void;

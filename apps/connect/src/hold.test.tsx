@@ -11,7 +11,7 @@ describe('a long press on a message', () => {
 
   const touch = (type: string, x = 0) => {
     const event = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(event, { touches: type === 'touchend' ? [] : [{ clientX: x, clientY: 0 }] });
+    Object.assign(event, { touches: type === 'touchend' ? [] : [{ clientX: x, clientY: 0 }], changedTouches: [{ clientX: x, clientY: 0 }] });
     document.querySelector('.m .text')!.dispatchEvent(event);
     return event;
   };
@@ -40,6 +40,26 @@ describe('a long press on a message', () => {
     expect(touch('touchend').defaultPrevented).toBe(false);
     await wait();
     expect(document.querySelector('dialog')).toBeNull();
+  });
+
+  it('gives way to a swipe, which begins an answer', async () => {
+    await open('android');
+    touch('touchstart', 100);
+    touch('touchmove', 40);
+    expect(touch('touchend', 40).defaultPrevented).toBe(true);
+    await act(async () => {});
+    expect(document.querySelector('.about')!.textContent).toContain('Марина');
+  });
+
+  it.each([
+    [10, true],
+    [90, false],
+  ])('counts where a quick swipe ends: %i', async (end, isAnswer) => {
+    await open('android');
+    touch('touchstart', 100);
+    touch('touchmove', 80);
+    await act(async () => void touch('touchend', end));
+    expect(document.querySelector('.about') !== null).toBe(isAnswer);
   });
 
   it('is left to the system on Android', async () => {

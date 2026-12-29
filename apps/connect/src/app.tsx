@@ -1,7 +1,7 @@
 import { useEffect } from 'preact/hooks';
 import { t } from './i18n';
 import { useStore, useValue, type Page, type Tab } from './store';
-import { Icon, IconButton, type IconName } from './ui';
+import { Icon, IconButton, Unread, type IconName } from './ui';
 import { Chat } from './screens/chat';
 import { AddPage } from './screens/add';
 import { GroupChat, GroupPage, NewGroupPage } from './screens/groups';
@@ -10,7 +10,9 @@ import { MePage } from './screens/me';
 import { MovePage } from './screens/move';
 import { PeoplePage } from './screens/people';
 import { PersonPage } from './screens/person';
+import { NewChatPage } from './screens/new-chat';
 import { SearchPage } from './screens/search';
+import { SectionPage } from './screens/sections';
 import { SharePage } from './screens/share';
 import { Failed, FirstLaunch, Starting } from './screens/start';
 
@@ -70,6 +72,10 @@ function PageView({ page }: { page: Page }) {
       return <SharePage />;
     case 'add':
       return <AddPage key={page.link} link={page.link} />;
+    case 'newChat':
+      return <NewChatPage />;
+    case 'settings':
+      return <SectionPage key={page.section} section={page.section} />;
     case 'move':
       return <MovePage />;
   }
@@ -87,13 +93,18 @@ const Nothing = () => (
 );
 
 const tabs: { tab: Tab; icon: IconName }[] = [
-  { tab: 'people', icon: 'people' },
+  { tab: 'people', icon: 'chats' },
   { tab: 'calls', icon: 'phone' },
-  { tab: 'me', icon: 'me' },
+  { tab: 'me', icon: 'settings' },
 ];
 
 function Tabs({ current }: { current: Tab }) {
   const store = useStore();
+  const unread = useValue((state) => {
+    const { people = [], groups = [] } = state.overview ?? {};
+    const isShown = (entry: (typeof people)[number]) => !entry.blocked;
+    return [...people.filter(isShown), ...groups].reduce((sum, entry) => sum + entry.unread, 0);
+  });
   return (
     <nav class="tabs" aria-label={t.tabs.label}>
       {tabs.map(({ tab, icon }) => (
@@ -101,10 +112,12 @@ function Tabs({ current }: { current: Tab }) {
           key={tab}
           type="button"
           aria-current={tab === current ? 'page' : undefined}
+          aria-label={tab === 'people' && unread > 0 ? `${t.tabs[tab]}, ${t.people.unread(unread)}` : t.tabs[tab]}
           onClick={() => store.show(tab)}
         >
           <Icon name={icon} />
           {t.tabs[tab]}
+          {tab === 'people' && <Unread count={unread} />}
         </button>
       ))}
     </nav>

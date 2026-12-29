@@ -17,9 +17,16 @@ export function excerpt(text: string, query: string): string {
   return index > 60 ? `…${clean.slice(index - 40)}` : clean;
 }
 
-export function SearchPage({ contact }: { contact: string | null }) {
+interface Search {
+  /** Nothing before the first answer. */
+  found: Found[] | null;
+  hasMore: boolean;
+  more: () => void;
+}
+
+/** Messages with the words of `query`, of one person or of all. */
+export function useSearch(query: string, contact: string | null): Search {
   const store = useStore();
-  const [query, setQuery] = useState('');
   const [found, setFound] = useState<Found[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const latest = useRef('');
@@ -47,9 +54,58 @@ export function SearchPage({ contact }: { contact: string | null }) {
     return () => clearTimeout(timer);
   }, [query]);
 
-  const open = ({ contact: from, message }: Found) =>
-    store.push({ kind: 'chat', contact: from, at: message.position });
+  return { found, hasMore, more: () => found && void read(found.at(-1)!.message.position, found) };
+}
 
+interface MessagesProps {
+  search: Search;
+  query: string;
+  /** The search stands in the list, so that a message takes the place of the open page. */
+  isFromList?: boolean;
+}
+
+export function Messages({ search: { found, hasMore, more }, query, isFromList = false }: MessagesProps) {
+  const store = useStore();
+  if (!found || found.length === 0) return null;
+  const open = ({ contact, message }: Found) => {
+    const page = { kind: 'chat', contact, at: message.position } as const;
+    if (isFromList) store.open(page);
+    else store.push(page);
+  };
+  return (
+    <>
+      <ul class="found-list">
+        {found.map((entry) => (
+          <li key={entry.message.position}>
+            <button type="button" onClick={() => open(entry)}>
+              <Face id={entry.contact} name={store.nameOf(entry.contact)} />
+              <span>
+                <strong>
+                  <bdi>{store.nameOf(entry.contact)}</bdi>
+                  <time>{listTime(entry.message.storedAt, nowSeconds())}</time>
+                </strong>
+                <span class="last">
+                  {entry.message.mine && t.people.you}
+                  {excerpt([entry.message.text, ...entry.message.files.map((file) => file.name)].join(' '), query)}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {hasMore && (
+        <button type="button" class="big quiet" onClick={more}>
+          {t.search.more}
+        </button>
+      )}
+    </>
+  );
+}
+
+export function SearchPage({ contact }: { contact: string | null }) {
+  const store = useStore();
+  const [query, setQuery] = useState('');
+  const search = useSearch(query, contact);
   return (
     <>
       <PageHead title={contact ? t.search.titleIn(store.nameOf(contact)) : t.search.title} />
@@ -58,41 +114,17 @@ export function SearchPage({ contact }: { contact: string | null }) {
           <input
             type="search"
             class="field"
+            autofocus
             placeholder={t.search.placeholder}
             aria-label={t.search.placeholder}
             value={query}
             onInput={(event) => setQuery(event.currentTarget.value)}
           />
           <div role="status">
-            {!found && <p class="hint">{t.search.hint}</p>}
-            {found?.length === 0 && <p class="hint">{t.search.nothing}</p>}
+            {!search.found && <p class="hint">{t.search.hint}</p>}
+            {search.found?.length === 0 && <p class="hint">{t.search.nothing}</p>}
           </div>
-          {found && found.length > 0 && (
-            <ul class="found-list">
-              {found.map((entry) => (
-                <li key={entry.message.position}>
-                  <button type="button" onClick={() => open(entry)}>
-                    <Face id={entry.contact} name={store.nameOf(entry.contact)} />
-                    <span>
-                      <strong>
-                        <bdi>{store.nameOf(entry.contact)}</bdi>
-                        <time>{listTime(entry.message.storedAt, nowSeconds())}</time>
-                      </strong>
-                      <span class="last">
-                        {entry.message.mine && t.people.you}
-                        {excerpt([entry.message.text, ...entry.message.files.map((file) => file.name)].join(' '), query)}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {hasMore && found && (
-            <button type="button" class="big quiet" onClick={() => void read(found.at(-1)!.message.position, found)}>
-              {t.search.more}
-            </button>
-          )}
+          <Messages search={search} query={query} />
         </div>
       </div>
     </>

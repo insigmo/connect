@@ -140,6 +140,7 @@ describe('groups', () => {
   it('makes a group of chosen people', async () => {
     const { backend, sent } = standIn({ people: [person] }, [], { createGroup: async () => group.id });
     await show(backend);
+    await press(t.people.newChat);
     await press(t.group.create);
     expect(button(t.group.createNow).disabled).toBe(true);
     await write('.pad .field', 'Поход');

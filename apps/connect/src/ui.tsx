@@ -36,6 +36,13 @@ const icons = {
   copy: 'M9 9h11v11H9zM15 9V4H4v11h5',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   camera: 'M4 7h3.500L9 4.500h6L16.500 7H20a1.500 1.500 0 0 1 1.500 1.500v10A1.500 1.500 0 0 1 20 20H4a1.500 1.500 0 0 1-1.500-1.500v-10A1.500 1.500 0 0 1 4 7zM15.500 13a3.500 3.500 0 1 1-7 0 3.500 3.500 0 0 1 7 0z',
+  chats: 'M4 5h16a1.500 1.500 0 0 1 1.500 1.500v9A1.500 1.500 0 0 1 20 17h-8l-5 4v-4H4a1.500 1.500 0 0 1-1.500-1.500v-9A1.500 1.500 0 0 1 4 5zM8 11h.01M12 11h.01M16 11h.01',
+  settings: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.500a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5zM8 14.500a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z',
+  look: 'M12 3a9 9 0 1 0 0 18c2 0 2-1.500 1.300-2.600-.8-1.400 0-2.900 1.700-2.900h2.500A3.500 3.500 0 0 0 21 12c0-5-4-9-9-9zM7.500 12h.01M10 7.800h.01M15 7.800h.01',
+  block: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM5.700 5.700l12.600 12.600',
+  shield: 'M12 3l7.500 3v5.500c0 4.500-3 8-7.500 9.500-4.500-1.500-7.500-5-7.500-9.500V6zM8.500 12l2.500 2.500 4.500-5',
+  info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 11v5M12 7.800v.1',
+  check: 'm5 12.500 5 5 9.500-11',
   warning: 'M12 4 2.500 20h19zM12 10v4.500M12 17.300v.2',
 } as const;
 
@@ -89,27 +96,12 @@ export function QrPicture({ text, label }: { text: string; label: string }) {
 /** Text of another person that cannot affect what stands next to it. */
 export const Name = ({ children }: { children: string }) => <bdi>{plain(children)}</bdi>;
 
-/** Two devices and the way between them. The text next to it says the same. */
+/** A clock until it is delivered, then one tick, and two once it was read. The text next to it says the same. */
 export const DeliveryMark = ({ delivery }: { delivery: Delivery }) => (
-  <svg class="path" viewBox="0 0 30 10" aria-hidden="true">
-    {delivery === 'read' ? (
-      <path d="M5 5h20" stroke="currentColor" stroke-width="10" stroke-linecap="round" />
-    ) : (
-      <>
-        <circle cx="5" cy="5" r="4" fill="currentColor" />
-        {delivery === 'delivered' ? (
-          <>
-            <path d="M5 5h20" stroke="currentColor" stroke-width="2" />
-            <circle cx="25" cy="5" r="4" fill="currentColor" />
-          </>
-        ) : (
-          <>
-            <path class="dash" d="M11 5h9" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" />
-            <circle cx="25" cy="5" r="3.200" fill="none" stroke="currentColor" stroke-width="1.600" />
-          </>
-        )}
-      </>
-    )}
+  <svg class="tick" viewBox="0 0 18 12" aria-hidden="true">
+    {delivery === 'waiting' && <path d="M14 6A5 5 0 1 1 4 6a5 5 0 0 1 10 0zM9 3.200V6l1.900 1.200" />}
+    {delivery === 'delivered' && <path d="m4 6.500 3.200 3.200L14 2.300" />}
+    {delivery === 'read' && <path d="m1 6.500 3.200 3.200L11 2.300M7.600 9.300l.4.4 6.800-7.400" />}
   </svg>
 );
 

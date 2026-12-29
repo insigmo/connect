@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { useStore, useValue } from '../store';
 import { authorName, talkIn } from '../talk';
 import { Confirm, Dialog, Face, Icon, IconButton, PageHead, Unread } from '../ui';
-import { inOrder } from './people';
+import { ChatRow, inOrder, Preview } from './people';
 import { NameField } from './person';
 import { NAME_LENGTH } from './start';
 import { Thread } from './thread';
@@ -15,7 +15,7 @@ import { Thread } from './thread';
 /** The Rust side has the last word about it. */
 const MAX_MEMBERS = 50;
 
-const groupName = (group: Group) => plain(group.name ?? '') || t.group.unnamed;
+export const groupName = (group: Group) => plain(group.name ?? '') || t.group.unnamed;
 
 const useGroup = (id: string) => useValue((state) => state.overview?.groups.find((entry) => entry.id === id));
 
@@ -43,12 +43,29 @@ export function GroupCard({ group }: { group: Group }) {
   const store = useStore();
   const isOpen = useValue((state) => state.pages[0]?.kind === 'group' && state.pages[0].group === group.id);
   const { id, last, unread, standing } = group;
+  const talk = useMemo(() => talkIn(store.backend, id), [id]);
   const name = groupName(group);
   return (
-    <li class={isOpen ? 'card open' : 'card'}>
-      <Face id={id} name={name} />
+    <ChatRow
+      name={name}
+      isOpen={isOpen}
+      unread={unread}
+      talk={talk}
+      menu={
+        <li>
+          <button type="button" onClick={() => store.open({ kind: 'groupInfo', group: id })}>
+            <Icon name="people" />
+            {t.group.title}
+          </button>
+        </li>
+      }
+    >
+      <div class="avatar">
+        <Face id={id} name={name} />
+      </div>
       <div class="body">
         <h2>
+          <Icon name="people" />
           <button
             type="button"
             class="cover"
@@ -60,10 +77,10 @@ export function GroupCard({ group }: { group: Group }) {
           <span class="vh">{t.group.count(group.members.length)}</span>
         </h2>
         <span class="when">{last && <time>{listTime(last.at, nowSeconds())}</time>}</span>
-        <p class={unread > 0 ? 'last new' : 'last'}>{standing === 'gone' ? t.group.gone : lastText(last)}</p>
+        <Preview talk={talk.key} unread={unread}>{standing === 'gone' ? t.group.gone : lastText(last)}</Preview>
         <Unread count={unread} />
       </div>
-    </li>
+    </ChatRow>
   );
 }
 
@@ -246,6 +263,7 @@ function Head({ group }: { group: Group }) {
   return (
     <div class="chead">
       <IconButton icon="back" class="plain back" label={t.common.back} onClick={() => store.back()} />
+      <div class="whom">
       <Face id={group.id} name={name} />
       <div class="who">
         <h1 ref={heading} tabIndex={-1}>
@@ -258,6 +276,7 @@ function Head({ group }: { group: Group }) {
           </button>
         </h1>
         <p>{group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
+      </div>
       </div>
       <IconButton
         icon="people"

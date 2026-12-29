@@ -1,10 +1,14 @@
-import { useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useMemo, useState } from 'preact/hooks';
 import type { ContactRequest, Followed, Group, LastMessage, Person } from '../backend/types';
 import { t } from '../i18n';
 import { dateAndTime, fingerprint, listTime, nowSeconds, plain } from '../format';
+import { useHold } from '../hold';
 import { useStore, useValue } from '../store';
+import { type Talk, talkWith } from '../talk';
 import { callText } from './call';
-import { GroupCard, InvitationDialog, InvitationRow } from './groups';
+import { GroupCard, groupName, InvitationDialog, InvitationRow } from './groups';
+import { Messages, useSearch } from './search';
 import { DeliveryMark, Dialog, Face, Icon, IconButton, Name, Unread } from '../ui';
 
 /** Whoever wrote or was added last comes first. Blocked people are in the settings. */
@@ -28,6 +32,7 @@ export function lastText(last: LastMessage | null): string {
 export function PeoplePage() {
   const store = useStore();
   const overview = useValue((state) => state.overview);
+  const query = useValue((state) => state.query);
   const [opened, setOpened] = useState<string | null>(null);
   if (!overview) return null;
   const people = inOrder(overview.people);
@@ -41,17 +46,24 @@ export function PeoplePage() {
   const invite = followed.find((entry) => entry.id === opened);
   const close = () => setOpened(null);
 
+  const wanted = query.trim().toLocaleLowerCase(t.locale);
+  const fits = (name: string) => plain(name).toLocaleLowerCase(t.locale).includes(wanted);
+  const waiting = [...requests.filter((entry) => entry.approved), ...followed];
+  const cards = (entries: (Person | Group)[]) =>
+    entries.map((entry) =>
+      'members' in entry ? <GroupCard key={entry.id} group={entry} /> : <Card key={entry.id} person={entry} />,
+    );
+
   return (
     <>
       <div class="head">
         <h1>{t.people.title}</h1>
-        <IconButton icon="search" label={t.people.search} onClick={() => store.open({ kind: 'search', contact: null })} />
-        <IconButton icon="people" label={t.group.create} onClick={() => store.open({ kind: 'newGroup' })} />
-        <IconButton icon="plus" class="add" label={t.people.add} onClick={() => store.open({ kind: 'share' })} />
+        <IconButton icon="edit" class="add" label={t.people.newChat} onClick={() => store.open({ kind: 'newChat' })} />
+        {!isEmpty && <SearchField label={t.people.search} value={query} onChange={(value) => store.set({ query: value })} />}
       </div>
       {isEmpty ? (
         <div class="empty">
-          <Icon name="people" />
+          <Icon name="chats" />
           <h2>{t.people.empty}</h2>
           <p>{t.people.emptyText}</p>
           <button type="button" class="big go" onClick={() => store.open({ kind: 'share' })}>
@@ -61,29 +73,43 @@ export function PeoplePage() {
             {t.people.haveInvite}
           </button>
         </div>
+      ) : wanted ? (
+        <Results
+          chats={cards(together(people, groups).filter((entry) => fits('members' in entry ? groupName(entry) : entry.name)))}
+          query={query}
+        />
       ) : (
-        <ul class="list">
-          {/* New requests need an answer, so they are not left below a long list. */}
-          {requests.filter((entry) => !entry.approved).map((entry) => (
-            <RequestRow key={entry.id} request={entry} onOpen={() => setOpened(entry.id)} />
-          ))}
-          {invitations.map((group) => (
-            <InvitationRow key={group.id} group={group} onOpen={() => setOpened(group.id)} />
-          ))}
-          {together(people, groups).map((entry) =>
-            'members' in entry ? (
-              <GroupCard key={entry.id} group={entry} />
-            ) : (
-              <Card key={entry.id} person={entry} />
-            ),
-          )}
-          {requests.filter((entry) => entry.approved).map((entry) => (
-            <RequestRow key={entry.id} request={entry} onOpen={() => setOpened(entry.id)} />
-          ))}
-          {followed.map((entry) => (
-            <FollowedRow key={entry.id} followed={entry} onOpen={() => setOpened(entry.id)} />
-          ))}
-        </ul>
+        <>
+          <ul class="list">
+            {/* New requests need an answer, so they are not left below a long list. */}
+            {requests.filter((entry) => !entry.approved).map((entry) => (
+              <RequestRow key={entry.id} request={entry} onOpen={() => setOpened(entry.id)} />
+            ))}
+            {invitations.map((group) => (
+              <InvitationRow key={group.id} group={group} onOpen={() => setOpened(group.id)} />
+            ))}
+            {cards(together(people, groups))}
+            {waiting.length > 0 && (
+              <li>
+                {/* Nothing can be done about them now, so they stay out of the way. */}
+                <details class="waiting-list" open={people.length + groups.length === 0}>
+                  <summary>
+                    {t.people.waiting(waiting.length)}
+                    <Icon name="down" />
+                  </summary>
+                  <ul>
+                    {requests.filter((entry) => entry.approved).map((entry) => (
+                      <RequestRow key={entry.id} request={entry} onOpen={() => setOpened(entry.id)} />
+                    ))}
+                    {followed.map((entry) => (
+                      <FollowedRow key={entry.id} followed={entry} onOpen={() => setOpened(entry.id)} />
+                    ))}
+                  </ul>
+                </details>
+              </li>
+            )}
+          </ul>
+        </>
       )}
       {invitation && <InvitationDialog group={invitation} onClose={close} />}
       {request && <RequestDialog request={request} onClose={close} />}
@@ -92,14 +118,151 @@ export function PeoplePage() {
   );
 }
 
+interface SearchFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+export const SearchField = ({ label, value, onChange }: SearchFieldProps) => (
+  <div class="finder">
+    <Icon name="search" />
+    <input
+      type="search"
+      class="field"
+      autocomplete="off"
+      enterkeyhint="search"
+      placeholder={t.people.searchShort}
+      aria-label={label}
+      value={value}
+      onInput={(event) => onChange(event.currentTarget.value)}
+    />
+    {value && <IconButton icon="close" label={t.people.clearSearch} onClick={() => onChange('')} />}
+  </div>
+);
+
+/** Conversations by their name first, then messages by their text. */
+function Results({ chats, query }: { chats: ComponentChildren[]; query: string }) {
+  const search = useSearch(query, null);
+  return (
+    <div class="results">
+      {chats.length > 0 && (
+        <section>
+          <h2>{t.people.foundChats}</h2>
+          <ul class="list">{chats}</ul>
+        </section>
+      )}
+      {search.found && search.found.length > 0 && (
+        <section>
+          <h2>{t.people.foundMessages}</h2>
+          <Messages search={search} query={query} isFromList />
+        </section>
+      )}
+      <p class="hint" role="status">
+        {chats.length === 0 && search.found?.length === 0 && t.search.nothing}
+      </p>
+    </div>
+  );
+}
+
+interface RowProps {
+  name: string;
+  isOpen: boolean;
+  unread: number;
+  talk: Talk;
+  children: ComponentChildren;
+  /** What else can be done with it. */
+  menu: ComponentChildren;
+}
+
+/** A conversation in the list. A long press or a right click opens its menu. */
+export function ChatRow({ name, isOpen, unread, talk, children, menu }: RowProps) {
+  const store = useStore();
+  const [hasMenu, setMenu] = useState(false);
+  const hold = useHold(() => setMenu(true));
+  const markRead = async () => {
+    const [newest] = await talk.messages({ from: 'newest' }, 1);
+    if (newest) await talk.markRead(newest.position);
+  };
+  return (
+    <li
+      class={isOpen ? 'card open' : 'card'}
+      {...hold}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenu(true);
+      }}
+    >
+      {children}
+      {hasMenu && (
+        <Dialog title={<bdi>{name}</bdi>} onClose={() => setMenu(false)}>
+          <ul class="menu" onClick={() => setMenu(false)}>
+            {menu}
+            {unread > 0 && (
+              <li>
+                <button type="button" onClick={() => void store.attempt(markRead())}>
+                  <Icon name="check" />
+                  {t.people.markRead}
+                </button>
+              </li>
+            )}
+          </ul>
+        </Dialog>
+      )}
+    </li>
+  );
+}
+
+/** What was begun to write comes before what was written last. */
+export function Preview({ talk, unread, children }: { talk: string; unread: number; children: string }) {
+  const draft = useValue((state) => state.compositions[talk]);
+  const text = draft && !draft.editing ? draft.text.trim() : '';
+  if (text) {
+    return (
+      <p class="last">
+        <span class="draft">{t.people.draft}</span>
+        {plain(text)}
+      </p>
+    );
+  }
+  return <p class={unread > 0 ? 'last new' : 'last'}>{children}</p>;
+}
+
 function Card({ person }: { person: Person }) {
   const store = useStore();
   const isOpen = useValue((state) => state.pages[0]?.kind === 'chat' && state.pages[0].contact === person.id);
   const { id, last, unread, online } = person;
   const name = plain(person.name);
-  const canCall = useValue((state) => state.calls !== 'unavailable');
+  const talk = useMemo(() => talkWith(store.backend, id), [id]);
   return (
-    <li class={isOpen ? 'card open' : 'card'}>
+    <ChatRow
+      name={name}
+      isOpen={isOpen}
+      unread={unread}
+      talk={talk}
+      menu={
+        <>
+          <li>
+            <button type="button" onClick={() => void store.startCall(id, false)}>
+              <Icon name="phone" />
+              {t.chat.call}
+            </button>
+          </li>
+          <li>
+            <button type="button" onClick={() => void store.startCall(id, true)}>
+              <Icon name="video" />
+              {t.chat.video}
+            </button>
+          </li>
+          <li>
+            <button type="button" onClick={() => store.open({ kind: 'person', contact: id })}>
+              <Icon name="me" />
+              {t.person.title}
+            </button>
+          </li>
+        </>
+      }
+    >
       <div class="avatar">
         <Face id={id} name={name} />
         {online && <span class="dot" />}
@@ -117,31 +280,22 @@ function Card({ person }: { person: Person }) {
           <span class="vh">{online ? t.people.online : t.people.offline}</span>
         </h2>
         <When person={person} />
-        <p class={unread > 0 ? 'last new' : 'last'}>{lastText(last)}</p>
+        <Preview talk={id} unread={unread}>{lastText(last)}</Preview>
         <Unread count={unread} />
       </div>
-      <button
-        type="button"
-        class={online && canCall ? 'call go' : 'call'}
-        aria-label={t.people.callTo(name)}
-        title={t.people.callTo(name)}
-        onClick={() => void store.startCall(id, false)}
-      >
-        <Icon name="phone" />
-      </button>
-    </li>
+    </ChatRow>
   );
 }
 
-/** The time of the last message, and whether it still waits. */
+/** The time of the last message, and what became of it if it is the user's own. */
 function When({ person: { last, online } }: { person: Person }) {
-  const isWaiting = last?.mine && !last.deleted && last.delivery === 'waiting';
-  const state = online ? t.people.sending : t.people.waits;
+  const hasMark = last?.mine && !last.deleted && !last.call;
+  const state = last?.delivery === 'waiting' ? (online ? t.people.sending : t.people.waits) : last && t.chat[last.delivery];
   return (
     <span class="when">
-      {isWaiting && (
-        <span title={state}>
-          <DeliveryMark delivery="waiting" />
+      {hasMark && (
+        <span title={state ?? undefined}>
+          <DeliveryMark delivery={last.delivery} />
           <span class="vh">{state}</span>
         </span>
       )}

@@ -1,51 +1,55 @@
-import type { Look, Theme } from '../backend/types';
-import { fileSize, fingerprint, plain } from '../format';
+import { useEffect, useState } from 'preact/hooks';
+import type { BackupState } from '../backend/types';
+import { dateAndTime, plain } from '../format';
 import { t } from '../i18n';
-import { useStore, useValue } from '../store';
-import { Choice, Face, Icon } from '../ui';
-import { BackupBox } from './backup';
+import { type Section, useStore, useValue } from '../store';
+import { Face, Icon, IconButton, type IconName } from '../ui';
 import { EraseBox, MoveButton } from './move';
-import { NameField } from './person';
+import { limitText } from './sections';
 
-const MIB = 1024 * 1024;
-const LIMITS = [0, 10 * MIB, 100 * MIB, 1024 * MIB];
-
-const limitText = (bytes: number) => (bytes === 0 ? t.me.limitNever : t.me.limitUpTo(fileSize(bytes)));
-
+/** The settings: who the user is, then one row for every subject. */
 export function MePage() {
   const store = useStore();
-  const { backend } = store;
   const settings = useValue((state) => state.settings);
   const theme = useValue((state) => state.theme);
   const look = useValue((state) => state.look);
-  const people = useValue((state) => state.overview?.people);
+  const blocked = useValue((state) => state.overview?.people.filter((person) => person.blocked).length) ?? 0;
   const isLocked = useValue((state) => state.status.phase === 'ready' && state.status.locked);
+  const isBackingUp = useValue((state) => state.isBackingUp);
+  const page = useValue((state) => state.pages[0]);
+  const [backup, setBackup] = useState<BackupState | null>(null);
+  // Again after the page of the backup was closed. That page tells about failures.
+  useEffect(() => void store.backend.backup().then(setBackup, () => {}), [isBackingUp, page]);
   if (!settings) return null;
-  const blocked = (people ?? []).filter((person) => person.blocked);
-  const limits = LIMITS.includes(settings.downloadLimit) ? LIMITS : [...LIMITS, settings.downloadLimit];
 
-  const rename = async (name: string) => {
-    if (!(await store.attempt(backend.setName(name)))) return;
-    store.set({ settings: { ...settings, name } });
-    store.toast(t.me.nameSaved);
-  };
-  const setLimit = async (downloadLimit: number) => {
-    if (await store.attempt(backend.setDownloadLimit(downloadLimit))) {
-      store.set({ settings: { ...settings, downloadLimit } });
-    }
-  };
-
+  const row = (section: Section, icon: IconName, value: string) => (
+    <button
+      type="button"
+      class="row-button"
+      aria-current={page?.kind === 'settings' && page.section === section ? 'true' : undefined}
+      onClick={() => store.open({ kind: 'settings', section })}
+    >
+      <Icon name={icon} />
+      <span>
+        <strong>{t.me.sections[section]}</strong>
+        <small>{value}</small>
+      </span>
+      <Icon name="next" />
+    </button>
+  );
+  const last = backup?.last;
   return (
     <>
       <div class="head">
         <h1>{t.me.title}</h1>
       </div>
       <div class="pad">
-        <div class="who large">
+        <div class="box self">
           <Face id={settings.id} name={plain(settings.name)} />
           <h2>
             <bdi>{plain(settings.name)}</bdi>
           </h2>
+          <IconButton icon="edit" label={t.me.name} onClick={() => store.open({ kind: 'settings', section: 'profile' })} />
         </div>
 
         {isLocked && <EraseBox />}
@@ -59,92 +63,17 @@ export function MePage() {
             </span>
             <Icon name="next" />
           </button>
-          {!isLocked && <MoveButton />}
         </div>
-
-        <BackupBox />
-
-        <section class="box">
-          <NameField label={t.me.name} name={settings.name} onSave={rename} />
-          <p class="hint">{t.me.nameText}</p>
-        </section>
-
-        <section class="box">
-          <h2>{t.me.look}</h2>
-          <div class="looks" role="group" aria-label={t.me.look}>
-            {(['poster', 'marshmallow'] as Look[]).map((value) => (
-              <button key={value} type="button" aria-pressed={value === look} onClick={() => store.setLook(value)}>
-                <span class={`sample ${value}`} aria-hidden="true">
-                  <i />
-                  <i />
-                </span>
-                {t.me.looks[value]}
-              </button>
-            ))}
-          </div>
-          <Choice
-            label={t.me.theme}
-            value={theme}
-            onChange={(value) => store.setTheme(value)}
-            options={(['system', 'light', 'dark'] as Theme[]).map((value) => ({ value, label: t.me.themes[value] }))}
-          />
-        </section>
-
-        <section class="box">
-          <h2>
-            <label for="limit">{t.me.limit}</label>
-          </h2>
-          <select
-            id="limit"
-            class="field"
-            value={settings.downloadLimit}
-            onChange={(event) => void setLimit(Number(event.currentTarget.value))}
-          >
-            {limits.map((limit) => (
-              <option key={limit} value={limit}>
-                {limitText(limit)}
-              </option>
-            ))}
-          </select>
-          <p class="hint">{t.me.limitText}</p>
-        </section>
-
-        <section class="box">
-          <h2>{t.me.blocked}</h2>
-          {blocked.length === 0 ? (
-            <p class="hint">{t.me.noBlocked}</p>
-          ) : (
-            <ul class="rows">
-              {blocked.map((person) => (
-                <li key={person.id}>
-                  <bdi>{plain(person.name)}</bdi>
-                  <button
-                    type="button"
-                    class="link"
-                    aria-label={t.me.unblock(plain(person.name))}
-                    onClick={() => void store.attempt(backend.unblockContact(person.id))}
-                  >
-                    {t.person.unblock}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section class="box">
-          <h2>{t.me.fingerprint}</h2>
-          <p class="print">{fingerprint(settings.id)}</p>
-        </section>
-
-        <section class="box">
-          <h2>{t.me.servers}</h2>
-          <p class="hint">{settings.publicRelays ? t.me.publicServers : t.me.ownServers}</p>
-          <p class="hint">{backend.isPhone() ? t.me.runningOnPhone : t.me.running}</p>
-          <p class="hint">
-            {t.me.version} {settings.version}
-          </p>
-        </section>
+        <div class="row-list">
+          {row('look', 'look', `${t.me.looks[look]}, ${t.me.themes[theme].toLocaleLowerCase(t.locale)}`)}
+          {row('files', 'download', limitText(settings.downloadLimit))}
+          {row('blocked', 'block', blocked === 0 ? t.me.noBlocked : String(blocked))}
+        </div>
+        <div class="row-list">
+          {row('backup', last ? 'shield' : 'warning', last ? t.backup.last(dateAndTime(last.at)) : t.me.noBackup)}
+          {!isLocked && <MoveButton />}
+          {row('about', 'info', `${t.me.version} ${settings.version}`)}
+        </div>
       </div>
     </>
   );

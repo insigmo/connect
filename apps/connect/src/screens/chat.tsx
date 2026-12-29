@@ -67,6 +67,7 @@ function Head({ person }: { person: Person }) {
   return (
     <div class="chead">
       <IconButton icon="back" class="plain back" label={t.common.back} onClick={() => store.back()} />
+      <div class="whom">
       <Face id={person.id} name={name} />
       <div class="who">
         <h1 ref={heading} tabIndex={-1}>
@@ -81,6 +82,7 @@ function Head({ person }: { person: Person }) {
         <p class={person.online ? 'on' : ''} role="status">
           {person.online ? t.people.online : t.people.offline}
         </p>
+      </div>
       </div>
       <IconButton icon="search" class="plain find" label={t.chat.search} onClick={() => store.push({ kind: 'search', contact: person.id })} />
       <IconButton

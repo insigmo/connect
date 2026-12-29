@@ -4,7 +4,7 @@ import { fileSize, messageTime, plain } from '../format';
 import { t } from '../i18n';
 import { useHold } from '../hold';
 import { split } from '../links';
-import { emptyComposition, progressKey, useStore, useValue } from '../store';
+import { emptyComposition, progressKey, type Store, useStore, useValue } from '../store';
 import { authorName, type Talk } from '../talk';
 import { Confirm, DeliveryMark, Dialog, Icon, IconButton, Name } from '../ui';
 
@@ -16,7 +16,8 @@ interface MessageRowProps {
   /** The other person. In a group every message names its author. */
   name: string;
   isOnline: boolean;
-  isLast: boolean;
+  /** Whether a swipe begins an answer. */
+  canReply: boolean;
   /** Stands right below another message of the same author. */
   follows: boolean;
   isHighlighted: boolean;
@@ -25,8 +26,9 @@ interface MessageRowProps {
 }
 
 export function MessageRow(props: MessageRowProps) {
-  const { message, talk, name, isOnline, isLast, follows, isHighlighted, onSelect, onQuote } = props;
-  const hold = useHold(onSelect);
+  const { message, talk, name, isOnline, canReply, follows, isHighlighted, onSelect, onQuote } = props;
+  const store = useStore();
+  const hold = useHold(onSelect, canReply ? () => answer(store, talk, message) : undefined);
   const { mine, deleted, hidden, delivery, text, files, reactions, replyTo } = message;
   // Nobody else may be in the group yet.
   const isWaiting = mine && !deleted && delivery === 'waiting' && message.recipients !== 0;
@@ -70,7 +72,7 @@ export function MessageRow(props: MessageRowProps) {
           <FileView key={file.hash} file={file} message={message} talk={talk} />
         ))}
         {text && <TextView text={text} />}
-        <Footer message={message} isWaiting={isWaiting} isOnline={isOnline} isLast={isLast} />
+        <Footer message={message} isWaiting={isWaiting} isOnline={isOnline} />
       </div>
       <IconButton icon="more" class="plain more" label={t.chat.actions} onClick={onSelect} />
       {reactions.length > 0 && (
@@ -112,15 +114,14 @@ interface FooterProps {
   message: Message;
   isWaiting: boolean;
   isOnline: boolean;
-  isLast: boolean;
 }
 
-function Footer({ message, isWaiting, isOnline, isLast }: FooterProps) {
+function Footer({ message, isWaiting, isOnline }: FooterProps) {
   const { mine, delivery, edited, sentAt, storedAt, received, recipients } = message;
   const inGroup = recipients ? t.group.received(received ?? 0, recipients) : t.group.nobodyYet;
   const state = recipients !== undefined ? inGroup : isWaiting ? (isOnline ? t.chat.sending : t.chat.waiting) : t.chat[delivery];
-  // The mark says the same. Words stand where somebody waits, and below the last message.
-  const hasWords = isLast || isWaiting || recipients !== undefined;
+  // The mark says the same, except how many people of a group have the message.
+  const hasWords = recipients !== undefined;
   return (
     <div class="st">
       {edited && <span>{t.chat.edited}</span>}
@@ -278,6 +279,14 @@ function FileView({ file, message, talk }: { file: MessageFile; message: Message
   );
 }
 
+/** Begins an answer to the message. */
+function answer(store: Store, talk: Talk, message: Message) {
+  const { mine, id, text, position } = message;
+  const fileName = message.files[0]?.name ?? null;
+  const quote = { mine, id, state: 'known' as const, text, fileName, position, author: message.author ?? null };
+  store.compose(talk.key, { replyTo: quote, editing: null });
+}
+
 interface SheetProps {
   message: Message;
   talk: Talk;
@@ -311,12 +320,6 @@ export function MessageSheet({ message, talk, canChange, onRecipients, onClose }
     onClose();
     run();
   };
-  const reply = () => {
-    const { text, position } = message;
-    const fileName = message.files[0]?.name ?? null;
-    const quote = { ...reference, state: 'known' as const, text, fileName, position, author: message.author ?? null };
-    store.compose(key, { replyTo: quote, editing: null });
-  };
   const edit = () => {
     // Files that were chosen for a new message would be lost unnoticed.
     void backend.forgetFiles(store.composition(key).files.map((file) => file.token)).catch(() => {});
@@ -344,7 +347,7 @@ export function MessageSheet({ message, talk, canChange, onRecipients, onClose }
       <ul class="menu">
         {canChange && (
           <li>
-            <button type="button" onClick={then(reply)}>
+            <button type="button" onClick={then(() => answer(store, talk, message))}>
               <Icon name="reply" />
               {t.chat.reply}
             </button>

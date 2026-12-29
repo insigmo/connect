@@ -382,7 +382,7 @@ async function run() {
 
     await phone.button('Назад').click();
     await phone.picture('people');
-    await phone.page.getByRole('navigation').getByRole('button', { name: 'Я', exact: true }).click();
+    await phone.page.getByRole('navigation').getByRole('button', { name: 'Настройки', exact: true }).click();
     await phone.picture('me');
     await phone.leave();
     await computer.close();

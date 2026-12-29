@@ -24,6 +24,15 @@ const browser = await chromium.launch(executablePath ? { executablePath } : { ch
 
 const open = (name) => (page) => page.getByRole('button', { name, exact: true }).click();
 const tab = (name) => (page) => page.getByRole('navigation').getByRole('button', { name }).click();
+/** A row of the settings, whose name goes on with its value. */
+const section = (name) => async (page) => {
+  await tab('Настройки')(page);
+  await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+};
+const newChat = (name) => async (page) => {
+  await open('Новый чат')(page);
+  await open(name)(page);
+};
 const rowMenu = async (page) => {
   const row = page.locator('.row.me').last();
   await row.hover();
@@ -49,7 +58,10 @@ const screens = [
   ['intercepted', 'intercepted'],
   ['wrong-clock', 'wrongClock'],
   ['request', 'people', (page) => page.getByRole('button', { name: /Олег/ }).click()],
-  ['followed', 'people', (page) => page.getByRole('button', { name: /Сосед снизу/ }).click()],
+  ['followed', 'people', async (page) => {
+    await page.locator('.waiting-list summary').click();
+    await page.getByRole('button', { name: /Сосед снизу/ }).click();
+  }],
   ['chat', 'people', open('Марина')],
   ['chat-writing', 'people', async (page) => {
     await open('Марина')(page);
@@ -78,7 +90,6 @@ const screens = [
   }],
   ['chat-locked', 'locked', open('Марина')],
   ['search', 'people', async (page) => {
-    await open('Поиск по всем сообщениям')(page);
     await page.getByRole('searchbox').fill('сооб');
     await page.locator('.found-list li').first().waitFor();
   }],
@@ -89,7 +100,7 @@ const screens = [
   ['groups', 'groups'],
   ['group-invitation', 'groups', (page) => page.getByRole('button', { name: /Хор на Пушкинской/ }).click()],
   ['group-new', 'groups', async (page) => {
-    await open('Новая группа')(page);
+    await newChat('Новая группа')(page);
     await page.getByRole('textbox').fill('Дача');
     await page.getByRole('checkbox').first().check();
   }],
@@ -108,22 +119,22 @@ const screens = [
     await open('Участники: Поход в субботу')(page);
     await page.locator('.members').getByRole('button', { name: /Вера/ }).click();
   }],
-  ['share-qr', 'people', open('Добавить человека')],
+  ['new-chat', 'people', open('Новый чат')],
+  ['chat-row-menu', 'people', (page) => page.locator('.card').nth(1).dispatchEvent('contextmenu')],
+  ['share-qr', 'people', newChat('Добавить человека')],
   ['share-link', 'people', async (page) => {
-    await open('Добавить человека')(page);
+    await newChat('Добавить человека')(page);
     await page.getByRole('tab', { name: 'Ссылка' }).click();
   }],
   ['share-nfc', 'people', async (page) => {
-    await open('Добавить человека')(page);
+    await newChat('Добавить человека')(page);
     await page.getByRole('tab', { name: 'NFC' }).click();
   }],
   ['add', 'people', async (page) => {
-    await open('Добавить человека')(page);
-    await open('У меня есть приглашение')(page);
+    await newChat('У меня есть приглашение')(page);
   }],
   ['add-confirm', 'people', async (page) => {
-    await open('Добавить человека')(page);
-    await open('У меня есть приглашение')(page);
+    await newChat('У меня есть приглашение')(page);
     await page.getByRole('textbox').fill('connect://invite/Ag');
     await open('Дальше')(page);
     await page.getByRole('heading', { name: 'Попроситься в контакты?' }).waitFor();
@@ -142,38 +153,44 @@ const screens = [
     await open('Свернуть звонок')(page);
     await open('Марина')(page);
   }],
-  ['me', 'people', tab('Я')],
-  ['backup', 'backup', tab('Я')],
+  ['me', 'people', tab('Настройки')],
+  ['me-profile', 'people', section('Имя и отпечаток|Ваше имя')],
+  ['me-look', 'people', section('Оформление')],
+  ['me-files', 'people', section('Загрузка файлов')],
+  ['me-blocked', 'people', section('Заблокированные')],
+  ['me-backup', 'people', section('Резервная копия')],
+  ['me-about', 'people', section('О приложении')],
+  ['backup', 'backup', section('Резервная копия')],
   ['move', 'people', async (page) => {
-    await tab('Я')(page);
+    await tab('Настройки')(page);
     await page.getByRole('button', { name: /Перенести на новое устройство/ }).click();
   }],
   ['move-confirm', 'people', async (page) => {
-    await tab('Я')(page);
+    await tab('Настройки')(page);
     await page.getByRole('button', { name: /Перенести на новое устройство/ }).click();
     await page.locator('.link-field').fill('connect-move:1.x');
     await open('Дальше')(page);
     await page.getByRole('heading', { name: 'Перенести профиль?' }).waitFor();
   }],
   ['move-copying', 'move-copying', async (page) => {
-    await tab('Я')(page);
+    await tab('Настройки')(page);
     await page.getByRole('button', { name: /Перенести на новое устройство/ }).click();
   }],
   ['move-lost', 'move-lost', async (page) => {
-    await tab('Я')(page);
+    await tab('Настройки')(page);
     await page.getByRole('button', { name: /Перенести на новое устройство/ }).click();
   }],
-  ['move-erase', 'locked', tab('Я')],
+  ['move-erase', 'locked', tab('Настройки')],
   ['arrival', 'arrival', (page) => page.locator('.qr path').waitFor()],
   ['arrival-copying', 'arrival-copying'],
   ['backup-phrase', 'people', async (page) => {
-    await tab('Я')(page);
+    await section('Резервная копия')(page);
     await open('Создать фразу восстановления')(page);
     await open('Показать фразу')(page);
     await page.locator('.phrase').waitFor();
   }],
   ['backup-repeat', 'people', async (page) => {
-    await tab('Я')(page);
+    await section('Резервная копия')(page);
     await open('Создать фразу восстановления')(page);
     await open('Показать фразу')(page);
     await open('Фраза записана')(page);
