@@ -19,6 +19,7 @@ import java.io.File
 /** The only screen. The interface in it is a web page of the app. */
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
+  private var isChat = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -106,15 +107,23 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  /** As in `styles.css`: the list and a conversation stand side by side. */
+  private fun isWide() = resources.configuration.screenWidthDp >= 820
+
   private fun File.hasLine(line: String) = exists() && line in readLines()
 
+  fun showHeading(ofChat: Boolean) {
+    isChat = ofChat
+    showTheme()
+  }
+
   /** The heading of the page goes on behind the clock, and the page itself everywhere else. */
-  fun showTheme() {
+  private fun showTheme() {
     val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     val isLight = night != Configuration.UI_MODE_NIGHT_YES
     val look = Look.of(this)
     val page = ColorDrawable(ContextCompat.getColor(this, look.background))
-    val bar = ColorDrawable(ContextCompat.getColor(this, look.bar))
+    val bar = ColorDrawable(ContextCompat.getColor(this, if (isChat && !isWide()) look.chatBar else look.bar))
     val top = findViewById<View>(android.R.id.content).paddingTop
     // An `InsetDrawable` would also give the window a padding.
     window.decorView.background = LayerDrawable(arrayOf(bar, page)).apply { setLayerInset(1, 0, top, 0, 0) }

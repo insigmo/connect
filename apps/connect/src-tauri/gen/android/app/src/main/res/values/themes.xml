@@ -13,7 +13,7 @@
         <item name="callFace">@color/call_face</item>
         <item name="callOnFace">@color/call_on_face</item>
         <item name="callHangUp">@color/call_hang_up</item>
-        <item name="callContourWidth">2dp</item>
+        <item name="callContourWidth">3dp</item>
         <item name="callCorner">14dp</item>
         <item name="callFaceCorner">42dp</item>
     </style>

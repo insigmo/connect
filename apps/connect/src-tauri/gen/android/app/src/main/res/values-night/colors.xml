@@ -1,20 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- As in styles.css. `background` and `bar` are seen behind the bars of the system. -->
-    <color name="background">#1A1E26</color>
-    <color name="bar">#39332A</color>
-    <color name="call_background">#1E2A35</color>
-    <color name="call_ink">#F3EEE1</color>
-    <color name="call_muted">#B9BBC0</color>
-    <color name="call_raised">#262C37</color>
-    <color name="call_quiet">#313947</color>
-    <color name="call_line">#3F4857</color>
-    <color name="call_edge">#8790A0</color>
-    <color name="call_accent">#E3BC5B</color>
-    <color name="call_contour">#6B768A</color>
-    <color name="call_face">#E5A9B0</color>
-    <color name="call_on_face">#232A3A</color>
-    <color name="call_hang_up">#B93A32</color>
+    <color name="background">#17171B</color>
+    <color name="bar">#453900</color>
+    <color name="bar_chat">#123F5C</color>
+    <color name="call_background">#0F2C3D</color>
+    <color name="call_ink">#FFFBEB</color>
+    <color name="call_muted">#C3C0B4</color>
+    <color name="call_raised">#24242B</color>
+    <color name="call_quiet">#32323B</color>
+    <color name="call_line">#41414C</color>
+    <color name="call_edge">#92929E</color>
+    <color name="call_accent">#FFD21F</color>
+    <color name="call_contour">#82828F</color>
+    <color name="call_face">#FF8FC7</color>
+    <color name="call_on_face">#000000</color>
+    <color name="call_hang_up">#D92C25</color>
 
     <color name="marshmallow_background">#1C162C</color>
     <color name="marshmallow_bar">#1C162C</color>

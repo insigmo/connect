@@ -1,3 +1,4 @@
+import { useEffect } from 'preact/hooks';
 import { t } from './i18n';
 import { useStore, useValue, type Page, type Tab } from './store';
 import { Icon, IconButton, type IconName } from './ui';
@@ -30,7 +31,10 @@ export function App() {
 /** A narrow window shows the list or a page, a wide one both side by side. */
 function Main() {
   const tab = useValue((state) => state.tab);
+  const store = useStore();
   const page = useValue((state) => state.pages.at(-1));
+  // The strip below the clock of a phone has the colour of the heading.
+  useEffect(() => store.applyTheme(), [page?.kind]);
   return (
     <div class={page ? 'app has-page' : 'app'}>
       <div class="side">

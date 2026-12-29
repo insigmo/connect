@@ -466,11 +466,12 @@ export class Store {
   }
 
   applyTheme() {
-    const { theme, look } = this.state;
+    const { theme, look, pages } = this.state;
+    const kind = pages.at(-1)?.kind;
     document.documentElement.dataset.look = look;
     if (theme === 'system') delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
-    void this.backend.setTheme(theme, look).catch(() => {});
+    void this.backend.setTheme(theme, look, kind === 'chat' || kind === 'group').catch(() => {});
   }
 }
 

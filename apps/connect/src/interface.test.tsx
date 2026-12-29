@@ -592,8 +592,17 @@ describe('the interface', () => {
     await press(t.me.looks.marshmallow);
     expect(document.documentElement.dataset.look).toBe('marshmallow');
     expect(button(t.me.looks.marshmallow).getAttribute('aria-pressed')).toBe('true');
-    expect(sent('setTheme').at(-1)).toEqual(['system', 'marshmallow']);
+    expect(sent('setTheme').at(-1)).toEqual(['system', 'marshmallow', false]);
     expect(new Store(backend).state.look).toBe('marshmallow');
+  });
+
+  it('says when the heading of a conversation is on the screen', async () => {
+    const { backend, sent } = standIn({ people: [person] }, [message]);
+    const store = await show(backend);
+    await press('Марина');
+    expect(sent('setTheme').at(-1)).toEqual(['system', 'poster', true]);
+    await act(async () => store.show('people'));
+    expect(sent('setTheme').at(-1)).toEqual(['system', 'poster', false]);
   });
 
   it('remembers the theme', async () => {
@@ -602,7 +611,7 @@ describe('the interface', () => {
     await press(t.tabs.me);
     await press(t.me.themes.dark);
     expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(sent('setTheme').at(-1)).toEqual(['dark', 'poster']);
+    expect(sent('setTheme').at(-1)).toEqual(['dark', 'poster', false]);
     expect(new Store(backend).state.theme).toBe('dark');
     await act(async () => store.setTheme('system'));
     expect(document.documentElement.dataset.theme).toBeUndefined();

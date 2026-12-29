@@ -4,9 +4,14 @@ import android.content.Context
 import androidx.core.content.edit
 
 /** The shapes and colours that the user has chosen in the interface, for what Android draws. */
-enum class Look(val style: Int, val background: Int, val bar: Int) {
-  POSTER(R.style.Theme_connect_app, R.color.background, R.color.bar),
-  MARSHMALLOW(R.style.Theme_connect_app_Marshmallow, R.color.marshmallow_background, R.color.marshmallow_bar);
+enum class Look(val style: Int, val background: Int, val bar: Int, val chatBar: Int) {
+  POSTER(R.style.Theme_connect_app, R.color.background, R.color.bar, R.color.bar_chat),
+  MARSHMALLOW(
+    R.style.Theme_connect_app_Marshmallow,
+    R.color.marshmallow_background,
+    R.color.marshmallow_bar,
+    R.color.marshmallow_bar,
+  );
 
   companion object {
     private const val NAME = "look"

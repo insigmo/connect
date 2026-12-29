@@ -50,6 +50,8 @@ class ThemeArgs {
   /** `light`, `dark`, or anything else for the theme of the phone. */
   lateinit var theme: String
   lateinit var look: String
+  /** The heading of a conversation is on the screen. */
+  var chat: Boolean = false
 }
 
 @InvokeArg
@@ -151,7 +153,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   fun setTheme(invoke: Invoke) {
     val args = invoke.parseArgs(ThemeArgs::class.java)
     Look.keep(activity, args.look)
-    (activity as? MainActivity)?.showTheme()
+    (activity as? MainActivity)?.showHeading(args.chat)
     AppCompatDelegate.setDefaultNightMode(
       when (args.theme) {
         "light" -> AppCompatDelegate.MODE_NIGHT_NO

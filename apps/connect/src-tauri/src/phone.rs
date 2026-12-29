@@ -126,15 +126,16 @@ impl Phone {
 
     /// Gives the bars of the system and the call screen the colours of the
     /// interface.
-    pub(crate) async fn set_theme(&self, theme: &str, look: &str) -> Result<(), Code> {
+    pub(crate) async fn set_theme(&self, theme: &str, look: &str, chat: bool) -> Result<(), Code> {
         #[derive(Serialize)]
         struct Colours<'a> {
             theme: &'a str,
             look: &'a str,
+            chat: bool,
         }
         let done = self
             .0
-            .run_mobile_plugin_async::<Option<Done>>("setTheme", Colours { theme, look });
+            .run_mobile_plugin_async::<Option<Done>>("setTheme", Colours { theme, look, chat });
         done.await.map(drop).map_err(|_| Failure::Internal.into())
     }
 

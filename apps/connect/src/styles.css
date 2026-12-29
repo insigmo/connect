@@ -19,100 +19,106 @@
   --round-face: 26%;
   --bubble: 14px 14px 14px 4px;
   --bubble-mine: 14px 14px 4px 14px;
-  --border: 2px solid var(--contour);
-  --field-border: 2px solid var(--contour);
-  --lift: 3px 3px 0 var(--shade);
-  --lift-small: 2px 2px 0 var(--shade);
-  --push: translate(2px, 2px);
+  --border: 3px solid var(--contour);
+  --field-border: 3px solid var(--contour);
+  --lift: 4px 4px 0 var(--shade);
+  --lift-small: 3px 3px 0 var(--shade);
+  --push: translate(3px, 3px);
   /* The height of the sections at the bottom. */
   --tabs: 70px;
 
-  --face-0: #E5A9B0;
-  --face-1: #A9C9DD;
-  --face-2: #B4D0A8;
-  --face-3: #EDC193;
-  --face-4: #C9BDE2;
-  --face-5: #EED27F;
-  --on-face: #232A3A;
+  --face-0: #FF8FC7;
+  --face-1: #7CC8FF;
+  --face-2: #9BE58A;
+  --face-3: #FFB057;
+  --face-4: #C7A6FF;
+  --face-5: #FFD21F;
+  --on-face: #000000;
 
   --answer: #1C7345;
-  --hangup: #B93A32;
-  --on-accent: #232A3A;
-  --count: #E5A9B0;
-  --on-count: #232A3A;
+  --hangup: #D92C25;
+  --on-accent: #000000;
+  --count: #FF8FC7;
+  --on-count: #000000;
   --chosen: var(--accent);
   --on-chosen: var(--on-accent);
 
   color-scheme: light;
-  --bg: #FAF5E9;
-  --bar: #F6DFA0;
-  --call: #CFE3EC;
+  --bg: #FFF7DC;
+  --bar: #FFD21F;
+  --bar-chat: #7CC8FF;
+  --call: #A9E4FF;
   --surface: #FFFFFF;
-  --raised: #EFE8D7;
-  --pressed: #E2D9C3;
-  --tint: #D5E7EF;
-  --soft: #F9E9BF;
-  --ink: #232A3A;
-  --muted: #555B68;
-  --line: #DDD5C3;
-  --edge: #6D7280;
-  --contour: #3A4356;
-  --shade: #3A4356;
-  --accent: #F0CA6B;
-  --accent-hover: #F5D684;
-  --accent-ink: #2C5873;
-  --online: #4F9E6B;
-  --missed: #A5342B;
+  --raised: #F5E9BF;
+  --pressed: #EADB9F;
+  --tint: #A9E4FF;
+  --soft: #FFEB99;
+  --ink: #000000;
+  --muted: #3F3A2C;
+  --line: #D9CDA6;
+  --edge: #5C5645;
+  --contour: #000000;
+  --shade: #000000;
+  --accent: #FFD21F;
+  --accent-hover: #FFDE57;
+  --accent-ink: #000000;
+  --online: #00B866;
+  --missed: #B3201A;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #1A1E26;
-    --bar: #39332A;
-    --call: #1E2A35;
-    --surface: #262C37;
-    --raised: #313947;
-    --pressed: #3F4959;
-    --tint: #2A3B48;
-    --soft: #453B24;
-    --ink: #F3EEE1;
-    --muted: #B9BBC0;
-    --line: #3F4857;
-    --edge: #8790A0;
-    --contour: #6B768A;
-    --shade: #0C0F14;
-    --accent: #E3BC5B;
-    --accent-hover: #EECB74;
-    --accent-ink: #9CC7E0;
-    --online: #74BE8B;
-    --missed: #FF9F90;
+    --bg: #17171B;
+    --bar: #453900;
+    --bar-chat: #123F5C;
+    --call: #0F2C3D;
+    --surface: #24242B;
+    --raised: #32323B;
+    --pressed: #42424E;
+    --tint: #143C54;
+    --soft: #4D4000;
+    --ink: #FFFBEB;
+    --muted: #C3C0B4;
+    --line: #41414C;
+    --edge: #92929E;
+    --contour: #82828F;
+    --shade: #000000;
+    --accent: #FFD21F;
+    --accent-hover: #FFDE57;
+    --accent-ink: #FFD21F;
+    --online: #2FE08D;
+    --missed: #FF9A94;
   }
 }
 
 /* The same as above, for users who chose the dark theme themselves. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1A1E26;
-  --bar: #39332A;
-  --call: #1E2A35;
-  --surface: #262C37;
-  --raised: #313947;
-  --pressed: #3F4959;
-  --tint: #2A3B48;
-  --soft: #453B24;
-  --ink: #F3EEE1;
-  --muted: #B9BBC0;
-  --line: #3F4857;
-  --edge: #8790A0;
-  --contour: #6B768A;
-  --shade: #0C0F14;
-  --accent: #E3BC5B;
-  --accent-hover: #EECB74;
-  --accent-ink: #9CC7E0;
-  --online: #74BE8B;
-  --missed: #FF9F90;
+  --bg: #17171B;
+  --bar: #453900;
+  --bar-chat: #123F5C;
+  --call: #0F2C3D;
+  --surface: #24242B;
+  --raised: #32323B;
+  --pressed: #42424E;
+  --tint: #143C54;
+  --soft: #4D4000;
+  --ink: #FFFBEB;
+  --muted: #C3C0B4;
+  --line: #41414C;
+  --edge: #92929E;
+  --contour: #82828F;
+  --shade: #000000;
+  --accent: #FFD21F;
+  --accent-hover: #FFDE57;
+  --accent-ink: #FFD21F;
+  --online: #2FE08D;
+  --missed: #FF9A94;
 }
+
+/* Black on cream does not look like a link. */
+:root[data-look="poster"] .link, :root[data-look="poster"] .alt button:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 
 /* ---------- Marshmallow ---------- */
 :root[data-look="marshmallow"] {
@@ -141,6 +147,7 @@
   --hangup: #C62F58;
   --accent: #7A4FE0;
   --accent-hover: #6B40D2;
+  --bar-chat: var(--bar);
   --on-accent: #FFFFFF;
   --count: #7A4FE0;
   --on-count: #FFFFFF;
@@ -250,8 +257,9 @@ small { font-size: .8125rem; color: var(--muted); }
 }
 
 /* ---------- Window ---------- */
-/* On an iPhone the bar goes on below the clock. Android draws this strip itself. */
 .app { background: linear-gradient(var(--bar) 0 0) 0 0 / 100% env(safe-area-inset-top) no-repeat; height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--bottom) env(safe-area-inset-left); }
+/* On an iPhone the bar goes on below the clock. Android draws this strip itself. */
+@media (max-width: 819px) { .app:has(.main .chead) { background-image: linear-gradient(var(--bar-chat) 0 0); } }
 .side, .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .app:not(.has-page) .main, .app.has-page .side { display: none; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; }
@@ -419,7 +427,7 @@ small { font-size: .8125rem; color: var(--muted); }
 
 /* ---------- Chat ---------- */
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
-.chead { flex: none; min-height: 60px; padding: 6px 8px 6px 4px; display: flex; align-items: center; gap: 4px; border-bottom: var(--border); background: var(--bar); }
+.chead { flex: none; min-height: 60px; padding: 6px 8px 6px 4px; display: flex; align-items: center; gap: 4px; border-bottom: var(--border); background: var(--bar-chat); }
 .chead .face { width: 40px; height: 40px; font-size: 1.125rem; }
 .chead .who { flex: 1; min-width: 0; display: block; padding-left: 8px; }
 .chead h1 { font-size: 1.0625rem; }
@@ -464,8 +472,8 @@ small { font-size: .8125rem; color: var(--muted); }
 .picture-large { min-height: 0; overflow: auto; display: grid; place-items: center; }
 .picture-large img { max-width: 100%; max-height: 70vh; border-radius: 12px; }
 .file { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.file .sq { color: var(--ink); }
 .me .m:not(.wait) .file .sq { background: var(--on-accent); color: var(--accent); }
+.file .sq { background: var(--face-2); color: var(--on-face); }
 .file > div { min-width: 0; }
 .file-name { font-weight: 600; line-height: 1.25; }
 .file-note { font-size: .8125rem; }
@@ -545,9 +553,9 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .looks button { padding: 6px 6px 10px; border-radius: var(--round); border: 2px solid var(--line); display: grid; gap: 8px; justify-items: center; font-size: .9375rem; }
 .looks [aria-pressed="true"] { border-color: var(--accent-ink); outline: 1px solid var(--accent-ink); font-weight: 600; }
 /* A small picture with the light colours of each look, whichever is in use. */
-.sample { width: 100%; height: 76px; padding: 10px; display: grid; gap: 8px; align-content: center; border-radius: 10px; background: #FAF5E9; }
-.sample i { width: 62%; height: 22px; border: 2px solid #3A4356; border-radius: 7px; background: #FFFFFF; box-shadow: 2px 2px 0 #3A4356; }
-.sample i + i { justify-self: end; background: #F0CA6B; }
+.sample { width: 100%; height: 76px; padding: 10px; display: grid; gap: 8px; align-content: center; border-radius: 10px; background: #FFF7DC; }
+.sample i { width: 62%; height: 22px; border: 2px solid #000000; border-radius: 7px; background: #FFFFFF; box-shadow: 2px 2px 0 #000000; }
+.sample i + i { justify-self: end; background: #FFD21F; }
 .sample.marshmallow { border-radius: 20px; background: #F3EDFF; }
 .sample.marshmallow i { border: 0; border-radius: 12px; box-shadow: 0 3px 8px rgb(80 40 170 / .18); }
 .sample.marshmallow i + i { background: #7A4FE0; }

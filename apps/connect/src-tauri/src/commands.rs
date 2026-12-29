@@ -620,9 +620,14 @@ pub(crate) async fn call_history(
 /// Gives the bars of the system the theme and the look that the interface has.
 #[cfg(mobile)]
 #[tauri::command]
-pub(crate) async fn set_theme(handle: AppHandle, theme: String, look: String) -> Result<(), Code> {
+pub(crate) async fn set_theme(
+    handle: AppHandle,
+    theme: String,
+    look: String,
+    chat: bool,
+) -> Result<(), Code> {
     let phone = handle.state::<Phone>().inner().clone();
-    phone.set_theme(&theme, &look).await
+    phone.set_theme(&theme, &look, chat).await
 }
 
 /// Gives the frame of the window the theme that the interface has.

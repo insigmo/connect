@@ -561,7 +561,8 @@ export interface Backend {
   settings(): Promise<Settings>;
   setName(name: string): Promise<void>;
   setDownloadLimit(bytes: number): Promise<void>;
-  setTheme(theme: Theme, look: Look): Promise<void>;
+  /** `chat` says that the heading of a conversation is below the clock of a phone. */
+  setTheme(theme: Theme, look: Look, chat: boolean): Promise<void>;
   /** Opens a web address in the browser. */
   openLink(url: string): Promise<void>;
   /** A phone can pass a text to another app, and it stops apps in the background. */
