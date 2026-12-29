@@ -88,6 +88,7 @@ class KeyVault(context: Context) {
     const val VERSION: Byte = 1
     const val NONCE_LEN = 12
     const val TAG_BITS = 128
-    val NAME = Regex("[0-9a-f]{1,64}")
+    /** The number of a profile, and what else `profile` in Rust keeps for it. */
+    val NAME = Regex("[0-9a-f]{1,64}(\\.(arriving|backup))?")
   }
 }
