@@ -59,7 +59,7 @@ use crate::{
 const WINDOW: &str = "main";
 /// The one event for the interface. Its payload says what happened.
 const EVENT: &str = "connect";
-/// Scheme under which the webview gets stored pictures.
+/// Scheme under which the webview gets stored pictures and those about to be sent.
 const PICTURE: &str = "picture";
 
 /// Runs the application until the user closes it.
@@ -103,9 +103,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(PICTURE, |context, request, responder| {
             let app = context.app_handle().state::<Arc<App>>().inner().clone();
-            let hash = request.uri().path().trim_start_matches('/').to_owned();
+            let id = request.uri().path().trim_start_matches('/').to_owned();
             async_runtime::spawn(async move {
-                responder.respond(picture_response(app.picture(&hash).await));
+                responder.respond(picture_response(app.picture(&id).await));
             });
         })
         .invoke_handler(commands::handler!())
@@ -145,7 +145,6 @@ pub fn run() {
             setup.manage(app.clone());
             setup.manage(Closing::default());
             open_window(&handle, webview_data)?;
-            #[cfg(mobile)]
             forget_copies(&handle);
             #[cfg(target_os = "android")]
             {
@@ -165,15 +164,14 @@ pub fn run() {
     application.run(on_run_event);
 }
 
-/// Where the app makes copies of files for a while, on the way in or out.
-#[cfg(mobile)]
+/// Where the app makes copies of files for a while, on the way in or out. Every profile
+/// has a folder of its own, because the identifier names it.
 fn copies_folder(handle: &AppHandle) -> Option<PathBuf> {
     let cache = handle.path().app_cache_dir().ok()?;
     Some(cache.join("outgoing"))
 }
 
 /// Deletes the copies that were still needed when the app was ended.
-#[cfg(mobile)]
 fn forget_copies(handle: &AppHandle) {
     if let Some(folder) = copies_folder(handle) {
         let _ = std::fs::remove_dir_all(folder);
@@ -363,7 +361,13 @@ fn on_window_event(handle: &AppHandle, event: &WindowEvent) {
             #[cfg(target_os = "ios")]
             async_runtime::spawn(async move { app.network_changed().await });
         }
+        #[cfg(desktop)]
+        WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => app.files_over(true),
+        #[cfg(desktop)]
+        WindowEvent::DragDrop(DragDropEvent::Leave) => app.files_over(false),
         WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+            #[cfg(desktop)]
+            app.files_over(false);
             let paths = paths.clone();
             async_runtime::spawn(async move { app.files_dropped(paths).await });
         }

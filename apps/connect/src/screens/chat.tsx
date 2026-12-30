@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from 'preact/hooks';
 import type { Message, Person } from '../backend/types';
-import { plain } from '../format';
+import { nowSeconds, plain, presence } from '../format';
 import { t } from '../i18n';
+import { hasKeyboard } from '../platform';
 import { useStore, useValue } from '../store';
 import { talkWith } from '../talk';
 import { Face, IconButton } from '../ui';
@@ -23,6 +24,8 @@ function Conversation({ person, at }: { person: Person; at: number | undefined }
   const name = plain(person.name);
   const isLocked = useValue((state) => state.status.phase === 'ready' && state.status.locked);
   const talk = useMemo(() => talkWith(store.backend, contact), [contact]);
+  // Another conversation begins without a search.
+  useEffect(() => () => store.set({ isFinding: false }), []);
   const isWaiting = (last: Message) => last.delivery === 'waiting' && !person.online;
   let stopped = null;
   if (person.blocked) {
@@ -62,29 +65,39 @@ function Head({ person }: { person: Person }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const name = plain(person.name);
   const canCall = useValue((state) => state.calls !== 'unavailable') && !person.blocked;
+  const isTyping = useValue((state) => state.typing.includes(person.id));
   const call = canCall && person.online ? 'plain ready' : 'plain';
-  useEffect(() => heading.current?.focus({ preventScroll: true }), [person.id]);
+  // On a computer the field to write has the focus, see `Composer`.
+  useEffect(() => {
+    if (!hasKeyboard()) heading.current?.focus({ preventScroll: true });
+  }, [person.id]);
   return (
     <div class="chead">
       <IconButton icon="back" class="plain back" label={t.common.back} onClick={() => store.back()} />
       <div class="whom">
-      <Face id={person.id} name={name} />
-      <div class="who">
-        <h1 ref={heading} tabIndex={-1}>
-          <button
-            type="button"
-            title={t.chat.person(name)}
-            onClick={() => store.push({ kind: 'person', contact: person.id })}
-          >
-            <bdi>{name}</bdi>
-          </button>
-        </h1>
-        <p class={person.online ? 'on' : ''} role="status">
-          {person.online ? t.people.online : t.people.offline}
-        </p>
+        <Face id={person.id} name={name} />
+        <div class="who">
+          <h1 ref={heading} tabIndex={-1}>
+            <button
+              type="button"
+              title={t.chat.person(name)}
+              onClick={() => store.push({ kind: 'person', contact: person.id })}
+            >
+              <bdi>{name}</bdi>
+            </button>
+          </h1>
+          {isTyping ? (
+            <p class="typing" role="status">
+              {t.people.typing}
+            </p>
+          ) : (
+            <p class={person.online ? 'on' : ''} role="status">
+              {presence(person, nowSeconds())}
+            </p>
+          )}
+        </div>
       </div>
-      </div>
-      <IconButton icon="search" class="plain find" label={t.chat.search} onClick={() => store.push({ kind: 'search', contact: person.id })} />
+      <IconButton icon="search" class="plain find" label={t.chat.search} onClick={() => store.set({ isFinding: true })} />
       <IconButton
         icon="video"
         class={call}

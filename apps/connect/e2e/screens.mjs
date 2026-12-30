@@ -5,7 +5,8 @@
 //
 //   npm run screens [-- <folder for the pictures> [android|iphone|wide]]
 //
-// It needs an installed Chrome, or another Chromium in CONNECT_BROWSER.
+// It needs an installed Chrome, or another Chromium in CONNECT_BROWSER. Several devices can be
+// taken at the same time, each by a run of its own.
 
 import { mkdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -17,8 +18,9 @@ import { checkPage } from './check-page.mjs';
 const folder = resolve(process.argv[2] ?? 'e2e/.run/screens');
 mkdirSync(folder, { recursive: true });
 
-const server = await createServer({ mode: 'demo', logLevel: 'error', server: { port: 5199, strictPort: true } });
+const server = await createServer({ mode: 'demo', logLevel: 'error', server: { port: 5199, strictPort: false } });
 await server.listen();
+const { port } = server.httpServer.address();
 const { CONNECT_BROWSER: executablePath } = process.env;
 const browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' });
 
@@ -75,6 +77,41 @@ const screens = [
     await open('Марина')(page);
     await rowMenu(page);
   }],
+  ['chat-choose', 'people', async (page) => {
+    await open('Марина')(page);
+    await rowMenu(page);
+    await open('Выбрать')(page);
+    await page.locator('.pick').nth(-3).click();
+  }],
+  ['chat-forward', 'groups', async (page) => {
+    await open('Марина')(page);
+    await rowMenu(page);
+    await open('Переслать')(page);
+    await page.getByRole('checkbox').first().check();
+  }],
+  ['chat-find', 'people', async (page) => {
+    await open('Тимур')(page);
+    await page.keyboard.press('Control+f');
+    await page.getByRole('searchbox', { name: 'Поиск в переписке' }).fill('сообщ');
+    await page.locator('.find-bar p').getByText('1 из').waitFor();
+  }],
+  ['chat-unread', 'unread', async (page) => {
+    await open('Тимур')(page);
+    await page.locator('.news').waitFor();
+  }],
+  ['chat-emoji', 'people', async (page) => {
+    await open('Марина')(page);
+    await open('Эмодзи')(page);
+  }, 'wide'],
+  ['chat-typing', 'shelf', async (page) => {
+    await open('Тимур')(page);
+    await page.locator('.chead .typing').waitFor();
+  }],
+  ['chat-album', 'people', async (page) => {
+    await open('Марина')(page);
+    await page.locator('.album').scrollIntoViewIfNeeded();
+  }],
+  ['shelf', 'shelf', (page) => page.locator('.card .typing').waitFor()],
   ['chat-remove', 'people', async (page) => {
     await open('Марина')(page);
     await rowMenu(page);
@@ -86,7 +123,7 @@ const screens = [
   }],
   ['chat-picture', 'people', async (page) => {
     await open('Марина')(page);
-    await page.getByRole('button', { name: /Открыть картинку/ }).click();
+    await page.getByRole('button', { name: 'Открыть картинку чайник.png' }).click();
   }],
   ['chat-locked', 'locked', open('Марина')],
   ['search', 'people', async (page) => {
@@ -158,6 +195,7 @@ const screens = [
   ['me-notices', 'people', section('Уведомления')],
   ['me-look', 'people', section('Оформление')],
   ['me-files', 'people', section('Загрузка файлов')],
+  ['me-keys', 'people', section('Горячие клавиши'), 'wide'],
   ['me-blocked', 'people', section('Заблокированные')],
   ['me-backup', 'people', section('Резервная копия')],
   ['me-about', 'people', section('О приложении')],
@@ -245,7 +283,7 @@ async function take({ device, variant, screen: [name, scene, go] }) {
     if (message.type() === 'error') problems.push(`${file}: ${message.text()}`);
   });
   try {
-    await page.goto(`http://127.0.0.1:5199/?scene=${scene}`);
+    await page.goto(`http://127.0.0.1:${port}/?scene=${scene}`);
     await page.locator('h1').first().waitFor();
     await go?.(page);
     await page.mouse.move(0, 0);

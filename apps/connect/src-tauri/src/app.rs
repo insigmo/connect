@@ -5,6 +5,7 @@ pub(crate) mod backup;
 pub(crate) mod groups;
 pub(crate) mod moving;
 pub(crate) mod notice;
+pub(crate) mod shelf;
 
 use std::{
     path::PathBuf,
@@ -66,6 +67,7 @@ struct State {
     opened_invite: Option<String>,
     opened_talk: Option<String>,
     last_retry: Option<Instant>,
+    last_seen: shelf::LastSeen,
     /// The media that were given to the devices last. One call can have several in a
     /// row, if its connection broke before anything was heard.
     served: Weak<Call>,
@@ -110,6 +112,7 @@ impl App {
             opened_invite: options.invite.take(),
             opened_talk: None,
             last_retry: None,
+            last_seen: shelf::LastSeen::new(),
             served: Weak::new(),
             backup: backup::Pending::default(),
             receiving: None,
@@ -210,6 +213,7 @@ impl App {
         let config = profile.into_config(self.options.network(), calls);
         let (messenger, events) = Messenger::start(config).await?;
         let locked = messenger.is_locked();
+        self.recall_last_seen(&messenger).await;
         if let Some(devices) = &self.devices {
             devices.attach(&messenger);
         }
@@ -237,6 +241,7 @@ impl App {
     async fn close_messenger(&self) {
         let running = self.state().running.take();
         if let Some(Running { messenger, tasks }) = running {
+            self.saw_everyone(&messenger).await;
             if timeout(STOP_PATIENCE, messenger.stop()).await.is_err() {
                 eprintln!("the messenger did not stop in time");
             }
@@ -278,9 +283,15 @@ impl App {
                 Event::ConversationChanged { contact } => AppEvent::Conversation {
                     contact: id(contact),
                 },
-                Event::Presence { contact, online } => AppEvent::Presence {
+                Event::Presence { contact, online } => {
+                    self.saw(&messenger, &[contact]).await;
+                    AppEvent::Presence {
+                        contact: id(contact),
+                        online,
+                    }
+                }
+                Event::Typing { contact } => AppEvent::Typing {
                     contact: id(contact),
-                    online,
                 },
                 Event::FileProgress {
                     contact,
@@ -502,9 +513,7 @@ impl App {
     pub(crate) async fn overview(&self) -> Result<Overview, Code> {
         let messenger = self.messenger()?;
         let mut overview = messenger.read(Overview::read).await?;
-        for person in &mut overview.people {
-            person.online = messenger.is_online(&parse_profile(&person.id)?);
-        }
+        self.complete_presence(&messenger, &mut overview)?;
         Ok(overview)
     }
 
@@ -552,7 +561,10 @@ impl App {
     }
 
     pub(crate) async fn remove_contact(&self, id: &str) -> Result<(), Code> {
-        Ok(self.messenger()?.remove_contact(parse_profile(id)?).await?)
+        let (messenger, contact) = (self.messenger()?, parse_profile(id)?);
+        messenger.remove_contact(contact).await?;
+        self.forget_last_seen(&messenger, &contact).await;
+        Ok(())
     }
 
     pub(crate) async fn messages(
@@ -659,6 +671,35 @@ impl App {
         picked.await.map_err(|_| Failure::Internal)?
     }
 
+    /// Takes a file of a message, to send it to somebody else as well.
+    pub(crate) async fn pick_stored(&self, hash: &str, name: &str) -> Result<PickedFile, Code> {
+        let path = self.stored(parse_hash(hash)?).await?;
+        self.paths.add_stored(path, name)
+    }
+
+    /// Takes what the user has pasted, and keeps it in `folder` until it is sent.
+    pub(crate) async fn paste(
+        self: &Arc<Self>,
+        folder: PathBuf,
+        name: String,
+        content: Vec<u8>,
+    ) -> Result<PickedFile, Code> {
+        let app = self.clone();
+        let pasted = spawn_blocking(move || {
+            std::fs::create_dir_all(&folder).map_err(|_| Code::Storage)?;
+            let path = folder.join(files::random_name()?);
+            std::fs::write(&path, &content).map_err(|_| Code::Storage)?;
+            app.paths.add_copy(path, &name, content.len() as u64)
+        });
+        pasted.await.map_err(|_| Failure::Internal)?
+    }
+
+    /// The user drags files over the window, or has stopped.
+    #[cfg(desktop)]
+    pub(crate) fn files_over(&self, on: bool) {
+        (self.report)(AppEvent::FilesOver { on });
+    }
+
     pub(crate) async fn files_dropped(self: &Arc<Self>, paths: Vec<PathBuf>) {
         if let Ok(files) = self.pick(paths).await
             && !files.is_empty()
@@ -724,8 +765,12 @@ impl App {
         self.paths.get(token)
     }
 
-    pub(crate) async fn picture(&self, hash: &str) -> Option<(&'static str, Vec<u8>)> {
-        let path = self.stored(parse_hash(hash).ok()?).await.ok()?;
+    /// A stored picture by its hash, or one that the user picked by its token.
+    pub(crate) async fn picture(&self, id: &str) -> Option<(&'static str, Vec<u8>)> {
+        let path = match parse_hash(id) {
+            Ok(hash) => self.stored(hash).await.ok()?,
+            Err(_) => self.paths.get(id).ok()?,
+        };
         let read = spawn_blocking(move || files::read_picture(&path));
         read.await.ok()?.ok()?
     }

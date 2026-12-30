@@ -7,6 +7,7 @@ pub(crate) mod backup;
 pub(crate) mod groups;
 pub(crate) mod moving;
 pub(crate) mod notice;
+pub(crate) mod shelf;
 
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
@@ -62,6 +63,11 @@ macro_rules! handler {
             crate::commands::react,
             crate::commands::mark_read,
             crate::commands::pick_files,
+            crate::commands::shelf::pick_stored,
+            crate::commands::shelf::paste_file,
+            crate::commands::shelf::shelf,
+            crate::commands::shelf::save_shelf,
+            crate::commands::shelf::tell_typing,
             crate::commands::forget_files,
             crate::commands::request_file,
             crate::commands::save_file,

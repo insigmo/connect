@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { plain } from '../format';
+import { nowSeconds, plain, presence } from '../format';
 import { t } from '../i18n';
 import { useStore, useValue } from '../store';
 import { Face, Icon, type IconName, PageHead } from '../ui';
@@ -40,13 +40,13 @@ export function NewChatPage() {
               <h2>{t.people.contacts}</h2>
               {people.length > 7 && <SearchField label={t.people.contacts} value={query} onChange={setQuery} />}
               <ul class="contacts">
-                {known.map(({ id, name, online }) => (
+                {known.map(({ id, name, online, seenAt }) => (
                   <li key={id}>
                     <button type="button" onClick={() => store.open({ kind: 'chat', contact: id })}>
                       <Face id={id} name={plain(name)} />
                       <span>
                         <bdi>{plain(name)}</bdi>
-                        <small class={online ? 'on' : undefined}>{online ? t.people.online : t.people.offline}</small>
+                        <small class={online ? 'on' : undefined}>{presence({ online, seenAt }, nowSeconds())}</small>
                       </span>
                     </button>
                   </li>

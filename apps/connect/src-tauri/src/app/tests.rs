@@ -4,6 +4,7 @@
 mod backup;
 mod groups;
 mod moving;
+mod shelf;
 
 use std::{fs, net::Ipv4Addr, path::Path};
 

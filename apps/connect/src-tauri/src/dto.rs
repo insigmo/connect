@@ -147,6 +147,10 @@ pub(crate) enum AppEvent {
         contact: String,
         online: bool,
     },
+    /// The contact is writing. It comes again while they go on.
+    Typing {
+        contact: String,
+    },
     Progress {
         contact: String,
         hash: String,
@@ -178,6 +182,11 @@ pub(crate) enum AppEvent {
     InviteOpened,
     FilesDropped {
         files: Vec<PickedFile>,
+    },
+    /// The user drags files over the window, or has stopped.
+    #[cfg_attr(mobile, allow(dead_code, reason = "nothing is dragged on a phone"))]
+    FilesOver {
+        on: bool,
     },
     Call {
         call: CallDto,
@@ -520,13 +529,15 @@ pub(crate) struct PersonDto {
     pub(crate) name: String,
     pub(crate) blocked: bool,
     pub(crate) online: bool,
+    /// When the person was last online, if this device has noticed it.
+    pub(crate) seen_at: Option<u64>,
     pub(crate) unread: u64,
     pub(crate) added_at: u64,
     pub(crate) last: Option<LastMessageDto>,
 }
 
 impl PersonDto {
-    /// Whether the person is online is not in the database.
+    /// Whether the person is online, or was, is added later.
     fn read(store: &Store, contact: Contact) -> Result<Self, StoreError> {
         let last = store
             .messages(&contact.profile, PageStart::Newest, 1)?
@@ -545,6 +556,7 @@ impl PersonDto {
             name: contact.name,
             blocked: contact.state == ContactState::Blocked,
             online: false,
+            seen_at: None,
             unread: store.unread_count(&contact.profile)?,
             added_at: contact.added_at,
             last,
@@ -945,6 +957,11 @@ mod tests {
         let network = NetworkState::Unreachable;
         let expected = json!({ "type": "network", "network": "unreachable" });
         assert_eq!(event(AppEvent::Network { network }), expected);
+        let contact = "01".into();
+        let expected = json!({ "type": "typing", "contact": "01" });
+        assert_eq!(event(AppEvent::Typing { contact }), expected);
+        let expected = json!({ "type": "filesOver", "on": true });
+        assert_eq!(event(AppEvent::FilesOver { on: true }), expected);
         let status = Status::New;
         let expected = json!({ "type": "status", "status": { "phase": "new" } });
         assert_eq!(event(AppEvent::Status { status }), expected);

@@ -26,6 +26,7 @@ export function SectionPage({ section }: { section: Section }) {
           {section === 'notices' && <NoticesSection settings={settings} />}
           {section === 'look' && <Looks />}
           {section === 'files' && <Files settings={settings} />}
+          {section === 'keys' && <Keys />}
           {section === 'blocked' && <Blocked />}
           {section === 'backup' && <BackupBox />}
           {section === 'about' && <About settings={settings} />}
@@ -134,6 +135,31 @@ function Looks() {
         options={(['system', 'light', 'dark'] as Theme[]).map((value) => ({ value, label: t.me.themes[value] }))}
       />
     </section>
+  );
+}
+
+function Keys() {
+  // The names on the keys of a Mac. There the command key with the tabulator changes the program.
+  const isMac = /\bMacintosh\b/.test(navigator.userAgent);
+  const spell = (key = '') => (isMac ? key.replace(/Ctrl(?! Tab)/, '⌘').replace('Alt', '⌥').replace('Shift', '⇧') : key);
+  return (
+    <>
+      {t.keys.map(({ title, keys }) => (
+        <section key={title} class="box">
+          <h2>{title}</h2>
+          <dl class="keys">
+            {keys.map(([key, meaning]) => (
+              <div key={meaning}>
+                <dt>
+                  <kbd>{spell(key)}</kbd>
+                </dt>
+                <dd>{meaning}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
+    </>
   );
 }
 

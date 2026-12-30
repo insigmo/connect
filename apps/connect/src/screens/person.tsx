@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { fingerprint, plain } from '../format';
+import { fingerprint, nowSeconds, plain, presence } from '../format';
 import { t } from '../i18n';
 import { useStore, useValue } from '../store';
 import { Confirm, Face, Icon, PageHead } from '../ui';
@@ -53,6 +53,7 @@ export function PersonPage({ contact }: { contact: string }) {
     if (await store.attempt(backend.renameContact(contact, newName))) store.toast(t.person.renamed);
   };
   const close = () => setAsked(null);
+  const isMuted = useValue((state) => state.shelf.muted.includes(contact));
 
   return (
     <>
@@ -65,7 +66,7 @@ export function PersonPage({ contact }: { contact: string }) {
               <h2>
                 <bdi>{name}</bdi>
               </h2>
-              <p class={person.online ? 'meta on' : 'meta'}>{person.online ? t.people.online : t.people.offline}</p>
+              <p class={person.online ? 'meta on' : 'meta'}>{presence(person, nowSeconds())}</p>
             </div>
           </div>
           <div class="quick">
@@ -73,13 +74,17 @@ export function PersonPage({ contact }: { contact: string }) {
               <Icon name="phone" />
               {t.chat.call}
             </button>
-            <button type="button" disabled={person.blocked} onClick={() => void store.startCall(contact, true)}>
+            <button type="button" disabled={person.blocked} aria-label={t.chat.video} onClick={() => void store.startCall(contact, true)}>
               <Icon name="video" />
-              {t.chat.video}
+              {t.person.video}
             </button>
             <button type="button" onClick={() => store.push({ kind: 'search', contact })}>
               <Icon name="search" />
               {t.person.search}
+            </button>
+            <button type="button" aria-pressed={isMuted} onClick={() => store.toggleMuted(contact)}>
+              <Icon name={isMuted ? 'mute' : 'bell'} />
+              {isMuted ? t.person.muted : t.person.sound}
             </button>
           </div>
           <NameField label={t.person.name} name={person.name} onSave={rename} />
@@ -116,7 +121,7 @@ export function PersonPage({ contact }: { contact: string }) {
           title={t.person.removeTitle(name)}
           text={t.person.removeText}
           action={t.person.remove}
-          onConfirm={() => void store.attempt(backend.removeContact(contact))}
+          onConfirm={() => void store.attempt(backend.removeContact(contact).then(() => store.forgetTalk(contact)))}
           onClose={close}
         />
       )}

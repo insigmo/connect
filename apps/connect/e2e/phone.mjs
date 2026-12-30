@@ -375,7 +375,7 @@ async function run() {
     step('the back button closes the page, then leaves the app; a message arrives after the return');
 
     await phone.kill();
-    await computer.page.locator('.chead').getByText('не в сети').waitFor();
+    await computer.page.locator('.chead').getByText('был(а) в сети в').waitFor();
     await computer.say('Телефон убили?');
     await computer.message('Телефон убили?').getByText('ждёт получателя').waitFor();
     phone.settings({ CONNECT_TEST_PICK: document('Фото с телефона.png') });

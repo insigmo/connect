@@ -2,6 +2,7 @@ import { t } from './i18n';
 
 const time = new Intl.DateTimeFormat(t.locale, { hour: '2-digit', minute: '2-digit' });
 const shortDate = new Intl.DateTimeFormat(t.locale, { day: 'numeric', month: 'short' });
+const weekday = new Intl.DateTimeFormat(t.locale, { weekday: 'short' });
 const longDate = new Intl.DateTimeFormat(t.locale, { day: 'numeric', month: 'long' });
 const longDateWithYear = new Intl.DateTimeFormat(t.locale, { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -25,9 +26,28 @@ export function dayTitle(seconds: number, now: number): string {
   return (isThisYear ? longDate : longDateWithYear).format(date(seconds));
 }
 
-/** The time in a list: today's as a clock, others as a date. */
-export const listTime = (seconds: number, now: number) =>
-  isSameDay(seconds, now) ? clock(seconds) : shortDate.format(date(seconds));
+const daysAgo = (days: number, now: number) => {
+  const day = date(now);
+  day.setDate(day.getDate() - days);
+  return day.getTime() / 1000;
+};
+
+/** The time in a list: today's as a clock, that of the last days as a weekday, others as a date. */
+export function listTime(seconds: number, now: number): string {
+  if (isSameDay(seconds, now)) return clock(seconds);
+  // The same weekday a week ago would look like today.
+  const isRecent = [1, 2, 3, 4, 5, 6].some((days) => isSameDay(seconds, daysAgo(days, now)));
+  return (isRecent ? weekday : shortDate).format(date(seconds));
+}
+
+/** Whether somebody is online, or when they were. */
+export function presence({ online, seenAt }: { online: boolean; seenAt: number | null }, now: number): string {
+  if (online) return t.people.online;
+  if (seenAt === null) return t.people.offline;
+  if (isSameDay(seenAt, now)) return t.people.seenToday(clock(seenAt));
+  if (isSameDay(seenAt, daysAgo(1, now))) return t.people.seenYesterday(clock(seenAt));
+  return t.people.seenOn(shortDate.format(date(seenAt)));
+}
 
 /**
  * When a message was written. It stands under the day on which it arrived, so a

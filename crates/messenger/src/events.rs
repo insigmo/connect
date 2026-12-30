@@ -36,6 +36,12 @@ pub enum Event {
         /// Whether there is a connection now.
         online: bool,
     },
+    /// A contact is writing a message. It comes again every few seconds while they go on,
+    /// and nothing says that they have stopped.
+    Typing {
+        /// The contact.
+        contact: ProfileId,
+    },
     /// Part of a file arrived. The end is a [`Event::ConversationChanged`].
     FileProgress {
         /// Who sends the file.
@@ -106,6 +112,7 @@ impl Event {
         let contact = match self {
             Self::ConversationChanged { contact }
             | Self::Presence { contact, .. }
+            | Self::Typing { contact }
             | Self::FileProgress { contact, .. }
             | Self::DeviceConflict { contact }
             | Self::UnreadableMessage { contact } => Some(*contact),

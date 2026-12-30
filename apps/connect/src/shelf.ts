@@ -1,0 +1,54 @@
+// The order of the conversations, and what the user has decided about each of them.
+
+import type { Group, Overview, Person, Shelf } from './backend/types';
+import type { Page } from './store';
+import { groupKey } from './talk';
+
+export const emptyShelf: Shelf = { pinned: [], muted: [], drafts: {}, emoji: [] };
+
+/** How many emoji are remembered. */
+const EMOJI = 24;
+
+export type Entry = Person | Group;
+
+export const isGroup = (entry: Entry): entry is Group => 'members' in entry;
+
+export const keyOf = (entry: Entry) => (isGroup(entry) ? groupKey(entry.id) : entry.id);
+
+export const pageOf = (entry: Entry): Page =>
+  isGroup(entry) ? { kind: 'group', group: entry.id } : { kind: 'chat', contact: entry.id };
+
+/** Names the conversation that a page shows. */
+export const keyOfPage = (page: Page | undefined) =>
+  page?.kind === 'chat' ? page.contact : page?.kind === 'group' ? groupKey(page.group) : null;
+
+const time = (entry: Entry) => entry.last?.at ?? entry.addedAt;
+
+/** Pinned conversations in the order in which they were pinned, then the latest first. */
+export function inOrder<T extends Entry>(entries: T[], pinned: string[]): T[] {
+  const rank = (entry: T) => {
+    const index = pinned.indexOf(keyOf(entry));
+    return index < 0 ? pinned.length : index;
+  };
+  return [...entries].sort((a, b) => rank(a) - rank(b) || time(b) - time(a));
+}
+
+/** Everybody in the list. Blocked people are in the settings, invitations stand apart. */
+export function conversations(overview: Overview | null, pinned: string[]): Entry[] {
+  const people = (overview?.people ?? []).filter((person) => !person.blocked);
+  const groups = (overview?.groups ?? []).filter((group) => group.standing !== 'invited');
+  return inOrder([...people, ...groups], pinned);
+}
+
+/** Adds what is missing at the end, or takes it out. */
+export const toggle = (list: string[], entry: string) =>
+  list.includes(entry) ? list.filter((other) => other !== entry) : [...list, entry];
+
+export const withEmoji = (list: string[], emoji: string) =>
+  [emoji, ...list.filter((other) => other !== emoji)].slice(0, EMOJI);
+
+export function without(shelf: Shelf, talk: string): Shelf {
+  const { [talk]: _, ...drafts } = shelf.drafts;
+  const others = (list: string[]) => list.filter((other) => other !== talk);
+  return { ...shelf, pinned: others(shelf.pinned), muted: others(shelf.muted), drafts };
+}

@@ -540,6 +540,10 @@ impl Context {
     pub(crate) fn receive_signal(self: &Arc<Self>, session: &Arc<Session>, signal: Signal) {
         let mut state = self.calls.lock();
         match signal {
+            Signal::Typing => {
+                let contact = session.contact;
+                self.reporter.report(Event::Typing { contact });
+            }
             Signal::Offer(offer) => self.offered(&mut state, session, offer),
             Signal::Accept(accept) => self.accepted(&mut state, session, &accept),
             Signal::Ringing(id) => {

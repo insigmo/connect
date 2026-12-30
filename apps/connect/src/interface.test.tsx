@@ -148,7 +148,7 @@ describe('the interface', () => {
     await menu(1);
     await press(t.chat.edit);
     await write('.compose textarea', 'Иначе');
-    await press(t.chat.send);
+    await press(t.chat.saveEdit);
     expect(sent('edit')).toEqual([[person.id, '02', 'Иначе']]);
 
     await menu(1);

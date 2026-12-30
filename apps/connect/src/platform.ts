@@ -17,5 +17,8 @@ export function lookNative(): void {
   document.addEventListener('touchstart', () => {}, { passive: true });
 }
 
+/** Whether the user has a mouse, and so most likely a keyboard with real keys. */
+export const hasKeyboard = () => matchMedia('(pointer: fine)').matches;
+
 /** Whether a long press opens no menu by itself. */
 export const needsHold = () => document.documentElement.dataset.platform === 'ios';

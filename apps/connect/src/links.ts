@@ -29,6 +29,17 @@ export function webAddress(text: string): string | null {
   }
 }
 
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Splits a text at the words that begin with one of those in `query`, as the search finds them. */
+export function marked(text: string, query: string): { text: string; isMarked: boolean }[] {
+  const words = query.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(escape);
+  if (words.length === 0) return [{ text, isMarked: false }];
+  const parts = text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${words.join('|')})`, 'giu'));
+  // The words that were found stand at every second place.
+  return parts.map((part, index) => ({ text: part, isMarked: index % 2 === 1 })).filter((part) => part.text);
+}
+
 /** Splits a message into text and links. Nothing here becomes HTML. */
 export function split(text: string): Piece[] {
   const pieces: Piece[] = [];

@@ -14,7 +14,7 @@ use connect_store::Store;
 use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 
-use super::{App, groups::StandingDto};
+use super::{App, groups::StandingDto, shelf::read_shelf};
 use crate::{
     dto::{AppEvent, Overview},
     error::Code,
@@ -183,9 +183,13 @@ impl App {
         let mut seen = Seen::default();
         loop {
             // A failure of the storage is reported where it happens.
-            let read = |store: &Store| Ok((Overview::read(store)?, read_setting(store)?));
-            if let Ok((overview, notices)) = messenger.read(read).await {
-                let News { new, gone } = seen.compare(&overview);
+            let read = |store: &Store| {
+                let muted = read_shelf(store)?.muted;
+                Ok((Overview::read(store)?, read_setting(store)?, muted))
+            };
+            if let Ok((overview, notices, muted)) = messenger.read(read).await {
+                let News { mut new, gone } = seen.compare(&overview);
+                new.retain(|notice| notice.request || !muted.contains(&notice.talk));
                 for talk in gone {
                     (self.report)(AppEvent::NoticeGone { talk });
                 }
@@ -247,6 +251,7 @@ mod tests {
             name: format!("Name of {id}"),
             blocked: false,
             online: false,
+            seen_at: None,
             unread,
             added_at: 0,
             last: Some(LastMessageDto::for_test(text)),

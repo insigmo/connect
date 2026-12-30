@@ -21,6 +21,25 @@ export async function loadNewest(read: Read): Promise<Loaded> {
   return { messages, hasOlder: messages.length === PAGE, hasNewer: false };
 }
 
+/** What counts as new. Calls that were answered do not. */
+const isNews = ({ mine, hidden, call }: Message) =>
+  !mine && !hidden && (!call || (call.outcome !== 'answered' && call.outcome !== 'declined'));
+
+/** The end of the conversation from the first of `unread` new messages on, and some before it. */
+export async function loadUnread(read: Read, unread: number): Promise<{ loaded: Loaded; first: number | null }> {
+  let loaded = await loadNewest(read);
+  for (;;) {
+    const news = loaded.messages.filter(isNews);
+    const first = news.at(-unread);
+    // One page more, so that something stands above it.
+    const isAtStart = first === loaded.messages[0];
+    if ((first && !isAtStart) || !loaded.hasOlder || loaded.messages.length + PAGE > MAX_LOADED) {
+      return { loaded, first: (first ?? news[0])?.position ?? null };
+    }
+    loaded = await loadOlder(read, loaded);
+  }
+}
+
 export async function loadOlder(read: Read, loaded: Loaded): Promise<Loaded> {
   const [first] = loaded.messages;
   if (!first) return loaded;
@@ -83,6 +102,3 @@ export async function reload(read: Read, loaded: Loaded): Promise<Loaded> {
     hasNewer: false,
   };
 }
-
-/** The contact's newest message. Up to it everything counts as read. */
-export const lastReceived = (messages: Message[]) => messages.findLast((message) => !message.mine) ?? null;

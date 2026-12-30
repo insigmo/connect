@@ -4,16 +4,25 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Gap, Group, LastInGroup, Member, Message, Person, Recipient } from '../backend/types';
 import { fingerprint, listTime, nowSeconds, plain } from '../format';
 import { t } from '../i18n';
+import { hasKeyboard } from '../platform';
+import { inOrder } from '../shelf';
 import { useStore, useValue } from '../store';
-import { authorName, talkIn } from '../talk';
-import { Confirm, Dialog, Face, Icon, IconButton, PageHead, Unread } from '../ui';
-import { ChatRow, inOrder, Preview } from './people';
+import { authorName, groupKey, talkIn } from '../talk';
+import { MenuItem } from '../menu';
+import { Confirm, Dialog, Face, Icon, IconButton, PageHead } from '../ui';
+import { ChatRow, Preview, State } from './people';
 import { NameField } from './person';
 import { NAME_LENGTH } from './start';
 import { Thread } from './thread';
 
 /** The Rust side has the last word about it. */
 const MAX_MEMBERS = 50;
+
+/** Whom the user can invite. */
+const useKnown = () => {
+  const people = useValue((state) => state.overview?.people) ?? [];
+  return inOrder(people.filter((person) => !person.blocked), []);
+};
 
 export const groupName = (group: Group) => plain(group.name ?? '') || t.group.unnamed;
 
@@ -52,12 +61,9 @@ export function GroupCard({ group }: { group: Group }) {
       unread={unread}
       talk={talk}
       menu={
-        <li>
-          <button type="button" onClick={() => store.open({ kind: 'groupInfo', group: id })}>
-            <Icon name="people" />
-            {t.group.title}
-          </button>
-        </li>
+        <MenuItem icon="people" onClick={() => store.open({ kind: 'groupInfo', group: id })}>
+          {t.group.title}
+        </MenuItem>
       }
     >
       <div class="avatar">
@@ -78,7 +84,7 @@ export function GroupCard({ group }: { group: Group }) {
         </h2>
         <span class="when">{last && <time>{listTime(last.at, nowSeconds())}</time>}</span>
         <Preview talk={talk.key} unread={unread}>{standing === 'gone' ? t.group.gone : lastText(last)}</Preview>
-        <Unread count={unread} />
+        <State talk={talk.key} unread={unread} />
       </div>
     </ChatRow>
   );
@@ -149,7 +155,9 @@ const Chooser = ({ people, chosen, onChange }: ChooserProps) => (
             }
           />
           <Face id={id} name={plain(name)} />
-          <bdi>{plain(name)}</bdi>
+          <span>
+            <bdi>{plain(name)}</bdi>
+          </span>
         </label>
       </li>
     ))}
@@ -158,8 +166,7 @@ const Chooser = ({ people, chosen, onChange }: ChooserProps) => (
 
 export function NewGroupPage() {
   const store = useStore();
-  const overview = useValue((state) => state.overview);
-  const people = inOrder(overview?.people ?? []);
+  const people = useKnown();
   const [name, setName] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
   const [isRunning, setRunning] = useState(false);
@@ -259,24 +266,26 @@ function Head({ group }: { group: Group }) {
   const store = useStore();
   const heading = useRef<HTMLHeadingElement>(null);
   const name = groupName(group);
-  useEffect(() => heading.current?.focus({ preventScroll: true }), [group.id]);
+  useEffect(() => {
+    if (!hasKeyboard()) heading.current?.focus({ preventScroll: true });
+  }, [group.id]);
   return (
     <div class="chead">
       <IconButton icon="back" class="plain back" label={t.common.back} onClick={() => store.back()} />
       <div class="whom">
-      <Face id={group.id} name={name} />
-      <div class="who">
-        <h1 ref={heading} tabIndex={-1}>
-          <button
-            type="button"
-            title={t.group.about(name)}
-            onClick={() => store.push({ kind: 'groupInfo', group: group.id })}
-          >
-            <bdi>{name}</bdi>
-          </button>
-        </h1>
-        <p>{group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
-      </div>
+        <Face id={group.id} name={name} />
+        <div class="who">
+          <h1 ref={heading} tabIndex={-1}>
+            <button
+              type="button"
+              title={t.group.about(name)}
+              onClick={() => store.push({ kind: 'groupInfo', group: group.id })}
+            >
+              <bdi>{name}</bdi>
+            </button>
+          </h1>
+          <p>{group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
+        </div>
       </div>
       <IconButton
         icon="people"
@@ -405,7 +414,7 @@ export function GroupPage({ group: id }: { group: string }) {
           title={t.group.removeTitle(name)}
           text={t.group.removeText}
           action={t.group.remove}
-          onConfirm={() => void store.attempt(backend.deleteGroup(id))}
+          onConfirm={() => void store.attempt(backend.deleteGroup(id).then(() => store.forgetTalk(groupKey(id))))}
           onClose={close}
         />
       )}
@@ -547,10 +556,9 @@ function MemberDialog({ group, member, isLocked, onClose }: MemberDialogProps) {
 
 function AddDialog({ group, onClose }: { group: Group; onClose: () => void }) {
   const store = useStore();
-  const overview = useValue((state) => state.overview);
   const [chosen, setChosen] = useState<string[]>([]);
   const isMember = (id: string) => group.members.some((member) => member.id === id);
-  const people = inOrder(overview?.people ?? []).filter((person) => !isMember(person.id));
+  const people = useKnown().filter((person) => !isMember(person.id));
   const isTooMany = group.members.length + chosen.length > MAX_MEMBERS;
   const add = async () => {
     onClose();

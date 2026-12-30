@@ -1,25 +1,17 @@
 import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
-import type { ContactRequest, Followed, Group, LastMessage, Person } from '../backend/types';
+import type { ContactRequest, Followed, LastMessage, Person } from '../backend/types';
 import { t } from '../i18n';
 import { dateAndTime, fingerprint, listTime, nowSeconds, plain } from '../format';
 import { useHold } from '../hold';
+import { Menu, MenuItem, type Point, pointOf } from '../menu';
+import { conversations, type Entry, isGroup, pageOf } from '../shelf';
 import { useStore, useValue } from '../store';
 import { type Talk, talkWith } from '../talk';
 import { callText } from './call';
 import { GroupCard, groupName, InvitationDialog, InvitationRow } from './groups';
 import { Messages, useSearch } from './search';
 import { DeliveryMark, Dialog, Face, Icon, IconButton, Name, Unread } from '../ui';
-
-/** Whoever wrote or was added last comes first. Blocked people are in the settings. */
-export const inOrder = (people: Person[]) =>
-  people
-    .filter((person) => !person.blocked)
-    .sort((a, b) => (b.last?.at ?? b.addedAt) - (a.last?.at ?? a.addedAt));
-
-/** People and groups in one list, by the same order. */
-const together = (people: Person[], groups: Group[]): (Person | Group)[] =>
-  [...people, ...groups].sort((a, b) => (b.last?.at ?? b.addedAt) - (a.last?.at ?? a.addedAt));
 
 export function lastText(last: LastMessage | null): string {
   if (!last) return t.people.noMessages;
@@ -33,13 +25,13 @@ export function PeoplePage() {
   const store = useStore();
   const overview = useValue((state) => state.overview);
   const query = useValue((state) => state.query);
+  const pinned = useValue((state) => state.shelf.pinned);
   const [opened, setOpened] = useState<string | null>(null);
   if (!overview) return null;
-  const people = inOrder(overview.people);
+  const chats = conversations(overview, pinned);
   const { requests, followed } = overview;
   const invitations = overview.groups.filter((group) => group.standing === 'invited');
-  const groups = overview.groups.filter((group) => group.standing !== 'invited');
-  const isEmpty = people.length + requests.length + followed.length + overview.groups.length === 0;
+  const isEmpty = chats.length + requests.length + followed.length + invitations.length === 0;
   const invitation = invitations.find((entry) => entry.id === opened);
   // Read again on every change, so that the dialog follows the state.
   const request = requests.find((entry) => entry.id === opened);
@@ -49,17 +41,28 @@ export function PeoplePage() {
   const wanted = query.trim().toLocaleLowerCase(t.locale);
   const fits = (name: string) => plain(name).toLocaleLowerCase(t.locale).includes(wanted);
   const waiting = [...requests.filter((entry) => entry.approved), ...followed];
-  const cards = (entries: (Person | Group)[]) =>
-    entries.map((entry) =>
-      'members' in entry ? <GroupCard key={entry.id} group={entry} /> : <Card key={entry.id} person={entry} />,
-    );
+  const found = wanted ? chats.filter((entry) => fits(isGroup(entry) ? groupName(entry) : entry.name)) : chats;
+  const cards = (entries: Entry[]) =>
+    entries.map((entry) => (isGroup(entry) ? <GroupCard key={entry.id} group={entry} /> : <Card key={entry.id} person={entry} />));
 
   return (
     <>
       <div class="head">
         <h1>{t.people.title}</h1>
         <IconButton icon="edit" class="add" label={t.people.newChat} onClick={() => store.open({ kind: 'newChat' })} />
-        {!isEmpty && <SearchField label={t.people.search} value={query} onChange={(value) => store.set({ query: value })} />}
+        {!isEmpty && (
+          <SearchField
+            label={t.people.search}
+            value={query}
+            onChange={(value) => store.set({ query: value })}
+            onEnter={() => {
+              const [first] = found;
+              if (!wanted || !first) return;
+              store.open(pageOf(first));
+              store.set({ query: '' });
+            }}
+          />
+        )}
       </div>
       {isEmpty ? (
         <div class="empty">
@@ -74,10 +77,7 @@ export function PeoplePage() {
           </button>
         </div>
       ) : wanted ? (
-        <Results
-          chats={cards(together(people, groups).filter((entry) => fits('members' in entry ? groupName(entry) : entry.name)))}
-          query={query}
-        />
+        <Results chats={cards(found)} query={query} />
       ) : (
         <>
           <ul class="list">
@@ -88,11 +88,11 @@ export function PeoplePage() {
             {invitations.map((group) => (
               <InvitationRow key={group.id} group={group} onOpen={() => setOpened(group.id)} />
             ))}
-            {cards(together(people, groups))}
+            {cards(chats)}
             {waiting.length > 0 && (
               <li>
                 {/* Nothing can be done about them now, so they stay out of the way. */}
-                <details class="waiting-list" open={people.length + groups.length === 0}>
+                <details class="waiting-list" open={chats.length === 0}>
                   <summary>
                     {t.people.waiting(waiting.length)}
                     <Icon name="down" />
@@ -122,9 +122,10 @@ interface SearchFieldProps {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  onEnter?: () => void;
 }
 
-export const SearchField = ({ label, value, onChange }: SearchFieldProps) => (
+export const SearchField = ({ label, value, onChange, onEnter }: SearchFieldProps) => (
   <div class="finder">
     <Icon name="search" />
     <input
@@ -136,6 +137,9 @@ export const SearchField = ({ label, value, onChange }: SearchFieldProps) => (
       aria-label={label}
       value={value}
       onInput={(event) => onChange(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') onEnter?.();
+      }}
     />
     {value && <IconButton icon="close" label={t.people.clearSearch} onClick={() => onChange('')} />}
   </div>
@@ -178,44 +182,81 @@ interface RowProps {
 /** A conversation in the list. A long press or a right click opens its menu. */
 export function ChatRow({ name, isOpen, unread, talk, children, menu }: RowProps) {
   const store = useStore();
-  const [hasMenu, setMenu] = useState(false);
-  const hold = useHold(() => setMenu(true));
+  const [menuAt, setMenu] = useState<Point | null>(null);
+  const isPinned = useValue((state) => state.shelf.pinned.includes(talk.key));
+  const isMuted = useValue((state) => state.shelf.muted.includes(talk.key));
+  const hold = useHold(setMenu);
   const markRead = async () => {
     const [newest] = await talk.messages({ from: 'newest' }, 1);
     if (newest) await talk.markRead(newest.position);
   };
   return (
-    <li
-      class={isOpen ? 'card open' : 'card'}
-      {...hold}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        setMenu(true);
-      }}
-    >
-      {children}
-      {hasMenu && (
-        <Dialog title={<bdi>{name}</bdi>} onClose={() => setMenu(false)}>
-          <ul class="menu" onClick={() => setMenu(false)}>
-            {menu}
+    <>
+      <li
+        class={isOpen ? 'card open' : 'card'}
+        {...hold}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setMenu(pointOf(event));
+        }}
+      >
+        {children}
+      </li>
+      {menuAt && (
+        <Menu label={name} at={menuAt} onClose={() => setMenu(null)}>
+          <ul class="menu" onClick={() => setMenu(null)}>
             {unread > 0 && (
-              <li>
-                <button type="button" onClick={() => void store.attempt(markRead())}>
-                  <Icon name="check" />
-                  {t.people.markRead}
-                </button>
-              </li>
+              <MenuItem icon="check" onClick={() => void store.attempt(markRead())}>
+                {t.people.markRead}
+              </MenuItem>
             )}
+            <MenuItem icon={isPinned ? 'unpin' : 'pin'} onClick={() => store.togglePinned(talk.key)}>
+              {isPinned ? t.people.unpin : t.people.pin}
+            </MenuItem>
+            <MenuItem icon={isMuted ? 'bell' : 'mute'} onClick={() => store.toggleMuted(talk.key)}>
+              {isMuted ? t.people.unmute : t.people.mute}
+            </MenuItem>
+            {menu}
           </ul>
-        </Dialog>
+        </Menu>
       )}
-    </li>
+    </>
   );
 }
 
-/** What was begun to write comes before what was written last. */
+/** At the end of the second line: how much is new, or else that it is pinned. */
+export function State({ talk, unread }: { talk: string; unread: number }) {
+  const isPinned = useValue((state) => state.shelf.pinned.includes(talk));
+  const isMuted = useValue((state) => state.shelf.muted.includes(talk));
+  // The text has the whole line then.
+  if (!isMuted && !isPinned && unread === 0) return null;
+  return (
+    <span class="state">
+      {isMuted && (
+        <span class="sign" title={t.people.isMuted}>
+          <Icon name="mute" />
+          <span class="vh">{t.people.isMuted}</span>
+        </span>
+      )}
+      {unread > 0 ? (
+        <Unread count={unread} isQuiet={isMuted} />
+      ) : (
+        isPinned && (
+          <span class="sign" title={t.people.isPinned}>
+            <Icon name="pin" />
+            <span class="vh">{t.people.isPinned}</span>
+          </span>
+        )
+      )}
+    </span>
+  );
+}
+
+/** What is being written comes before what was written last. */
 export function Preview({ talk, unread, children }: { talk: string; unread: number; children: string }) {
   const draft = useValue((state) => state.compositions[talk]);
+  const isTyping = useValue((state) => state.typing.includes(talk));
+  if (isTyping) return <p class="last typing">{t.people.typing}</p>;
   const text = draft && !draft.editing ? draft.text.trim() : '';
   if (text) {
     return (
@@ -242,24 +283,15 @@ function Card({ person }: { person: Person }) {
       talk={talk}
       menu={
         <>
-          <li>
-            <button type="button" onClick={() => void store.startCall(id, false)}>
-              <Icon name="phone" />
-              {t.chat.call}
-            </button>
-          </li>
-          <li>
-            <button type="button" onClick={() => void store.startCall(id, true)}>
-              <Icon name="video" />
-              {t.chat.video}
-            </button>
-          </li>
-          <li>
-            <button type="button" onClick={() => store.open({ kind: 'person', contact: id })}>
-              <Icon name="me" />
-              {t.person.title}
-            </button>
-          </li>
+          <MenuItem icon="phone" onClick={() => void store.startCall(id, false)}>
+            {t.chat.call}
+          </MenuItem>
+          <MenuItem icon="video" onClick={() => void store.startCall(id, true)}>
+            {t.chat.video}
+          </MenuItem>
+          <MenuItem icon="me" onClick={() => store.open({ kind: 'person', contact: id })}>
+            {t.person.title}
+          </MenuItem>
         </>
       }
     >
@@ -281,7 +313,7 @@ function Card({ person }: { person: Person }) {
         </h2>
         <When person={person} />
         <Preview talk={id} unread={unread}>{lastText(last)}</Preview>
-        <Unread count={unread} />
+        <State talk={id} unread={unread} />
       </div>
     </ChatRow>
   );

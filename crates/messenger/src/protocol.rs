@@ -31,8 +31,10 @@
 //! | `0x0302` | [`Accept`] | The call begins |
 //! | `0x0303` | [`End`] | The call is over, or was refused, with the reason |
 //! | `0x0304` | [`Sources`] | Whether microphone and camera are on |
+//! | `0x0500` | [`Signal::Typing`] | The sender is writing a message |
 //!
-//! Version 1 knows no signals and never reads them, so nothing is sent to it.
+//! Version 1 knows no signals and never reads them, so nothing is sent to it. An app that does
+//! not know [`Signal::Typing`] ignores it, so it has no version of its own.
 //!
 //! The recipient of a file always asks for it, so nothing is transferred that
 //! it does not need. Parts are answered in the order of the requests.
@@ -81,6 +83,7 @@ const RINGING: u16 = 0x0301;
 const ACCEPT: u16 = 0x0302;
 const END: u16 = 0x0303;
 const SOURCES: u16 = 0x0304;
+const TYPING: u16 = 0x0500;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Hello {
@@ -209,6 +212,8 @@ pub(crate) enum Signal {
     Accept(Accept),
     End(End),
     Sources(Sources),
+    /// Repeated while the person goes on. Nothing says that they have stopped.
+    Typing,
 }
 
 impl Signal {
@@ -219,6 +224,7 @@ impl Signal {
             Self::Accept(body) => frame(ACCEPT, body),
             Self::End(body) => frame(END, body),
             Self::Sources(body) => frame(SOURCES, body),
+            Self::Typing => frame(TYPING, &()),
         }
     }
 
@@ -235,6 +241,7 @@ impl Signal {
             ACCEPT => Self::Accept(read(body)?),
             END => Self::End(read(body)?),
             SOURCES => Self::Sources(read(body)?),
+            TYPING => Self::Typing,
             _ => return Ok(None),
         }))
     }
@@ -365,6 +372,8 @@ mod tests {
             assert_eq!(Signal::decode(&bytes), Ok(Some(expected)));
         }
         assert_eq!(Signal::decode(&[0x03, 0xff, 1]), Ok(None));
+        assert_eq!(Signal::Typing.encode(), [0x05, 0x00]);
+        assert_eq!(Signal::decode(&[0x05, 0x00, 1]), Ok(Some(Signal::Typing)));
         // As a message it is one of an unknown kind.
         assert_eq!(Message::decode(&Signal::Ringing(id).encode()), Ok(None));
     }

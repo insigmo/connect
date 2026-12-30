@@ -45,6 +45,14 @@ const icons = {
   bell: 'M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20.500h4',
   check: 'm5 12.500 5 5 9.500-11',
   warning: 'M12 4 2.500 20h19zM12 10v4.500M12 17.300v.2',
+  up: 'm5 14.500 7-7 7 7',
+  forward: 'm15 6 5 5-5 5M20 11h-9a7 7 0 0 0-7 7v1',
+  choose: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 12.200l2.800 2.800 5.200-5.800',
+  pin: 'M8.500 3.500h7l-1 6.500 3.500 4h-12l3.500-4zM12 14v6.500',
+  unpin: 'M8.500 3.500h7l-1 6.500 3.500 4h-12l3.500-4zM12 14v6.500M4 4l16 16',
+  mute: 'M7.500 6.200A6 6 0 0 1 18 10c0 3 .7 4.900 1.300 6M16 17H4c0-1 2-2 2-7M10 20.500h4M4 4l16 16',
+  smile: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8.500 14.500c1.500 2.300 5.500 2.300 7 0M9 9.500h.01M15 9.500h.01',
+  keys: 'M4.500 6h15A1.500 1.500 0 0 1 21 7.500v9a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 16.500v-9A1.500 1.500 0 0 1 4.500 6zM7 10h.01M10.300 10h.01M13.700 10h.01M17 10h.01M8 14h8',
 } as const;
 
 export type IconName = keyof typeof icons;
@@ -73,10 +81,10 @@ export const Face = ({ id, name }: { id: string; name: string }) => (
   </div>
 );
 
-/** The number of new messages. */
-export const Unread = ({ count }: { count: number }) =>
+/** The number of new messages. A quiet one is not worth a look at once. */
+export const Unread = ({ count, isQuiet = false }: { count: number; isQuiet?: boolean }) =>
   count > 0 ? (
-    <span class="unread">
+    <span class={isQuiet ? 'unread quiet' : 'unread'}>
       <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
       <span class="vh">{t.people.unread(count)}</span>
     </span>

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, PageStart } from './backend/types';
-import { loadAround, type Loaded, loadNewer, loadNewest, loadOlder, MAX_LOADED, PAGE, reload } from './conversation';
-import { dayTitle, fileSize, fingerprint, initial, messageTime, plain } from './format';
+import { loadAround, type Loaded, loadNewer, loadNewest, loadOlder, loadUnread, MAX_LOADED, PAGE, reload } from './conversation';
+import { dayTitle, fileSize, fingerprint, initial, listTime, messageTime, plain, presence } from './format';
 import { ru } from './i18n/ru';
-import { split, webAddress } from './links';
+import { marked, split, webAddress } from './links';
 import { qrCode } from './qr';
 import { decode } from './scan';
 import { excerpt } from './screens/search';
-import { inOrder } from './screens/people';
+import { conversations } from './shelf';
 import { platformOf } from './platform';
 
 const at = (text: string) => new Date(text).getTime() / 1000;
@@ -47,6 +47,25 @@ describe('format', () => {
   it('shows the date of a message that arrived on a later day', () => {
     expect(messageTime(at('2026-03-01T09:05'), at('2026-03-01T09:06'))).toBe('09:05');
     expect(messageTime(at('2026-02-28T23:50'), at('2026-03-01T09:06'))).toBe('28 февр., 23:50');
+  });
+
+  it('shows a weekday for the last days in a list', () => {
+    const now = at('2026-03-05T10:00');
+    expect(listTime(at('2026-03-05T09:05'), now)).toBe('09:05');
+    expect(listTime(at('2026-03-04T23:59'), now)).toBe('ср');
+    expect(listTime(at('2026-02-27T00:01'), now)).toBe('пт');
+    // A week ago was the same weekday.
+    expect(listTime(at('2026-02-26T12:00'), now)).toBe('26 февр.');
+  });
+
+  it('says when somebody was online', () => {
+    const now = at('2026-03-05T10:00');
+    const seen = (text: string | null) => presence({ online: false, seenAt: text === null ? null : at(text) }, now);
+    expect(presence({ online: true, seenAt: 1 }, now)).toBe('в сети');
+    expect(seen(null)).toBe('не в сети');
+    expect(seen('2026-03-05T09:05')).toBe('был(а) в сети в 09:05');
+    expect(seen('2026-03-04T23:05')).toBe('был(а) в сети вчера в 23:05');
+    expect(seen('2026-03-01T23:05')).toBe('был(а) в сети 1 мар.');
   });
 
   it('does not believe a clock that is ahead', () => {
@@ -97,6 +116,14 @@ describe('links', () => {
   it('are only web addresses and invites', () => {
     expect(links('javascript:alert(1) file:///c:/x data:text/html,x connect://other/x ftp://a.example')).toEqual([]);
     expect(split('connect://invite/AgX')[0]).toMatchObject({ kind: 'invite' });
+  });
+
+  it('leave words to mark as the search finds them', () => {
+    const found = (text: string, query: string) => marked(text, query).filter((part) => part.isMarked).map((part) => part.text);
+    expect(found('Чай, чайник и незачай', 'чай')).toEqual(['Чай', 'чай']);
+    expect(found('a+b (c)', 'b c')).toEqual(['b', 'c']);
+    expect(found('.*', '.*')).toEqual([]);
+    expect(marked('Чай и кофе', 'кофе').map((part) => part.text).join('')).toBe('Чай и кофе');
   });
 
   it('do not hide where they lead', () => {
@@ -154,6 +181,24 @@ describe('a long conversation', () => {
     while (loaded.hasNewer) loaded = await loadNewer(read, loaded);
     expect(positions(loaded).at(-1)).toBe(3000);
     expect(isGapless(loaded)).toBe(true);
+  });
+
+  it.each([1, 49, 50, 130])('opens at the first of %i new messages', async (unread) => {
+    const { loaded, first } = await loadUnread(reader(stored(300)), unread);
+    expect(first).toBe((300 - unread + 1) * 3);
+    // Something stands above it.
+    expect(positions(loaded)[0]).toBeLessThan(first!);
+    expect(isGapless(loaded)).toBe(true);
+    expect(loaded.hasNewer).toBe(false);
+  });
+
+  it('does not count own messages and answered calls as new', async () => {
+    const all = stored(20);
+    all[17] = { ...all[17]!, mine: true };
+    all[18] = { ...all[18]!, call: { video: false, outcome: 'answered', duration: 5 } };
+    expect((await loadUnread(reader(all), 2)).first).toBe(17 * 3);
+    // More than there are.
+    expect((await loadUnread(reader(all), 90)).first).toBe(3);
   });
 
   it('shows a found message with what surrounds it', async () => {
@@ -215,18 +260,22 @@ describe('the QR code', () => {
 });
 
 describe('lists', () => {
-  it('show the latest conversation first and nobody who is blocked', () => {
+  it('show pinned conversations first, then the latest, and nobody who is blocked', () => {
     const person = (id: string, addedAt: number, last: number | null, blocked = false) => ({
       id,
       name: id,
       blocked,
       online: false,
+      seenAt: null,
       unread: 0,
       addedAt,
       last: last === null ? null : { mine: false, text: '', fileName: null, deleted: false, delivery: 'read' as const, call: null, at: last },
     });
     const people = [person('old', 1, 5), person('new', 9, null), person('active', 1, 12), person('blocked', 1, 20, true)];
-    expect(inOrder(people).map((entry) => entry.id)).toEqual(['active', 'new', 'old']);
+    const order = (pinned: string[]) =>
+      conversations({ people, groups: [], requests: [], followed: [] }, pinned).map((entry) => entry.id);
+    expect(order([])).toEqual(['active', 'new', 'old']);
+    expect(order(['old', 'gone', 'new'])).toEqual(['old', 'new', 'active']);
   });
 
   it('show the part of a message that was searched for', () => {

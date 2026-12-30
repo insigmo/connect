@@ -22,6 +22,7 @@ import {
   type Overview,
   type Person,
   type Settings,
+  type Shelf,
   type Status,
 } from './types';
 
@@ -96,6 +97,9 @@ const conversations: Record<string, Message[]> = {
     question,
     message(true, 'Помню. Чай до или после?', today(16, 50), { replyTo: quoteOf(question) }),
     message(false, '', today(16, 51), { files: [file('чайник.png', 48_213, 'present', 'picture')] }),
+    message(true, 'Вот ещё', today(16, 52), {
+      files: ['раз.png', 'два.png', 'три.png'].map((name) => file(name, 48_213, 'present', name)),
+    }),
     message(false, 'После! И захвати, пожалуйста, вот это', today(16, 53), {
       files: [file('Ноты для скрипки.pdf', 2_411_520, 'present'), file('Запись репетиции.wav', 268_435_456, 'tooLarge')],
     }),
@@ -116,6 +120,7 @@ const person = (personId: string, name: string, more: Partial<Person> = {}): Per
   name,
   blocked: false,
   online: false,
+  seenAt: null,
   unread: 0,
   addedAt: now - 86_400 * 30,
   last: null,
@@ -124,7 +129,7 @@ const person = (personId: string, name: string, more: Partial<Person> = {}): Per
 
 let people: Person[] = [
   person(TIMUR, 'Тимур', { online: true, unread: 1 }),
-  person(MARINA, 'Марина'),
+  person(MARINA, 'Марина', { seenAt: today(18, 42) }),
   person(GRANDPA, 'Дедушка', { online: true, unread: 3 }),
   person(LENA, 'Елена Константиновна Преображенская-Заболоцкая', { addedAt: now - 60 }),
   person(BLOCKED, 'Незнакомец', { blocked: true }),
@@ -229,6 +234,18 @@ const findGroup = (group: string) => {
 };
 const inGroupOf = (group: string) => (groupMessages[group] ??= []);
 const groupChanged = (group: string) => emit({ type: 'group', group });
+
+// Scene `shelf` has pinned and muted conversations, a draft and somebody who writes.
+const isArranged = scene === 'shelf';
+let shelf: Shelf = {
+  pinned: isArranged ? [GRANDPA, LENA] : [],
+  muted: isArranged ? [GRANDPA] : [],
+  drafts: isArranged ? { [MARINA]: 'Захвати ещё' } : {},
+  emoji: ['👍', '😂', '❤️'],
+};
+// Scene `unread` has more new messages than fit into the window.
+if (scene === 'unread') people[0]!.unread = 24;
+if (isArranged) setInterval(() => listener({ type: 'typing', contact: TIMUR }), 500);
 
 const settings: Settings = {
   id: id('7'),
@@ -612,6 +629,8 @@ export const backend: Backend = {
 
   pickFiles: async () => [{ token: 'Смета.xlsx', name: 'Смета.xlsx', size: 1_234_567 }],
   forgetFiles: async () => {},
+  pickStored: async (_hash, name) => ({ token: name, name, size: 48_213 }),
+  pasteFile: async (name, content) => ({ token: name, name, size: content.length }),
   async requestFile(contact, messageId, hash) {
     const found = conversation(contact).find((entry) => entry.id === messageId);
     const wanted = found?.files.find((entry) => entry.hash === hash);
@@ -733,6 +752,12 @@ export const backend: Backend = {
     expiresAt: now + 600,
   }),
   cancelArrival: async () => setArrival(null),
+
+  shelf: async () => structuredClone(shelf),
+  async saveShelf(changedShelf) {
+    shelf = changedShelf;
+  },
+  tellTyping: async () => {},
 
   settings: async () => ({ ...settings }),
   async setName(name) {

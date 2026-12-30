@@ -18,11 +18,13 @@ import type {
   PickedFile,
   Quote,
   Settings,
+  Shelf,
   Status,
   Theme,
 } from './backend/types';
 import { errorText, t } from './i18n';
 import { plain } from './format';
+import { emptyShelf, keyOfPage, toggle, withEmoji, without } from './shelf';
 import { groupKey } from './talk';
 
 export type Tab = 'people' | 'calls' | 'me';
@@ -40,7 +42,7 @@ export type Page =
   | { kind: 'settings'; section: Section }
   | { kind: 'move' };
 
-export type Section = 'profile' | 'notices' | 'look' | 'files' | 'blocked' | 'backup' | 'about';
+export type Section = 'profile' | 'notices' | 'look' | 'files' | 'keys' | 'blocked' | 'backup' | 'about';
 
 /** What the user has begun to write to somebody. */
 export interface Composition {
@@ -72,6 +74,14 @@ export interface State {
   pages: Page[];
   /** By the key of the conversation, as everything below that belongs to one. */
   compositions: Record<string, Composition>;
+  /** What `compositions` does not say about the conversations. Its drafts are those of the last start. */
+  shelf: Shelf;
+  /** Contacts who are writing at this moment. */
+  typing: string[];
+  /** The user drags files over the window. */
+  isDragging: boolean;
+  /** The search in the open conversation. */
+  isFinding: boolean;
   /** Bytes received so far, by conversation and file. */
   progress: Record<string, number>;
   /** Warnings that stay until the user dismisses them. */
@@ -95,6 +105,11 @@ export interface State {
 
 /** How long the end of a call is shown, in milliseconds. */
 const END_SHOWN = 4000;
+/** Between two notes to a contact that the user is writing, and how long such a note counts. */
+const TYPING_PAUSE = 3000;
+const TYPING_SHOWN = 6000;
+/** After a change, before the arrangement is stored. */
+const SHELF_PAUSE = 800;
 
 const THEME_KEY = 'theme';
 const LOOK_KEY = 'look';
@@ -122,6 +137,10 @@ export class Store {
     query: '',
     pages: [],
     compositions: {},
+    shelf: emptyShelf,
+    typing: [],
+    isDragging: false,
+    isFinding: false,
     progress: {},
     notices: [],
     toast: null,
@@ -140,6 +159,12 @@ export class Store {
   /** Those who show a conversation and want to know when it changes. */
   readonly #conversations = new Set<(talk: string) => void>();
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What the escape key and the back button close before anything else, the last one first. */
+  readonly #closers: (() => void)[] = [];
+  readonly #typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  #toldTyping = { talk: '', at: 0 };
+  #shelfTimer: ReturnType<typeof setTimeout> | undefined;
+  #isShelfRead = false;
   #overviewWanted = false;
   #overviewRunning = false;
 
@@ -180,6 +205,9 @@ export class Store {
     });
     addEventListener('offline', () => this.set({ hasNetwork: false }));
     addEventListener('popstate', (event) => this.#returnTo(event.state));
+    // The app may be closed right after the last letter.
+    for (const type of ['blur', 'pagehide']) addEventListener(type, () => this.saveShelf());
+    document.addEventListener('visibilitychange', () => this.saveShelf());
     history.replaceState(0, '');
     await this.backend.listen((event) => this.handle(event));
     await this.setStatus(await this.backend.status());
@@ -194,6 +222,7 @@ export class Store {
         this.backend.call(),
         this.backend.outgoingMove(),
       ]);
+      await this.#readShelf();
       await this.refresh();
       this.set({ settings, network, calls, move, arrival: null });
       if (call) this.#showCall(call);
@@ -201,7 +230,10 @@ export class Store {
     } else if (status.phase === 'new') {
       // Also after the profile was erased.
       this.closePages();
-      this.set({ overview: null, settings: null, move: null, notices: [], tab: 'people', compositions: {} });
+      clearTimeout(this.#shelfTimer);
+      this.#shelfTimer = undefined;
+      this.#isShelfRead = false;
+      this.set({ overview: null, settings: null, move: null, notices: [], tab: 'people', compositions: {}, shelf: emptyShelf });
       this.set({ arrival: await this.backend.arrival() });
     }
     this.set({ status });
@@ -232,7 +264,17 @@ export class Store {
         this.#received(groupKey(event.group), event.hash, event.received);
         break;
       case 'presence':
-        this.#changePerson(event.contact, { online: event.online });
+        // The time comes with it, but this device notices the change itself.
+        this.#changePerson(event.contact, { online: event.online, seenAt: Math.floor(Date.now() / 1000) });
+        if (!event.online) this.#stopTyping(event.contact);
+        break;
+      case 'typing':
+        clearTimeout(this.#typingTimers.get(event.contact));
+        this.#typingTimers.set(event.contact, setTimeout(() => this.#stopTyping(event.contact), TYPING_SHOWN));
+        if (!this.state.typing.includes(event.contact)) this.set({ typing: [...this.state.typing, event.contact] });
+        break;
+      case 'filesOver':
+        this.set({ isDragging: event.on });
         break;
       case 'progress':
         this.#received(event.contact, event.hash, event.received);
@@ -274,9 +316,8 @@ export class Store {
         void this.openTalk();
         break;
       case 'filesDropped': {
-        const page = this.state.pages.at(-1);
-        if (page?.kind === 'chat') this.addFiles(page.contact, event.files);
-        else if (page?.kind === 'group') this.addFiles(groupKey(page.group), event.files);
+        const talk = keyOfPage(this.state.pages.at(-1));
+        if (talk) this.addFiles(talk, event.files);
         else void this.backend.forgetFiles(event.files.map((file) => file.token));
         break;
       }
@@ -335,6 +376,10 @@ export class Store {
       while (this.#overviewWanted) {
         this.#overviewWanted = false;
         const overview = await this.backend.overview();
+        // Whoever has written is not writing any more.
+        for (const { id, last } of overview.people) {
+          if (last && !last.mine && last.at !== this.person(id)?.last?.at) this.#stopTyping(id);
+        }
         this.set({ overview });
       }
     } catch (error) {
@@ -342,6 +387,78 @@ export class Store {
     } finally {
       this.#overviewRunning = false;
     }
+  }
+
+  #stopTyping(contact: string) {
+    clearTimeout(this.#typingTimers.get(contact));
+    this.#typingTimers.delete(contact);
+    const { typing } = this.state;
+    if (typing.includes(contact)) this.set({ typing: typing.filter((other) => other !== contact) });
+  }
+
+  /** Takes over the drafts of the last start, once. */
+  async #readShelf() {
+    if (this.#isShelfRead) return;
+    // Without it the app works as well.
+    const shelf = await this.backend.shelf().catch(() => emptyShelf);
+    this.#isShelfRead = true;
+    const drafts = Object.entries(shelf.drafts).map(([talk, text]) => [talk, { ...emptyComposition, text }]);
+    this.set({ shelf, compositions: { ...Object.fromEntries(drafts), ...this.state.compositions } });
+  }
+
+  #shelfChanged() {
+    clearTimeout(this.#shelfTimer);
+    this.#shelfTimer = setTimeout(() => this.saveShelf(), SHELF_PAUSE);
+  }
+
+  /** Stores the arrangement now, if it has changed. */
+  saveShelf() {
+    if (this.#shelfTimer === undefined) return;
+    clearTimeout(this.#shelfTimer);
+    this.#shelfTimer = undefined;
+    const written = Object.entries(this.state.compositions).filter(([, { text, editing }]) => text.trim() && !editing);
+    const drafts = Object.fromEntries(written.map(([talk, { text }]) => [talk, text]));
+    // A profile that has moved away keeps what it had.
+    void this.backend.saveShelf({ ...this.state.shelf, drafts }).catch(() => {});
+  }
+
+  togglePinned(talk: string) {
+    this.set({ shelf: { ...this.state.shelf, pinned: toggle(this.state.shelf.pinned, talk) } });
+    this.#shelfChanged();
+  }
+
+  toggleMuted(talk: string) {
+    this.set({ shelf: { ...this.state.shelf, muted: toggle(this.state.shelf.muted, talk) } });
+    this.#shelfChanged();
+  }
+
+  usedEmoji(emoji: string) {
+    this.set({ shelf: { ...this.state.shelf, emoji: withEmoji(this.state.shelf.emoji, emoji) } });
+    this.#shelfChanged();
+  }
+
+  /** After the conversation was deleted. */
+  forgetTalk(talk: string) {
+    const { [talk]: _, ...compositions } = this.state.compositions;
+    this.set({ shelf: without(this.state.shelf, talk), compositions });
+    this.#shelfChanged();
+  }
+
+  /** The user has changed the text. The contact learns that something is coming. */
+  typed(talk: string, text: string) {
+    this.compose(talk, { text });
+    const isToPerson = !talk.startsWith(groupKey(''));
+    if (!isToPerson || !text.trim() || this.composition(talk).editing || !this.person(talk)?.online) return;
+    const now = Date.now();
+    if (this.#toldTyping.talk === talk && now - this.#toldTyping.at < TYPING_PAUSE) return;
+    this.#toldTyping = { talk, at: now };
+    void this.backend.tellTyping(talk).catch(() => {});
+  }
+
+  /** Something is open that the escape key and the back button close first. */
+  onClose(closer: () => void) {
+    this.#closers.push(closer);
+    return () => void this.#closers.splice(this.#closers.lastIndexOf(closer), 1);
   }
 
   #changePerson(id: string, change: Partial<Person>) {
@@ -397,7 +514,9 @@ export class Store {
    */
   closeLast(): boolean {
     const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+    const closer = this.#closers.at(-1);
     if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    else if (closer) closer();
     else if (this.state.pages.length > 0) this.back();
     else if (this.state.query) this.set({ query: '' });
     else if (this.state.status.phase === 'ready' && this.state.tab !== 'people') this.show('people');
@@ -446,10 +565,21 @@ export class Store {
   compose(talk: string, change: Partial<Composition>) {
     const composition = { ...this.composition(talk), ...change };
     this.set({ compositions: { ...this.state.compositions, [talk]: composition } });
+    this.#shelfChanged();
   }
 
   addFiles(talk: string, files: PickedFile[]) {
     this.compose(talk, { files: [...this.composition(talk).files, ...files], editing: null });
+  }
+
+  /** Attaches what was pasted. Pictures from the clipboard all have the same name. */
+  async paste(talk: string, files: File[]) {
+    for (const file of files) {
+      const isUnnamed = /^image\.\w+$/.test(file.name);
+      const name = isUnnamed ? `${t.file.pasted} ${new Date().toLocaleTimeString(t.locale).replaceAll(':', '-')}.${file.name.split('.').at(-1)}` : file.name;
+      const pasted = file.arrayBuffer().then((content) => this.backend.pasteFile(name, new Uint8Array(content)));
+      if (!(await this.attempt(pasted.then((picked) => this.addFiles(talk, [picked]))))) return;
+    }
   }
 
   toast(text: string, action?: Toast['action']) {

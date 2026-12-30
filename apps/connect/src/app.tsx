@@ -1,5 +1,7 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { t } from './i18n';
+import { useKeys } from './keys';
+import { conversations, keyOf } from './shelf';
 import { useStore, useValue, type Page, type Tab } from './store';
 import { Icon, IconButton, Unread, type IconName } from './ui';
 import { Chat } from './screens/chat';
@@ -35,6 +37,7 @@ function Main() {
   const tab = useValue((state) => state.tab);
   const store = useStore();
   const page = useValue((state) => state.pages.at(-1));
+  useKeys();
   // The strip below the clock of a phone has the colour of the heading.
   useEffect(() => store.applyTheme(), [page?.kind]);
   return (
@@ -48,9 +51,55 @@ function Main() {
           {tab === 'me' && <MePage />}
         </div>
         <Tabs current={tab} />
+        <Splitter />
       </div>
       <main class="main">{page ? <PageView page={page} /> : <Nothing />}</main>
     </div>
+  );
+}
+
+const SIDE_KEY = 'side';
+const SIDE = { least: 280, most: 560, step: 20 };
+
+/** The edge between the list and the conversation, which the user can move in a wide window. */
+function Splitter() {
+  const element = useRef<HTMLDivElement>(null);
+  const width = () => element.current!.parentElement!.offsetWidth;
+  const resize = (wanted: number) => {
+    const value = Math.round(Math.max(SIDE.least, Math.min(SIDE.most, wanted)));
+    document.documentElement.style.setProperty('--side', `${value}px`);
+    element.current!.setAttribute('aria-valuenow', String(value));
+    localStorage.setItem(SIDE_KEY, String(value));
+  };
+  useEffect(() => {
+    const saved = Number(localStorage.getItem(SIDE_KEY));
+    if (saved > 0) resize(saved);
+  }, []);
+  return (
+    <div
+      ref={element}
+      class="splitter"
+      role="separator"
+      tabIndex={0}
+      aria-orientation="vertical"
+      aria-label={t.people.width}
+      aria-valuemin={SIDE.least}
+      aria-valuemax={SIDE.most}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        const { currentTarget: edge, pointerId, clientX } = event;
+        if (edge.hasPointerCapture(pointerId)) resize(clientX - edge.parentElement!.getBoundingClientRect().left);
+      }}
+      onKeyDown={(event) => {
+        const by = event.key === 'ArrowLeft' ? -SIDE.step : event.key === 'ArrowRight' ? SIDE.step : 0;
+        if (by === 0) return;
+        event.preventDefault();
+        resize(width() + by);
+      }}
+    />
   );
 }
 
@@ -100,11 +149,12 @@ const tabs: { tab: Tab; icon: IconName }[] = [
 
 function Tabs({ current }: { current: Tab }) {
   const store = useStore();
-  const unread = useValue((state) => {
-    const { people = [], groups = [] } = state.overview ?? {};
-    const isShown = (entry: (typeof people)[number]) => !entry.blocked;
-    return [...people.filter(isShown), ...groups].reduce((sum, entry) => sum + entry.unread, 0);
-  });
+  // Muted conversations do not call for attention here either.
+  const unread = useValue(({ overview, shelf }) =>
+    conversations(overview, shelf.pinned)
+      .filter((entry) => !shelf.muted.includes(keyOf(entry)))
+      .reduce((sum, entry) => sum + entry.unread, 0),
+  );
   return (
     <nav class="tabs" aria-label={t.tabs.label}>
       {tabs.map(({ tab, icon }) => (

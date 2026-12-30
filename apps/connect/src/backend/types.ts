@@ -165,6 +165,8 @@ export interface Person {
   name: string;
   blocked: boolean;
   online: boolean;
+  /** When they were last online, if this device has noticed it. */
+  seenAt: number | null;
   unread: number;
   addedAt: number;
   last: LastMessage | null;
@@ -422,6 +424,8 @@ export type AppEvent =
   | { type: 'followed' }
   | { type: 'conversation'; contact: string }
   | { type: 'presence'; contact: string; online: boolean }
+  /** It comes again every few seconds while the contact goes on. */
+  | { type: 'typing'; contact: string }
   | { type: 'progress'; contact: string; hash: string; received: number; size: number }
   | { type: 'groups' }
   | { type: 'group'; group: string }
@@ -432,6 +436,7 @@ export type AppEvent =
   | { type: 'network'; network: Network }
   | { type: 'inviteOpened' }
   | { type: 'filesDropped'; files: PickedFile[] }
+  | { type: 'filesOver'; on: boolean }
   | { type: 'call'; call: Call }
   | { type: 'backupProgress'; done: number; total: number }
   | { type: 'move'; state: OutgoingMove | null }
@@ -439,6 +444,18 @@ export type AppEvent =
   | { type: 'visible'; on: boolean }
   | { type: 'notice'; notice: Notice }
   | { type: 'talkOpened' };
+
+/** How the user has arranged the conversations, each named by its key. */
+export interface Shelf {
+  /** Above all others, in this order. */
+  pinned: string[];
+  /** Without notices. */
+  muted: string[];
+  /** What was begun to write. */
+  drafts: Record<string, string>;
+  /** Emoji that were used last, the latest first. */
+  emoji: string[];
+}
 
 /** How much a notice tells to whoever sees the screen. */
 export type Notices = 'full' | 'plain' | 'off';
@@ -523,12 +540,16 @@ export interface Backend {
 
   pickFiles(): Promise<PickedFile[]>;
   forgetFiles(tokens: string[]): Promise<void>;
+  /** Takes a file of a message, to send it once more. */
+  pickStored(hash: string, name: string): Promise<PickedFile>;
+  /** Takes what the user has pasted. */
+  pasteFile(name: string, content: Uint8Array): Promise<PickedFile>;
   requestFile(contact: string, message: string, hash: string): Promise<void>;
   /** Asks where to put a copy. Returns nothing if the user cancelled. */
   saveFile(hash: string, name: string): Promise<Saved | null>;
   showSaved(token: string): Promise<void>;
-  /** Address of a stored picture for `<img>`. */
-  pictureUrl(hash: string): string;
+  /** Address for `<img>` of a stored picture, or of a picked one by its token. */
+  pictureUrl(id: string): string;
 
   invites(): Promise<Invite[]>;
   createInvite(kind: InviteKind): Promise<Invite>;
@@ -590,6 +611,11 @@ export interface Backend {
   /** The code before stops working. */
   moveCode(): Promise<MoveCode>;
   cancelArrival(): Promise<void>;
+
+  shelf(): Promise<Shelf>;
+  saveShelf(shelf: Shelf): Promise<void>;
+  /** Tells a contact that the user is writing. */
+  tellTyping(contact: string): Promise<void>;
 
   settings(): Promise<Settings>;
   setName(name: string): Promise<void>;

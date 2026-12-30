@@ -86,8 +86,16 @@ async function run() {
     await ira.message('Хорошо, а у тебя?').waitFor();
     step('messages both ways, delivered and read');
 
+    const field = (person) => person.page.getByRole('textbox', { name: 'Сообщение' });
+    await field(oleg).fill('Я ещё не допи');
+    await ira.page.locator('.chead').getByText('печатает…').waitFor();
+    await ira.page.locator('.card').getByText('печатает…').waitFor();
+    // It ends by itself.
+    await ira.page.locator('.chead').getByText('в сети', { exact: true }).waitFor();
+    step('one sees that the other is writing');
+
     await oleg.close();
-    await ira.page.locator('.chead').getByText('не в сети').waitFor();
+    await ira.page.locator('.chead').getByText('был(а) в сети в').waitFor();
     await ira.say('Ты куда пропал?');
     await ira.message('Ты куда пропал?').getByText('ждёт получателя').waitFor();
     await ira.page.getByText('Олег не в сети. Сообщение хранится у вас').waitFor();
@@ -98,7 +106,9 @@ async function run() {
     await oleg.chat('Ира');
     await oleg.message('Ты куда пропал?').waitFor();
     await ira.message('Ты куда пропал?').getByText('прочитано').waitFor();
-    step('it arrives after a new start, the profile and history are still there');
+    if ((await field(oleg).inputValue()) !== 'Я ещё не допи') fail('the draft is lost');
+    await field(oleg).fill('');
+    step('it arrives after a new start, the profile, the history and the draft are still there');
 
     for (const count of [1, 2]) {
       await ira.button('Приложить файлы').click();
@@ -126,10 +136,36 @@ async function run() {
     await ira.button('Закрыть').click();
     step('a picture is shown');
 
+    // The clipboard of this computer belongs to its user, so the page gets a made up one.
+    await field(oleg).evaluate(async (input) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 300, height: 200 });
+      canvas.getContext('2d').fillRect(0, 0, 300, 100);
+      const blob = await new Promise((done) => canvas.toBlob(done));
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([blob], 'image.png', { type: 'image/png' }));
+      input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    const isShown = (image) => image.evaluate((element) => element.complete && element.naturalWidth === 300);
+    await until('the pasted picture before it is sent', () => isShown(oleg.page.locator('.picked img')));
+    await field(oleg).fill('Смотри');
+    await oleg.button('Отправить').click();
+    const pasted = ira.message('Смотри');
+    await until('the pasted picture', () => isShown(pasted.locator('.picture img')));
+    await pasted.hover();
+    await pasted.getByRole('button', { name: 'Действия с сообщением' }).click();
+    await ira.page.locator('.popup').waitFor();
+    await ira.picture('chat-menu');
+    await ira.button('Переслать').click();
+    await ira.page.getByRole('checkbox').first().check();
+    await ira.button('Переслать').click();
+    await until('the picture that was passed on', () => isShown(oleg.page.locator('.row:not(.me)').last().locator('.picture img')));
+    step('a picture is pasted, sent and passed on');
+
     await ira.message('Как дела?').hover();
     await ira.message('Как дела?').getByRole('button', { name: 'Действия с сообщением' }).click();
     await ira.button('Изменить').click();
-    await ira.say('Привет! Всё хорошо?');
+    await ira.page.getByRole('textbox', { name: 'Сообщение' }).fill('Привет! Всё хорошо?');
+    await ira.button('Сохранить изменение').click();
     await oleg.message('Привет! Всё хорошо?').getByText('изменено').waitFor();
     await oleg.message('Привет! Всё хорошо?').hover();
     await oleg.message('Привет! Всё хорошо?').getByRole('button', { name: 'Действия с сообщением' }).click();

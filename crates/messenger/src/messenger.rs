@@ -34,6 +34,7 @@ use crate::{
     moving::{Moves, Outgoing},
     network,
     peers::Peers,
+    protocol::{FIRST_WITH_CALLS, Signal},
     worker::Worker,
 };
 
@@ -269,6 +270,19 @@ impl Messenger {
     #[must_use]
     pub fn is_online(&self, contact: &ProfileId) -> bool {
         self.context.peers.current(contact).is_some()
+    }
+
+    /// Tells a contact that the owner is writing to them, if there is a connection. Later it
+    /// is worth nothing, so it is neither stored nor repeated.
+    pub fn tell_typing(&self, contact: &ProfileId) {
+        if self.is_locked() {
+            return;
+        }
+        if let Some(session) = self.context.peers.current(contact)
+            && session.version() >= FIRST_WITH_CALLS
+        {
+            session.signal(&Signal::Typing);
+        }
     }
 
     /// How packets reach this contact now. `None` without a connection, and for a

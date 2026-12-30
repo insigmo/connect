@@ -30,7 +30,9 @@ export const talkWith = (backend: Backend, contact: string): Talk => ({
   requestFile: (message, hash) => backend.requestFile(contact, message, hash),
 });
 
-export const groupKey = (group: string) => `group:${group}`;
+const GROUP = 'group:';
+
+export const groupKey = (group: string) => GROUP + group;
 
 export const talkIn = (backend: Backend, group: string): Talk => ({
   key: groupKey(group),
@@ -43,6 +45,10 @@ export const talkIn = (backend: Backend, group: string): Talk => ({
   markRead: (through) => backend.markGroupRead(group, through),
   requestFile: (message, hash) => backend.requestGroupFile(group, message, hash),
 });
+
+/** The conversation that a key names. */
+export const talkOf = (backend: Backend, key: string): Talk =>
+  key.startsWith(GROUP) ? talkIn(backend, key.slice(GROUP.length)) : talkWith(backend, key);
 
 /** A name for somebody in a group, who may not have told one. */
 export const authorName = (author: Author) => plain(author.name ?? '') || t.group.someone;

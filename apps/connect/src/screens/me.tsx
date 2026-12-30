@@ -68,6 +68,7 @@ export function MePage() {
           {row('notices', 'bell', t.notices.kinds[settings.notices])}
           {row('look', 'look', `${t.me.looks[look]}, ${t.me.themes[theme].toLocaleLowerCase(t.locale)}`)}
           {row('files', 'download', limitText(settings.downloadLimit))}
+          {!store.backend.isPhone() && row('keys', 'keys', t.me.keysText)}
           {row('blocked', 'block', blocked === 0 ? t.me.noBlocked : String(blocked))}
         </div>
         <div class="row-list">

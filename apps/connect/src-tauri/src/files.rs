@@ -49,7 +49,6 @@ impl Paths {
 
     /// Takes a copy that the app has made of what the user picked. `name` comes
     /// from another app.
-    #[cfg(any(test, mobile))]
     pub(crate) fn add_copy(
         &self,
         path: PathBuf,
@@ -62,6 +61,20 @@ impl Paths {
             name: name.clone(),
             is_copy: true,
         })?;
+        Ok(PickedFile { token, name, size })
+    }
+
+    /// Takes a file of the content store, where it stays. `name` is what the message
+    /// called it.
+    pub(crate) fn add_stored(&self, path: PathBuf, name: &str) -> Result<PickedFile, Code> {
+        let metadata = path.metadata().map_err(|_| Code::FileUnavailable)?;
+        let name = safe_name(name);
+        let token = self.insert(Chosen {
+            path,
+            name: name.clone(),
+            is_copy: false,
+        })?;
+        let size = metadata.len();
         Ok(PickedFile { token, name, size })
     }
 

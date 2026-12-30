@@ -197,6 +197,25 @@ async fn a_new_device_replaces_the_known_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_contact_learns_that_somebody_is_writing() {
+    let (relay, _server) = relay().await;
+    let (alice, mut bob) = alice_and_bob(&relay).await;
+    let contact = alice.id();
+    // Without a connection nobody hears it, which is no failure.
+    alice.messenger.tell_typing(&bob.id());
+    alice.messenger.retry_now().await.unwrap();
+    until("the connection", async || {
+        alice.messenger.is_online(&bob.id()) && bob.messenger.is_online(&contact)
+    })
+    .await;
+    alice.messenger.tell_typing(&bob.id());
+    bob.until_event(|event| *event == Event::Typing { contact })
+        .await;
+    // It is not part of the conversation.
+    assert!(bob.texts(contact).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_reported_change_of_the_network_does_no_harm() {
     let (relay, _server) = relay().await;
     let (alice, bob) = alice_and_bob(&relay).await;

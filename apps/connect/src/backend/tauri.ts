@@ -1,16 +1,19 @@
-import { convertFileSrc, invoke, type InvokeArgs } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { type AppEvent, type Backend, BackendError, type ErrorCode } from './types';
 
-async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
+async function call<T>(command: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    return await invoke<T>(command, args, options);
   } catch (error) {
     // A code from the Rust side is one word. Anything else comes from Tauri.
     const isCode = typeof error === 'string' && /^[a-zA-Z]+$/.test(error);
     throw new BackendError(isCode ? (error as ErrorCode) : 'internal');
   }
 }
+
+/** A header holds only simple letters, and a file may have any name. */
+const toHex = (text: string) => [...new TextEncoder().encode(text)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
 export const backend: Backend = {
   async listen(handler) {
@@ -60,10 +63,12 @@ export const backend: Backend = {
 
   pickFiles: () => call('pick_files'),
   forgetFiles: (tokens) => call('forget_files', { tokens }),
+  pickStored: (hash, name) => call('pick_stored', { hash, name }),
+  pasteFile: (name, content) => call('paste_file', content, { headers: { 'x-name': toHex(name) } }),
   requestFile: (contact, message, hash) => call('request_file', { contact, message, hash }),
   saveFile: (hash, name) => call('save_file', { hash, name }),
   showSaved: (token) => call('show_saved', { token }),
-  pictureUrl: (hash) => convertFileSrc(hash, 'picture'),
+  pictureUrl: (id) => convertFileSrc(id, 'picture'),
 
   invites: () => call('invites'),
   createInvite: (kind) => call('create_invite', { kind }),
@@ -106,6 +111,10 @@ export const backend: Backend = {
   prepareArrival: () => call('prepare_arrival'),
   moveCode: () => call('move_code'),
   cancelArrival: () => call('cancel_arrival'),
+
+  shelf: () => call('shelf'),
+  saveShelf: (shelf) => call('save_shelf', { shelf }),
+  tellTyping: (contact) => call('tell_typing', { contact }),
 
   settings: () => call('settings'),
   setName: (name) => call('set_name', { name }),
