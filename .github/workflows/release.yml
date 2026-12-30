@@ -29,9 +29,9 @@ jobs:
         include:
           - os: windows-latest
             bundles: nsis,msi
-          # One program for Apple silicon and Intel. Built on Intel, because
-          # machines with Apple silicon are often not to be had.
-          - os: macos-26-intel
+          # One program for Apple silicon and Intel. Not built on an Intel machine:
+          # there it takes three times as long, and GitHub twice lost such a machine.
+          - os: macos-latest
             bundles: dmg
             args: --target universal-apple-darwin
           # The oldest image, so that the programs start on older distributions too.
