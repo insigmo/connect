@@ -64,7 +64,7 @@ async function run() {
     for (const person of people) await person.start();
     for (const person of people) {
       const devices = await person.page.evaluate(() => window.__TAURI_INTERNALS__.invoke('call_devices'));
-      const names = Object.values(devices ?? {}).flatMap((kind) => kind.devices.map((device) => device.name));
+      const names = ['camera', 'microphone', 'speaker'].flatMap((kind) => (devices?.[kind].devices ?? []).map((device) => device.name));
       const isMadeUp = names.length > 0 && names.every((name) => name.startsWith('Test '));
       if (!isMadeUp) fail('this program would open real devices; build it with the feature test-devices');
       await person.createProfile();

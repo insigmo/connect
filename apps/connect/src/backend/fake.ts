@@ -274,6 +274,7 @@ const callDevices: CallDevices = {
   camera: scene === 'call-problems' ? device([], 'missing') : device(['Встроенная камера', 'USB-камера']),
   microphone: device(['Микрофон ноутбука', 'Гарнитура'], scene === 'call-problems' ? 'denied' : null),
   speaker: device(['Динамики', 'Гарнитура']),
+  peerPaused: false,
 };
 let call: Call | null = callScenes[scene] ? newCall(TIMUR, callScenes[scene]) : null;
 const changeCall = (change: Partial<Call>) => {

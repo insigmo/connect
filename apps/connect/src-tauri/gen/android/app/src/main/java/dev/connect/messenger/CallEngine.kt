@@ -22,6 +22,8 @@ internal data class CallState(
   val route: Route,
   val hasPeerVideo: Boolean = false,
   val isPeerMuted: Boolean = false,
+  /** What they want; without [hasPeerVideo] the connection is too slow for it. */
+  val isPeerCameraOn: Boolean = false,
   val isInterrupted: Boolean = false,
   /** The devices have a video format in common. */
   val canVideo: Boolean = true,
@@ -152,7 +154,7 @@ internal class CallEngine(
   // What happens
 
   private fun listen() {
-    val details = LongArray(4)
+    val details = LongArray(5)
     while (true) {
       when (CallCore.nextEvent(id, details)) {
         CallCore.GONE -> {
@@ -161,9 +163,9 @@ internal class CallEngine(
         }
         CallCore.VIEW -> {
           val stage = Stage.of(details[0])
-          val (isMuted, isInterrupted, canVideo) = details.drop(1).map { it == 1L }
+          val (isMuted, isInterrupted, canVideo, isCameraOn) = details.drop(1).map { it == 1L }
           main.post {
-            change { copy(isPeerMuted = isMuted, isInterrupted = isInterrupted) }
+            change { copy(isPeerMuted = isMuted, isPeerCameraOn = isCameraOn, isInterrupted = isInterrupted) }
             setStage(stage)
             // Before the answer nobody knows.
             if (stage == Stage.ACTIVE) allowVideo(canVideo)

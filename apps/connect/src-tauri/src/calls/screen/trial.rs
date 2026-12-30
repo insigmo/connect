@@ -24,8 +24,8 @@ use serde_json::{Value, json};
 use tauri::async_runtime;
 
 use super::{
-    Action, Actions, CALLS, Call, CallEnd, CallPhase, CallScreen, Duration, Handle, Slot,
-    VideoCodec, View, lock, probe::Way,
+    Action, Actions, CALLS, Call, CallEnd, CallPhase, CallScreen, CallSources, Duration, Handle,
+    Slot, VideoCodec, View, lock, probe::Way,
 };
 use crate::errands::{Errand, ask};
 
@@ -148,7 +148,10 @@ async fn talk(
 fn view(phase: CallPhase) -> View {
     View {
         phase,
-        peer_muted: false,
+        peer: CallSources {
+            muted: false,
+            camera: true,
+        },
         interrupted: false,
         can_video: true,
     }

@@ -136,6 +136,7 @@ pub struct Camera {
     size: (usize, usize),
     rate: u32,
     id: String,
+    name: String,
 }
 
 impl Camera {
@@ -160,6 +161,7 @@ impl Camera {
             size,
             rate,
             id: id(&activate),
+            name: text(&activate, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME),
         })
     }
 
@@ -181,7 +183,14 @@ impl Camera {
         &self.id
     }
 
-    /// Waits for the next picture.
+    /// As Windows calls it.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Waits for the next picture. The first one can take half a minute, and Windows has
+    /// no limit for it.
     ///
     /// # Errors
     ///
@@ -190,14 +199,14 @@ impl Camera {
         const FAILED: u32 =
             (MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0).cast_unsigned();
         loop {
-            let (mut flags, mut sample) = (0, None);
+            let (mut flags, mut time, mut sample) = (0, 0, None);
             unsafe {
                 self.reader.ReadSample(
                     STREAM,
                     0,
                     None,
                     Some(&raw mut flags),
-                    None,
+                    Some(&raw mut time),
                     Some(&raw mut sample),
                 )?;
             }
@@ -218,7 +227,7 @@ impl Camera {
             if let Some(picture) = picture {
                 return Ok(Shot {
                     picture: picture.into(),
-                    captured: captured(&sample),
+                    captured: captured(&sample, time),
                 });
             }
         }
@@ -336,21 +345,22 @@ fn prepare(source: &IMFMediaSource, lines: u32, per_second: u32) -> WindowsResul
     }
 }
 
-/// When the picture was taken. Without a word from the camera: now.
-fn captured(sample: &IMFSample) -> Instant {
-    let now = Instant::now();
-    let age = unsafe {
-        let at = sample.GetUINT64(&MFSampleExtension_DeviceReferenceSystemTime);
-        at.map(|at| MFGetSystemTime().cast_unsigned().saturating_sub(at))
-    };
-    let age = age.map_or(Duration::ZERO, |age| {
-        Duration::from_nanos(age.saturating_mul(100))
-    });
-    if age > Duration::from_secs(1) {
-        // Another clock than ours.
-        return now;
-    }
-    now.checked_sub(age).unwrap_or(now)
+/// When the picture was taken: as the camera says, else the `time` of the sample, which
+/// most cameras also count by the clock of Windows.
+fn captured(sample: &IMFSample, time: i64) -> Instant {
+    let at = unsafe { sample.GetUINT64(&MFSampleExtension_DeviceReferenceSystemTime) };
+    let at = at.unwrap_or_else(|_| time.max(0).cast_unsigned());
+    let system = unsafe { MFGetSystemTime() }.cast_unsigned();
+    before(Instant::now(), system.saturating_sub(at))
+}
+
+/// The time so many units of 100 ns before `now`. Without a believable number: now.
+fn before(now: Instant, age: u64) -> Instant {
+    /// Pictures wait for so long while a camera is slow to begin.
+    const MOST: Duration = Duration::from_mins(1);
+    let age = Duration::from_nanos(age.saturating_mul(100));
+    // More than that is another clock than ours.
+    now.checked_sub(age).filter(|_| age < MOST).unwrap_or(now)
 }
 
 #[cfg(test)]
@@ -410,6 +420,18 @@ mod tests {
             None
         );
         assert_eq!(pick(&[], 1080, 60), None);
+    }
+
+    #[test]
+    fn the_age_of_a_picture_is_believed_unless_it_is_absurd() {
+        let now = Instant::now();
+        let age = |units| now - before(now, units);
+        assert_eq!(age(0), Duration::ZERO);
+        assert_eq!(age(330_000), Duration::from_millis(33));
+        // It waited while the camera was slow to begin.
+        assert_eq!(age(30_000_000), Duration::from_secs(3));
+        assert_eq!(age(u64::MAX), Duration::ZERO);
+        assert_eq!(age(10_000_000 * 60 * 60), Duration::ZERO);
     }
 
     /// Turns the camera on. Only by hand, and only with the consent of its owner.

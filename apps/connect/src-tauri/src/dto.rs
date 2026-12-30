@@ -378,6 +378,12 @@ pub(crate) enum DeviceProblemDto {
     Missing,
     Busy,
     Denied,
+    /// The system does not answer. It is tried again.
+    Stuck,
+    /// The volume of a loudspeaker is zero.
+    Silent,
+    /// The camera works, but the link is too slow for its pictures.
+    Paused,
     Failed,
 }
 
@@ -399,11 +405,15 @@ pub(crate) struct CallDeviceDto {
 
 /// The devices for calls that the user can choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct CallDevicesDto {
     pub(crate) camera: CallDeviceDto,
     pub(crate) microphone: CallDeviceDto,
     pub(crate) speaker: CallDeviceDto,
+    /// The contact sends no pictures at the moment. If their camera is on, the link is
+    /// too slow.
+    pub(crate) peer_paused: bool,
 }
 
 /// A call in the history.

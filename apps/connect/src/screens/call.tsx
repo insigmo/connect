@@ -203,7 +203,7 @@ function Talk({ call, name }: { call: Call; name: string }) {
         </div>
         <Imitated />
       </div>
-      <Devices />
+      <Devices call={call} />
       <div class="call-controls">
         <button type="button" aria-pressed={own.muted} onClick={() => toggle(backend.setCallMuted(call.id, !own.muted))}>
           <Icon name="mic" />
@@ -255,7 +255,7 @@ function VideoRoom({ name }: { name: string }) {
 const DEVICE_KINDS: CallDeviceKind[] = ['camera', 'microphone', 'speaker'];
 
 /** What is wrong with camera and sound, and which ones to use. */
-function Devices() {
+function Devices({ call }: { call: Call }) {
   const store = useStore();
   const { backend } = store;
   const [devices, setDevices] = useState<CallDevices | null>(null);
@@ -267,6 +267,10 @@ function Devices() {
     return () => clearInterval(pause);
   }, []);
   if (!devices) return null;
+  const { own, peer, canVideo } = call;
+  /** What becomes of a camera that does not work. */
+  const next = (kind: CallDeviceKind, problem: string) =>
+    kind !== 'camera' || problem === 'paused' ? '' : ` ${own.camera ? t.calls.cameraAgain : t.calls.cameraByHand}`;
   const choose = async (kind: CallDeviceKind, id: string) => {
     await store.attempt(backend.chooseCallDevice(kind, id || null));
     await look();
@@ -276,8 +280,9 @@ function Devices() {
       <div role="status">
         {DEVICE_KINDS.map((kind) => {
           const { problem } = devices[kind];
-          return problem && <p key={kind}>{t.calls.problems[kind][problem]}</p>;
+          return problem && <p key={kind}>{t.calls.problems[kind][problem] + next(kind, problem)}</p>;
         })}
+        {canVideo && peer.camera && devices.peerPaused && <p>{t.calls.peerPaused}</p>}
       </div>
       <button type="button" class="link" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         {t.calls.devices}

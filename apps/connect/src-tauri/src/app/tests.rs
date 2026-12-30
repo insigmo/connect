@@ -316,7 +316,7 @@ async fn a_broken_camera_is_off_for_both() {
         ira.until_call(|call| !call.own.camera).await;
         oleg.until_call(|call| !call.peer.camera).await;
         let devices = ira.app.call_devices().await.unwrap();
-        assert_eq!(devices.camera.problem, Some(DeviceProblemDto::Busy));
+        assert_eq!(devices.camera.problem, Some(DeviceProblemDto::Denied));
     } else {
         println!("SKIPPED: this computer has no codec for video");
     }

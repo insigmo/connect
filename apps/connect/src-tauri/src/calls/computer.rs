@@ -3,6 +3,7 @@
 //! [`Engine`](engine::Engine) serves one call. [`ComputerDevices`] starts and stops it
 //! as the messenger says, and remembers which devices the user has chosen.
 
+mod attempt;
 mod echo;
 mod engine;
 mod hardware;
@@ -86,7 +87,7 @@ impl ComputerDevices {
         let hardware = made_up::MadeUp::in_window(area.clone());
         let state = hardware.state.clone();
         let break_camera = move || {
-            let broken = (Kind::Camera, DeviceError::Busy);
+            let broken = (Kind::Camera, DeviceError::Denied);
             made_up::lock(&state).broken.push(broken);
         };
         (Self::with(Arc::new(hardware), area, |_| {}), break_camera)
@@ -107,6 +108,8 @@ impl ComputerDevices {
                 DeviceError::Missing => DeviceProblemDto::Missing,
                 DeviceError::Busy => DeviceProblemDto::Busy,
                 DeviceError::Denied => DeviceProblemDto::Denied,
+                DeviceError::Stuck => DeviceProblemDto::Stuck,
+                DeviceError::Silent => DeviceProblemDto::Silent,
                 _ => DeviceProblemDto::Failed,
             }),
         }
@@ -231,8 +234,13 @@ impl Devices for ComputerDevices {
             *lock(&self.problems) = engine.problems();
         }
         let problems = *lock(&self.problems);
+        let mut camera = self.device(Kind::Camera, problems.camera);
+        if problems.own_paused && camera.problem.is_none() {
+            camera.problem = Some(DeviceProblemDto::Paused);
+        }
         Some(CallDevicesDto {
-            camera: self.device(Kind::Camera, problems.camera),
+            peer_paused: problems.peer_paused,
+            camera,
             microphone: self.device(Kind::Microphone, problems.microphone),
             speaker: self.device(Kind::Speaker, problems.speaker),
         })

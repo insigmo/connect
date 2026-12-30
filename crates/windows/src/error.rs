@@ -37,6 +37,12 @@ pub enum DeviceError {
     /// Windows uses another device by default now. Opening it again gives that one.
     #[error("another device is the default now")]
     Changed,
+    /// Windows has not answered for a while. The device may still begin to work.
+    #[error("the device does not answer")]
+    Stuck,
+    /// It works, but Windows plays nothing on it: its volume is zero.
+    #[error("the volume of the device is zero")]
+    Silent,
     /// Anything else, with the code of Windows.
     #[error("the device failed with {0:#x}")]
     Failed(i32),

@@ -19,8 +19,8 @@ use connect_windows::{
 use tokio::{sync::OnceCell, time::sleep};
 
 use super::{
-    hardware::Display,
-    made_up::{MadeUp, lock as state},
+    hardware::{Display, Real},
+    made_up::{MadeUp, Room, Voice, lock as state},
     *,
 };
 
@@ -45,7 +45,8 @@ impl Display for Watcher {
         if let Some(peer) = peer {
             let picture = peer.to_picture()?;
             let seen = Seen {
-                number: number_of(&picture).expect("the number of the test picture"),
+                // Only a real camera gives pictures without one.
+                number: number_of(&picture).unwrap_or(u32::MAX),
                 at: Instant::now(),
                 size: peer.size(),
                 own: own.is_some(),
@@ -67,6 +68,16 @@ struct Side {
 
 impl Side {
     fn new(connection: &Connection, codec: Option<Codec>, best: VideoStep) -> Self {
+        Self::with(connection, codec, best, None)
+    }
+
+    /// The other devices take the place of the made-up ones.
+    fn with(
+        connection: &Connection,
+        codec: Option<Codec>,
+        best: VideoStep,
+        other: Option<Arc<dyn Hardware>>,
+    ) -> Self {
         let config = Config {
             best_video: best,
             ..Config::new(1)
@@ -95,7 +106,7 @@ impl Side {
             }),
         };
         Self {
-            engine: Engine::start(call.clone(), hardware.clone(), plan),
+            engine: Engine::start(call.clone(), other.unwrap_or(hardware.clone()), plan),
             hardware,
             eyes,
             call,
@@ -135,6 +146,15 @@ async fn endpoint() -> Endpoint {
 
 impl Two {
     async fn new(codec: Option<Codec>, best: VideoStep) -> Self {
+        Self::with(codec, best, None).await
+    }
+
+    /// The other devices are for the first side.
+    async fn with(
+        codec: Option<Codec>,
+        best: VideoStep,
+        other_devices: Option<Arc<dyn Hardware>>,
+    ) -> Self {
         let (one, other) = (endpoint().await, endpoint().await);
         let address = other.address();
         let (a, b) = tokio::join!(one.connect(&address), async {
@@ -142,7 +162,7 @@ impl Two {
         });
         let connections = [a.unwrap(), b.unwrap()];
         Self {
-            a: Side::new(&connections[0], codec, best),
+            a: Side::with(&connections[0], codec, best, other_devices),
             b: Side::new(&connections[1], codec, best),
             _endpoints: [one, other],
             connections,
@@ -295,26 +315,45 @@ async fn a_device_may_fail_or_change_during_the_call() {
     let used = two.a.in_use();
     state(&two.a.hardware.state).broken = broken.to_vec();
     until("the release", || two.a.in_use().is_empty()).await;
-    let problems = two.a.engine.problems();
-    assert_eq!(problems.microphone, Some(DeviceError::Missing));
-    assert_eq!(problems.speaker, Some(DeviceError::Denied));
-    if codec.is_some() {
-        assert_eq!(problems.camera, Some(DeviceError::Busy));
-        assert_eq!(two.a.camera_failures.load(Ordering::Relaxed), 1);
-    }
+    until("the reasons", || {
+        let problems = two.a.engine.problems();
+        problems.microphone == Some(DeviceError::Missing)
+            && problems.speaker == Some(DeviceError::Denied)
+            && (codec.is_none() || problems.camera == Some(DeviceError::Busy))
+    })
+    .await;
     assert_eq!(two.a.call.end_reason(), None);
 
-    // Sound comes back by itself. The camera waits for the user.
+    // Everything comes back by itself, and nobody was told that the camera is off.
     state(&two.a.hardware.state).broken.clear();
     let heard = (two.a.heard(), two.b.heard());
     until("sound again", || {
         two.a.heard() > heard.0 && two.b.heard() > heard.1
     })
     .await;
-    assert_eq!(two.a.in_use(), [Kind::Microphone, Kind::Speaker]);
-    two.a.engine.set_camera(true);
     until("the camera", || two.a.in_use() == used).await;
-    assert_eq!(two.a.engine.problems(), Problems::default());
+    assert_eq!(two.a.camera_failures.load(Ordering::Relaxed), 0);
+    until("the first picture", || {
+        two.a.engine.problems().camera.is_none()
+    })
+    .await;
+
+    // What only the user can change is not tried again.
+    if codec.is_some() {
+        let denied = vec![(Kind::Camera, DeviceError::Denied)];
+        state(&two.a.hardware.state).broken = denied;
+        until("the end of the pictures", || {
+            two.a.camera_failures.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        state(&two.a.hardware.state).broken.clear();
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(two.a.in_use(), [Kind::Microphone, Kind::Speaker]);
+        let problem = two.a.engine.problems().camera;
+        assert_eq!(problem, Some(DeviceError::Denied));
+        two.a.engine.set_camera(true);
+        until("the camera", || two.a.in_use() == used).await;
+    }
 
     // The user takes the headset.
     let choice = Choice {
@@ -334,6 +373,124 @@ async fn a_device_may_fail_or_change_during_the_call() {
     until("all devices", || two.a.in_use() == used).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_goes_on_while_windows_does_not_answer() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let codec = formats().await.first().copied();
+    let two = Two::new(codec, VideoStep::P360F30).await;
+    until("the tone", || two.a.heard() > 10 && two.b.heard() > 10).await;
+
+    // Another microphone and another camera are chosen, and both hang.
+    let hanging = vec![Kind::Microphone, Kind::Camera];
+    state(&two.a.hardware.state).hanging = hanging;
+    two.a.engine.choose(Choice {
+        camera: Some("Camera 2".into()),
+        microphone: Some("Microphone 2".into()),
+        speaker: None,
+    });
+    until("the word that it hangs", || {
+        two.a.engine.problems().microphone == Some(DeviceError::Stuck)
+    })
+    .await;
+    if codec.is_some() {
+        until("the same of the camera", || {
+            two.a.engine.problems().camera == Some(DeviceError::Stuck)
+        })
+        .await;
+    }
+    assert_eq!(two.a.in_use(), [Kind::Speaker]);
+    let heard = two.a.heard();
+    until("the other person", || two.a.heard() > heard + 20).await;
+
+    // Windows answers after all.
+    let heard = two.b.heard();
+    state(&two.a.hardware.state).hanging.clear();
+    until("the tone again", || two.b.heard() > heard + 20).await;
+    until("no problems", || {
+        let problems = two.a.engine.problems();
+        problems.microphone.is_none() && problems.camera.is_none()
+    })
+    .await;
+    assert_eq!(two.a.camera_failures.load(Ordering::Relaxed), 0);
+
+    // The end does not wait for a device that hangs, and the device is not kept.
+    state(&two.a.hardware.state).hanging = vec![Kind::Microphone];
+    two.a.engine.choose(Choice::default());
+    until("the release", || {
+        !two.a.in_use().contains(&Kind::Microphone)
+    })
+    .await;
+    let end = Instant::now();
+    let hardware = two.a.hardware.clone();
+    let engine = two.a.engine;
+    tokio::task::spawn_blocking(|| engine.finish())
+        .await
+        .unwrap();
+    assert!(
+        end.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        end.elapsed()
+    );
+    state(&hardware.state).hanging.clear();
+    sleep(Duration::from_millis(300)).await;
+    assert!(state(&hardware.state).in_use.is_empty());
+}
+
+/// Lets her loudspeaker sound into her microphone. Returns by how many decibels less of
+/// it he hears than her microphone has recorded.
+async fn echo_in(room: Room) -> f64 {
+    let two = Two::new(None, VideoStep::P360F30).await;
+    // He talks in a room without echo, she only listens.
+    state(&two.b.hardware.state).room = Some(Room {
+        own: Some(Voice::new(1, 9_000)),
+        ..Room::default()
+    });
+    // The loudspeaker is opened anew, so that it can be listened to from the beginning.
+    state(&two.a.hardware.state).room = Some(room);
+    two.a.engine.choose(Choice {
+        speaker: Some("Speaker 2".into()),
+        ..Choice::default()
+    });
+    // It has to learn the room first.
+    sleep(Duration::from_secs(6)).await;
+    let recorded = || {
+        let state = state(&two.a.hardware.state);
+        state.room.as_ref().unwrap().recorded.clone()
+    };
+    let arrived = || state(&two.b.hardware.state).powers.clone();
+    let before = (recorded().len(), arrived().len());
+    sleep(Duration::from_secs(4)).await;
+    let sum = |powers: &[f64]| powers.iter().sum::<f64>().max(1.0);
+    let (recorded, arrived) = (sum(&recorded()[before.0..]), sum(&arrived()[before.1..]));
+    assert!(recorded > 1e6, "her microphone has heard nothing");
+    10.0 * (recorded / arrived).log10()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_loudspeaker_plays_does_not_come_back() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    // Windows does not let the app listen: at least his own voice does not return.
+    let less = echo_in(Room::default()).await;
+    println!("the voice of the call: {less:.0} dB less");
+    assert!(less > 20.0, "{less:.0} dB");
+    // Nor does it know then what another program plays.
+    let less = echo_in(Room {
+        other: Some(Voice::new(7, 11_000)),
+        ..Room::default()
+    })
+    .await;
+    println!("another program, unheard: {less:.0} dB less");
+    assert!(less < 15.0, "{less:.0} dB, so this test shows nothing");
+    let less = echo_in(Room {
+        other: Some(Voice::new(7, 11_000)),
+        can_listen: true,
+        ..Room::default()
+    })
+    .await;
+    println!("together with another program: {less:.0} dB less");
+    assert!(less > 20.0, "{less:.0} dB");
+}
+
 #[test]
 fn the_choice_of_devices_can_be_stored() {
     let choice = Choice {
@@ -344,6 +501,54 @@ fn the_choice_of_devices_can_be_stored() {
     assert_eq!(read_choice(&write_choice(&choice)), choice);
     assert_eq!(read_choice(&[]), Choice::default());
     assert_eq!(read_choice(&[0xff, b'\n']), Choice::default());
+}
+
+/// One side has the camera, the microphone and the loudspeaker of this computer. The other
+/// one speaks very quietly. Only by hand, and only with the consent of the owner.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "opens the real camera, microphone and loudspeaker"]
+async fn the_real_devices_serve_a_call() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let codec = formats().await.first().copied();
+    let real = Arc::new(Real {
+        area: Area::default(),
+    });
+    let start = Instant::now();
+    let two = Two::with(codec, VideoStep::P720F30, Some(real)).await;
+    let mut voice = Voice::new(1, 9_000);
+    voice.loudness = 1_500.0;
+    state(&two.b.hardware.state).room = Some(Room {
+        own: Some(voice),
+        ..Room::default()
+    });
+    let (mut picture, mut sound) = (None, None);
+    let mut problems = Problems::default();
+    while start.elapsed() < Duration::from_secs(150) && (picture.is_none() || sound.is_none()) {
+        let now = two.a.engine.problems();
+        if now != problems {
+            println!("{:?}: {now:?}", start.elapsed());
+            problems = now;
+        }
+        if codec.is_none() || two.b.seen() > 0 {
+            picture.get_or_insert(start.elapsed());
+        }
+        let is_loud = |power: &f64| *power > 0.0;
+        if state(&two.b.hardware.state).powers.iter().any(is_loud) {
+            sound.get_or_insert(start.elapsed());
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    println!("the first picture after {picture:?}, the first sound after {sound:?}");
+    let before = two.b.seen();
+    sleep(Duration::from_secs(10)).await;
+    println!(
+        "{} pictures shown in 10 s; {:?}; {:?}",
+        two.b.seen() - before,
+        two.a.engine.problems(),
+        two.a.call.stats()
+    );
+    assert_eq!(two.a.camera_failures.load(Ordering::Relaxed), 0);
+    assert!(picture.is_some() && sound.is_some());
 }
 
 /// For `docs/measurements.md`: a call with the best picture, for as long as it takes to

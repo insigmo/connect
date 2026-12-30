@@ -140,12 +140,15 @@ export interface CallDevice {
   /** `null` while the system chooses. */
   chosen: string | null;
   /** Why it does not work at the moment. */
-  problem: 'missing' | 'busy' | 'denied' | 'failed' | null;
+  problem: 'missing' | 'busy' | 'denied' | 'stuck' | 'silent' | 'paused' | 'failed' | null;
 }
 
 export type CallDeviceKind = 'camera' | 'microphone' | 'speaker';
 
-export type CallDevices = Record<CallDeviceKind, CallDevice>;
+export type CallDevices = Record<CallDeviceKind, CallDevice> & {
+  /** No pictures of the contact come at the moment, although their camera may be on. */
+  peerPaused: boolean;
+};
 
 /** Pixels of the window: left, top, width and height. */
 export type Rectangle = [number, number, number, number];

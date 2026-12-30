@@ -260,7 +260,8 @@ class CallActivity : AppCompatActivity() {
     val hasLeftVideo = state.stage == Stage.ACTIVE && call.isVideoCall && state.canVideo && !state.hasPeerVideo
     find<TextView>(R.id.call_note).text = listOfNotNull(
       if (state.isPeerMuted) getString(R.string.call_peer_muted) else null,
-      if (hasLeftVideo) getString(R.string.call_peer_without_video) else null,
+      if (!hasLeftVideo) null
+      else getString(if (state.isPeerCameraOn) R.string.call_peer_video_paused else R.string.call_peer_without_video),
     ).joinToString("\n")
     placePeer()
     showPath(state, call.isVideoCall)

@@ -3,7 +3,10 @@
 //! It is part of the app, because Windows cancels echo only with some drivers and does
 //! not say so reliably. It is the canceller of `WebRTC`, translated to Rust.
 
-use std::time::Duration;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use sonora::{
     AudioProcessing, Config, StreamConfig,
@@ -14,6 +17,8 @@ use super::hardware::SAMPLES;
 
 /// It works on 10 ms at a time.
 const PART: usize = SAMPLES / 2;
+/// The loudspeaker is listened to if something came within this time.
+const FRESH: Duration = Duration::from_millis(200);
 
 pub(super) struct Echo(AudioProcessing);
 
@@ -58,6 +63,46 @@ impl Echo {
             let recorded: [i16; PART] = std::array::from_fn(|index| part[index]);
             let _ = self.0.process_capture_i16(&recorded, part);
         }
+    }
+}
+
+/// Everything that came out of the loudspeaker, on its way to the canceller.
+///
+/// Without that the canceller would know only the sound of the call, and the contact would
+/// hear the music and the films of this computer through the microphone.
+#[derive(Default)]
+pub(super) struct Heard {
+    samples: VecDeque<i16>,
+    last: Option<Instant>,
+}
+
+impl Heard {
+    pub(super) fn add(&mut self, samples: &[i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        self.samples.extend(samples);
+        self.last = Some(Instant::now());
+        // Nobody takes it while the microphone is being opened.
+        let extra = self.samples.len().saturating_sub(SAMPLES * 10);
+        self.samples.drain(..extra);
+    }
+
+    /// Whether somebody listens at present.
+    pub(super) fn is_fresh(&self) -> bool {
+        self.last.is_some_and(|last| last.elapsed() < FRESH)
+    }
+
+    /// The next 20 ms, if they are complete.
+    pub(super) fn next(&mut self) -> Option<[i16; SAMPLES]> {
+        if self.samples.len() < SAMPLES {
+            return None;
+        }
+        let mut part = [0; SAMPLES];
+        for (sample, heard) in part.iter_mut().zip(self.samples.drain(..SAMPLES)) {
+            *sample = heard;
+        }
+        Some(part)
     }
 }
 

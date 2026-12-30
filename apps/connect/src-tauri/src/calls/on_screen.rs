@@ -36,7 +36,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn view(state: &CallState) -> View {
     View {
         phase: state.phase,
-        peer_muted: state.peer.muted,
+        peer: state.peer,
         interrupted: state.interrupted,
         can_video: state.codec.is_some(),
     }

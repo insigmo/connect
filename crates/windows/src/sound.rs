@@ -15,17 +15,18 @@ use std::{
 
 use windows::{
     Win32::{
-        Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
-        Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
+        Devices::FunctionDiscovery::{PKEY_Device_EnumeratorName, PKEY_Device_FriendlyName},
+        Foundation::{CloseHandle, HANDLE, PROPERTYKEY, WAIT_OBJECT_0},
         Media::{
             Audio::{
                 AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR,
                 AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-                AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                AudioCategory_Communications, AudioClientProperties, DEVICE_STATE_ACTIVE,
-                EDataFlow, IAudioCaptureClient, IAudioClient2, IAudioRenderClient, IMMDevice,
-                IMMDeviceEnumerator, MMDeviceEnumerator, WAVE_FORMAT_PCM, WAVEFORMATEX, eCapture,
-                eCommunications, eRender,
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+                AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AudioCategory_Communications,
+                AudioClientProperties, DEVICE_STATE_ACTIVE, EDataFlow,
+                Endpoints::IAudioEndpointVolume, IAudioCaptureClient, IAudioClient2,
+                IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+                WAVE_FORMAT_PCM, WAVEFORMATEX, eCapture, eCommunications, eConsole, eRender,
             },
             MediaFoundation::MFGetSystemTime,
         },
@@ -34,7 +35,7 @@ use windows::{
             Threading::{CreateEventW, WaitForSingleObject},
         },
     },
-    core::{HSTRING, PWSTR, Result as WindowsResult},
+    core::{BOOL, HSTRING, PWSTR, Result as WindowsResult},
 };
 
 use crate::{
@@ -92,6 +93,58 @@ fn id(device: &IMMDevice) -> WindowsResult<String> {
     Ok(take_text(unsafe { device.GetId()? }))
 }
 
+fn property(device: &IMMDevice, key: &PROPERTYKEY) -> Option<String> {
+    let store = unsafe { device.OpenPropertyStore(STGM_READ) }.ok()?;
+    let value = unsafe { store.GetValue(key) }.ok()?;
+    Some(value.to_string())
+}
+
+fn name(device: &IMMDevice) -> String {
+    property(device, &PKEY_Device_FriendlyName).unwrap_or_default()
+}
+
+/// How loud the user has set a device in Windows.
+struct Volume(IAudioEndpointVolume);
+
+impl Volume {
+    fn of(device: &IMMDevice) -> Option<Self> {
+        unsafe { device.Activate(CLSCTX_ALL, None) }.ok().map(Self)
+    }
+
+    fn is_zero(&self) -> bool {
+        unsafe { self.0.GetMasterVolumeLevelScalar() }.is_ok_and(|volume| volume <= 0.0)
+    }
+
+    fn is_muted(&self) -> bool {
+        unsafe { self.0.GetMute() }.is_ok_and(BOOL::as_bool)
+    }
+}
+
+/// Whether sound for this loudspeaker is lost. A program such as NVIDIA Broadcast makes
+/// a loudspeaker of its own, asks Windows to prefer it for talking, and does not pass
+/// anything on while it is not set up. Its volume is zero then. A real device that was
+/// turned down is what the user wants.
+fn leads_nowhere(device: &IMMDevice) -> bool {
+    let is_software = property(device, &PKEY_Device_EnumeratorName)
+        .is_some_and(|by| by.eq_ignore_ascii_case("ROOT"));
+    is_software && Volume::of(device).is_some_and(|volume| volume.is_zero())
+}
+
+/// The device that Windows prefers for talking. If sound would be lost there: the one
+/// for everything else.
+fn preferred(devices: &IMMDeviceEnumerator, direction: Direction) -> WindowsResult<IMMDevice> {
+    let default = |role| unsafe { devices.GetDefaultAudioEndpoint(direction.flow(), role) };
+    let device = default(eCommunications)?;
+    if direction == Direction::Out
+        && leads_nowhere(&device)
+        && let Ok(other) = default(eConsole)
+        && !leads_nowhere(&other)
+    {
+        return Ok(other);
+    }
+    Ok(device)
+}
+
 /// The devices that are plugged in. Does not use any of them.
 #[must_use]
 pub fn list(direction: Direction) -> Vec<DeviceName> {
@@ -100,12 +153,9 @@ pub fn list(direction: Direction) -> Vec<DeviceName> {
         let mut names = Vec::new();
         for index in 0..all.GetCount()? {
             let device = all.Item(index)?;
-            let name = device
-                .OpenPropertyStore(STGM_READ)
-                .and_then(|store| store.GetValue(&PKEY_Device_FriendlyName));
             names.push(DeviceName {
                 id: id(&device)?,
-                name: name.map(|name| name.to_string()).unwrap_or_default(),
+                name: name(&device),
             });
         }
         Ok::<_, windows::core::Error>(names)
@@ -136,11 +186,22 @@ struct Stream {
     /// Set if Windows chose the device.
     follows: Option<(IMMDeviceEnumerator, Direction)>,
     id: String,
+    name: String,
+    volume: Option<Volume>,
     looked: Instant,
 }
 
 impl Stream {
     fn open(direction: Direction, wanted: Option<&str>) -> Result<Self, DeviceError> {
+        Self::begin(direction, wanted, false)
+    }
+
+    /// `listens`: takes what a loudspeaker plays instead of playing.
+    fn begin(
+        direction: Direction,
+        wanted: Option<&str>,
+        listens: bool,
+    ) -> Result<Self, DeviceError> {
         let format = WAVEFORMATEX {
             wFormatTag: u16::try_from(WAVE_FORMAT_PCM).unwrap_or(1),
             nChannels: 1,
@@ -156,7 +217,7 @@ impl Stream {
         unsafe {
             let device = match wanted {
                 Some(id) => devices.GetDevice(&HSTRING::from(id)),
-                None => devices.GetDefaultAudioEndpoint(direction.flow(), eCommunications),
+                None => preferred(&devices, direction),
             };
             // An id of a device that this computer has never seen is an invalid one.
             let device = device.map_err(|error| match DeviceError::from(error) {
@@ -166,16 +227,22 @@ impl Stream {
             let client: IAudioClient2 = device.Activate(CLSCTX_ALL, None)?;
             // Headsets switch to talking, and other programs become quieter if the user
             // has set that.
-            client.SetClientProperties(&AudioClientProperties {
-                cbSize: u32::try_from(size_of::<AudioClientProperties>()).unwrap_or(0),
-                eCategory: AudioCategory_Communications,
-                ..Default::default()
-            })?;
+            let mut flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            if listens {
+                flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+            } else {
+                client.SetClientProperties(&AudioClientProperties {
+                    cbSize: u32::try_from(size_of::<AudioClientProperties>()).unwrap_or(0),
+                    eCategory: AudioCategory_Communications,
+                    ..Default::default()
+                })?;
+            }
+            // Some microphones keep it waiting for 20 s and longer.
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_EVENTCALLBACK
-                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                flags,
                 BUFFER,
                 0,
                 &raw const format,
@@ -187,6 +254,8 @@ impl Stream {
                 client,
                 event,
                 id: id(&device)?,
+                name: name(&device),
+                volume: Volume::of(&device),
                 follows: wanted.is_none().then_some((devices, direction)),
                 looked: Instant::now(),
             })
@@ -202,9 +271,7 @@ impl Stream {
         let Some((devices, direction)) = &self.follows else {
             return Ok(());
         };
-        let default =
-            unsafe { devices.GetDefaultAudioEndpoint(direction.flow(), eCommunications)? };
-        if id(&default)? == self.id {
+        if id(&preferred(devices, *direction)?)? == self.id {
             Ok(())
         } else {
             Err(DeviceError::Changed)
@@ -235,7 +302,10 @@ impl Microphone {
     ///
     /// See [`DeviceError`].
     pub fn open(wanted: Option<&str>) -> Result<Self, DeviceError> {
-        let stream = Stream::open(Direction::In, wanted)?;
+        Self::begin(Stream::open(Direction::In, wanted)?)
+    }
+
+    fn begin(stream: Stream) -> Result<Self, DeviceError> {
         let capture = unsafe { stream.client.GetService()? };
         unsafe { stream.client.Start()? };
         Ok(Self {
@@ -244,6 +314,12 @@ impl Microphone {
             recorded: VecDeque::new(),
             until: Instant::now(),
         })
+    }
+
+    /// As Windows calls it.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.stream.name
     }
 
     /// Waits for the next 20 ms. Returns when the first of them was recorded.
@@ -307,6 +383,34 @@ impl Microphone {
     }
 }
 
+/// Everything that a loudspeaker plays, also for other programs, until this is dropped.
+/// There is nothing while nobody plays anything.
+pub struct Playback(Microphone);
+
+impl Playback {
+    /// Begins to listen to the loudspeaker with this id.
+    ///
+    /// # Errors
+    ///
+    /// See [`DeviceError`].
+    pub fn open(speaker: &str) -> Result<Self, DeviceError> {
+        let stream = Stream::begin(Direction::Out, Some(speaker), true)?;
+        Microphone::begin(stream).map(Self)
+    }
+
+    /// Waits a moment and adds what was played since the last time.
+    ///
+    /// # Errors
+    ///
+    /// Afterwards it has to be opened again.
+    pub fn read(&mut self, samples: &mut Vec<i16>) -> Result<(), DeviceError> {
+        self.0.stream.event.wait(Duration::from_millis(100));
+        self.0.take()?;
+        samples.extend(self.0.recorded.drain(..));
+        Ok(())
+    }
+}
+
 fn duration(samples: usize) -> Duration {
     Duration::from_micros(samples as u64 * 1_000_000 / u64::from(RATE))
 }
@@ -342,6 +446,25 @@ impl Speaker {
                 stream,
             })
         }
+    }
+
+    /// The id by which it can be opened again.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.stream.id
+    }
+
+    /// As Windows calls it.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.stream.name
+    }
+
+    /// Whether the user has turned it off or down to nothing in Windows.
+    #[must_use]
+    pub fn is_silent(&self) -> bool {
+        let volume = self.stream.volume.as_ref();
+        volume.is_some_and(|volume| volume.is_zero() || volume.is_muted())
     }
 
     /// Waits until the next 20 ms are needed. Ask for them only then, so that they are
@@ -406,7 +529,8 @@ mod tests {
         let ages = (0..100).map(|_| microphone.read(&mut samples).unwrap().elapsed());
         let most = ages.max();
         println!(
-            "2 s of sound in {:?}, at most {most:?} old",
+            "{}: 2 s of sound in {:?}, at most {most:?} old",
+            microphone.name(),
             start.elapsed()
         );
     }
@@ -422,9 +546,29 @@ mod tests {
             delay = speaker.play(&[0; FRAME]).unwrap();
         }
         println!(
-            "2 s of sound in {:?}, {delay:?} until it is heard",
+            "{}, silent: {}: 2 s of sound in {:?}, {delay:?} until it is heard",
+            speaker.name(),
+            speaker.is_silent(),
             start.elapsed()
         );
+    }
+
+    /// Plays a tone that is hardly audible.
+    #[test]
+    #[ignore = "opens the real loudspeaker"]
+    fn what_the_real_loudspeaker_plays_can_be_listened_to() {
+        let mut speaker = Speaker::open(None).unwrap();
+        let mut playback = Playback::open(speaker.id()).unwrap();
+        let tone = std::array::from_fn(|n| if n / 48 % 2 == 0 { 100 } else { -100 });
+        let mut heard = Vec::new();
+        for _ in 0..50 {
+            speaker.wait().unwrap();
+            speaker.play(&tone).unwrap();
+            playback.read(&mut heard).unwrap();
+        }
+        let loudest = heard.iter().map(|sample| sample.saturating_abs()).max();
+        println!("{}: {} samples, {loudest:?}", speaker.name(), heard.len());
+        assert!(heard.len() > FRAME * 30 && loudest > Some(20));
     }
 
     #[test]
@@ -433,6 +577,7 @@ mod tests {
         for result in [
             Microphone::open(Some("no such device")).err(),
             Speaker::open(Some("no such device")).err(),
+            Playback::open("no such device").err(),
         ] {
             assert_eq!(result, Some(DeviceError::Missing));
         }

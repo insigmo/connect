@@ -31,7 +31,7 @@ use connect_call::{
     Call,
     media::{AudioPlayout, Event, Stats, VideoFrame, VideoTarget},
 };
-use connect_messenger::{CallEnd, CallPhase, VideoCodec};
+use connect_messenger::{CallEnd, CallPhase, CallSources, VideoCodec};
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, watch},
@@ -60,8 +60,9 @@ pub(crate) struct Party {
 pub(super) struct View {
     /// The end is final. The screen says why and closes.
     pub(super) phase: CallPhase,
-    /// The other person cannot be heard.
-    pub(super) peer_muted: bool,
+    /// What the other person has turned on. Pictures may still be missing, if the link is
+    /// too slow for them.
+    pub(super) peer: CallSources,
     /// Nothing arrives at the moment.
     pub(super) interrupted: bool,
     /// Both devices can show each other pictures. Known once the call is active.
@@ -433,7 +434,7 @@ pub(crate) fn press(id: i64, action: Action) {
 pub(crate) fn look(id: i64) -> (CallPhase, bool, bool) {
     let slot = find(id).expect("a call");
     let view = *slot.view.borrow();
-    (view.phase, view.peer_muted, slot.call().is_some())
+    (view.phase, view.peer.muted, slot.call().is_some())
 }
 
 #[cfg(test)]

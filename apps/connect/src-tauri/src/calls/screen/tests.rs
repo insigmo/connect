@@ -48,7 +48,10 @@ async fn news(slot: &Slot) -> ScreenEvent {
 fn view(phase: CallPhase) -> View {
     View {
         phase,
-        peer_muted: false,
+        peer: CallSources {
+            muted: false,
+            camera: true,
+        },
         interrupted: false,
         can_video: true,
     }

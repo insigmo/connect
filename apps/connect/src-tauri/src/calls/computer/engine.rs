@@ -1,8 +1,10 @@
 //! Serves the media of one call: from the devices to the network and back.
 //!
-//! Four threads, each of which owns what it opens: the camera with the encoder, the
-//! decoder with the display, the microphone, and the loudspeaker. They look at the same
-//! [`Shared`] state and end by themselves with the call, so no device outlives it.
+//! Four threads: the camera with the encoder, the decoder with the display, the
+//! microphone, and the loudspeaker. They look at the same [`Shared`] state and end by
+//! themselves with the call. A device is opened and used by a thread of its own, see
+//! [`attempt`](super::attempt). If Windows does not answer it, that thread may outlive the
+//! call, and lets go of the device as soon as there is an answer.
 
 use std::{
     sync::{
@@ -24,7 +26,8 @@ use connect_windows::{
 use tokio::{runtime::Handle, sync::Notify};
 
 use super::{
-    echo::Echo,
+    attempt::{Attempt, Turn},
+    echo::{Echo, Heard},
     hardware::{Display, Hardware, Kind, SAMPLES},
 };
 use crate::calls::sound::{SoundDecoder, SoundEncoder};
@@ -34,13 +37,23 @@ const PATIENCE: Duration = Duration::from_millis(50);
 /// Pause before a device that does not work is tried again.
 const RETRY: Duration = Duration::from_secs(2);
 const SOUND: Duration = Duration::from_millis(20);
+/// A device that is silent for so long is replaced by silence.
+const GAP: Duration = Duration::from_millis(200);
+/// The time that a device has to stop after it is no longer wanted.
+const GRACE: Duration = Duration::from_millis(500);
+/// Then the user learns that a device does not answer.
+const SLOW: Duration = Duration::from_secs(5);
+/// Then a device that has worked is opened again.
+const HANGS: Duration = Duration::from_secs(10);
+/// Then one that has never answered is opened again. Slow ones need up to 30 s.
+const LONGEST: Duration = Duration::from_mins(1);
 /// The own picture alone does not have to be drawn more often.
 const OWN_PAUSE: Duration = Duration::from_millis(30);
 /// A camera that gives a picture so quickly had it ready.
 const AT_ONCE: Duration = Duration::from_millis(1);
 /// Then a picture of this age is left out.
 const OLD: Duration = Duration::from_millis(100);
-/// So many encoders in a row may fail before video is given up.
+/// So many encoders in a row may fail before the camera is opened again.
 const MOST_FAILURES: u32 = 5;
 
 /// The devices that the user has chosen, by their ids.
@@ -75,6 +88,10 @@ pub(super) struct Problems {
     pub(super) camera: Option<DeviceError>,
     pub(super) microphone: Option<DeviceError>,
     pub(super) speaker: Option<DeviceError>,
+    /// The link is too slow for the own pictures. The camera is fine.
+    pub(super) own_paused: bool,
+    /// The same for those of the contact.
+    pub(super) peer_paused: bool,
 }
 
 /// How to serve a call.
@@ -109,10 +126,18 @@ struct Shared {
     keyframe: AtomicBool,
     sound_bitrate: AtomicU32,
     peer_video: AtomicBool,
+    /// The contact has said that no pictures come, for whatever reason.
+    peer_paused: AtomicBool,
 
     own: Mutex<Option<Arc<Picture>>>,
     own_changed: Notify,
+    /// When a picture of the camera was last used.
+    filmed: Mutex<Option<Instant>>,
+    /// An encoder has failed in this call. Some do if a keyframe needs more room than
+    /// they were given, so the next ones get more.
+    needs_room: AtomicBool,
     echo: Mutex<Echo>,
+    heard: Mutex<Heard>,
     /// How long sound takes to the loudspeaker, in milliseconds.
     output_delay: AtomicU32,
 }
@@ -146,8 +171,35 @@ impl Shared {
         self.own_changed.notify_one();
     }
 
-    fn needs_camera(&self) -> bool {
-        self.camera.load(Ordering::Relaxed) && !self.is_over()
+    /// Whether a device of this kind should work now.
+    fn needs(&self, kind: Kind) -> bool {
+        let is_on = kind != Kind::Camera || self.camera.load(Ordering::Relaxed);
+        is_on && !self.is_over()
+    }
+
+    /// The loudspeaker is about to play this sound of the call.
+    fn played(&self, samples: &[i16; SAMPLES]) {
+        // Whoever listens to the loudspeaker hears it there, together with everything else.
+        if !lock(&self.heard).is_fresh() {
+            lock(&self.echo).played(samples);
+        }
+    }
+
+    /// Removes from the microphone what the loudspeaker plays.
+    fn clean(&self, samples: &mut [i16; SAMPLES], captured: Instant) {
+        let mut echo = lock(&self.echo);
+        let mut output = Duration::from_millis(self.output_delay.load(Ordering::Relaxed).into());
+        // All that has been played until now, so that nothing in the microphone is news.
+        let mut heard = lock(&self.heard);
+        if heard.is_fresh() {
+            // It is being heard already.
+            output = Duration::ZERO;
+        }
+        while let Some(played) = heard.next() {
+            echo.played(&played);
+        }
+        drop(heard);
+        echo.clean(samples, output + captured.elapsed());
     }
 
     /// Turns the camera off, because it does not work.
@@ -183,15 +235,19 @@ impl Engine {
             keyframe: AtomicBool::new(false),
             sound_bitrate: AtomicU32::new(0),
             peer_video: AtomicBool::new(false),
+            peer_paused: AtomicBool::new(false),
             own: Mutex::default(),
             own_changed: Notify::new(),
+            filmed: Mutex::default(),
+            needs_room: AtomicBool::new(false),
+            heard: Mutex::default(),
             echo: Mutex::new(Echo::new()),
             output_delay: AtomicU32::new(0),
         });
         let runtime = Handle::current();
         runtime.spawn(follow(shared.clone()));
         let mut threads = Vec::new();
-        let mut begin = |name: &str, work: fn(&Shared, &Handle)| {
+        let mut begin = |name: &str, work: fn(&Arc<Shared>, &Handle)| {
             let (shared, runtime) = (shared.clone(), runtime.clone());
             let thread = thread::Builder::new().name(name.into());
             // Without a thread this part of the call is missing, the others go on.
@@ -224,7 +280,12 @@ impl Engine {
     }
 
     pub(super) fn problems(&self) -> Problems {
-        *lock(&self.shared.problems)
+        let mut problems = *lock(&self.shared.problems);
+        let is_filming = self.shared.camera.load(Ordering::Relaxed);
+        let is_decided = self.shared.sound_bitrate.load(Ordering::Relaxed) > 0;
+        problems.peer_paused = self.shared.peer_paused.load(Ordering::Relaxed);
+        problems.own_paused = is_filming && is_decided && lock(&self.shared.target).is_none();
+        problems
     }
 
     fn stop(&self) {
@@ -262,6 +323,7 @@ async fn follow(shared: Arc<Shared>) {
             Event::KeyframeNeeded => shared.keyframe.store(true, Ordering::Relaxed),
             Event::PeerVideo { on } => {
                 shared.peer_video.store(on, Ordering::Relaxed);
+                shared.peer_paused.store(!on, Ordering::Relaxed);
                 shared.own_changed.notify_one();
             }
             // A kind that this version does not know.
@@ -273,172 +335,380 @@ async fn follow(shared: Arc<Shared>) {
     }
 }
 
-// The microphone
+// Devices
 
-fn record(shared: &Shared, _: &Handle) {
-    set_low_latency_thread(true);
-    let mut encoder = SoundEncoder::new();
-    let mut bitrate = 0;
-    while !shared.is_over() {
-        let chosen = shared.chosen(Kind::Microphone);
-        let opened = shared.hardware.microphone(chosen.as_deref());
-        let problem = match opened {
-            Ok(mut microphone) => {
-                shared.report(Kind::Microphone, None);
-                loop {
-                    if shared.is_over() || shared.chosen(Kind::Microphone) != chosen {
-                        break DeviceError::Changed;
-                    }
-                    let mut samples = [0; SAMPLES];
-                    let captured = match microphone.read(&mut samples) {
-                        Ok(captured) => captured,
-                        Err(problem) => break problem,
-                    };
-                    let output = shared.output_delay.load(Ordering::Relaxed);
-                    let output = Duration::from_millis(output.into());
-                    // Also while muted, so that it knows the room afterwards.
-                    lock(&shared.echo).clean(&mut samples, output + captured.elapsed());
-                    let wanted = shared.sound_bitrate.load(Ordering::Relaxed);
-                    if let Some(encoder) = &mut encoder
-                        && wanted != bitrate
-                        && wanted > 0
-                    {
-                        encoder.set_bitrate(wanted);
-                        bitrate = wanted;
-                    }
-                    let is_muted = shared.muted.load(Ordering::Relaxed);
-                    let frame = encoder
-                        .as_mut()
-                        .filter(|_| !is_muted)
-                        .and_then(|encoder| encoder.encode(&samples));
-                    // The encoder never makes a frame that is too large.
-                    let frame = frame.as_deref().unwrap_or_default();
-                    let _ = shared.call.send_audio(captured, frame);
-                }
+/// Lets a device work for the call until there is a reason to stop, and returns that.
+/// While the device does not do its part, `meanwhile` takes its place every 20 ms.
+fn serve(
+    shared: &Arc<Shared>,
+    kind: Kind,
+    patience: &mut Patience,
+    work: fn(&Arc<Shared>, &Turn, Option<&str>) -> DeviceError,
+    mut meanwhile: impl FnMut(),
+) -> DeviceError {
+    let chosen = shared.chosen(kind);
+    let attempt = {
+        let (shared, chosen) = (shared.clone(), chosen.clone());
+        let name = format!("call-device-{kind:?}");
+        Attempt::begin(&name, move |turn| work(&shared, turn, chosen.as_deref()))
+    };
+    let (mut next, mut was_slow) = (Instant::now(), false);
+    loop {
+        next += SOUND;
+        if let Some(problem) = attempt.wait(next.saturating_duration_since(Instant::now())) {
+            if problem != DeviceError::Stuck {
+                patience.0 = 0;
             }
-            Err(problem) => problem,
-        };
-        if problem == DeviceError::Changed {
-            continue;
+            return problem;
         }
-        shared.report(Kind::Microphone, Some(problem));
-        // The peer needs the rhythm.
-        idle(shared, Kind::Microphone, chosen.as_ref(), || {
-            let _ = shared.call.send_audio(Instant::now(), &[]);
-        });
+        let silence = attempt.silence();
+        if !attempt.works() || silence > GAP {
+            meanwhile();
+        }
+        // Usually the thread notices that itself and lets go of the device first.
+        let is_wanted = shared.needs(kind) && shared.chosen(kind) == chosen;
+        if !is_wanted && silence > GRACE {
+            return DeviceError::Changed;
+        }
+        let is_slow = silence > SLOW;
+        if is_slow != was_slow {
+            shared.report(kind, is_slow.then_some(DeviceError::Stuck));
+            was_slow = is_slow;
+        }
+        if silence > patience.limit(attempt.works()) {
+            eprintln!("call: {kind:?} has not answered for {silence:?}, trying again");
+            patience.0 += 1;
+            return DeviceError::Stuck;
+        }
+    }
+}
+
+/// How often in a row a device had to be left behind.
+#[derive(Default)]
+struct Patience(u32);
+
+impl Patience {
+    /// A device that is slow every time gets more time every time, so that it works in the
+    /// end.
+    fn limit(&self, works: bool) -> Duration {
+        if works {
+            HANGS
+        } else {
+            LONGEST * 2_u32.pow(self.0.min(4))
+        }
     }
 }
 
 /// Does something every 20 ms in the place of a device that does not work, until it is
 /// time to try it again.
-fn idle(shared: &Shared, kind: Kind, chosen: Option<&String>, mut work: impl FnMut()) {
+fn idle(shared: &Shared, kind: Kind, mut work: impl FnMut()) {
+    let chosen = shared.chosen(kind);
     let start = Instant::now();
     let mut next = start;
-    while start.elapsed() < RETRY && !shared.is_over() && shared.chosen(kind).as_ref() == chosen {
+    while start.elapsed() < RETRY && shared.needs(kind) && shared.chosen(kind) == chosen {
         work();
         next += SOUND;
         thread::sleep(next.saturating_duration_since(Instant::now()));
     }
 }
 
-// The loudspeaker
-
-fn play(shared: &Shared, _: &Handle) {
+/// Uses a device for sound for as long as there is a call.
+fn keep_serving(
+    shared: &Arc<Shared>,
+    kind: Kind,
+    work: fn(&Arc<Shared>, &Turn, Option<&str>) -> DeviceError,
+    mut meanwhile: impl FnMut(),
+) {
     set_low_latency_thread(true);
-    let mut decoder = SoundDecoder::new();
-    let mut next = |samples: &mut [i16; SAMPLES]| {
-        let playout = shared.call.play_audio();
-        match &mut decoder {
-            Some(decoder) => decoder.play(&playout, samples),
-            None => samples.fill(0),
-        }
-    };
+    let mut patience = Patience::default();
     while !shared.is_over() {
-        let chosen = shared.chosen(Kind::Speaker);
-        let opened = shared.hardware.speaker(chosen.as_deref());
-        let problem = match opened {
-            Ok(mut speaker) => {
-                shared.report(Kind::Speaker, None);
-                let mut frames = 0_u32;
-                loop {
-                    if shared.is_over() || shared.chosen(Kind::Speaker) != chosen {
-                        break DeviceError::Changed;
-                    }
-                    if let Err(problem) = speaker.wait() {
-                        break problem;
-                    }
-                    let mut samples = [0; SAMPLES];
-                    next(&mut samples);
-                    lock(&shared.echo).played(&samples);
-                    let delay = match speaker.play(&samples) {
-                        Ok(delay) => delay,
-                        Err(problem) => break problem,
-                    };
-                    let millis = u32::try_from(delay.as_millis()).unwrap_or(u32::MAX);
-                    shared.output_delay.store(millis, Ordering::Relaxed);
-                    if frames.is_multiple_of(50) {
-                        shared.call.set_audio_output_delay(delay);
-                    }
-                    frames = frames.wrapping_add(1);
-                }
-            }
-            Err(problem) => problem,
-        };
+        let problem = serve(shared, kind, &mut patience, work, &mut meanwhile);
         if problem == DeviceError::Changed {
             continue;
         }
-        shared.report(Kind::Speaker, Some(problem));
+        shared.report(kind, Some(problem));
+        idle(shared, kind, &mut meanwhile);
+    }
+}
+
+// The microphone
+
+fn record(shared: &Arc<Shared>, _: &Handle) {
+    keep_serving(shared, Kind::Microphone, record_with, || {
+        // The peer needs the rhythm.
+        let _ = shared.call.send_audio(Instant::now(), &[]);
+    });
+}
+
+fn record_with(shared: &Arc<Shared>, turn: &Turn, chosen: Option<&str>) -> DeviceError {
+    set_low_latency_thread(true);
+    let Some(mut encoder) = SoundEncoder::new() else {
+        return DeviceError::Failed(0);
+    };
+    let mut bitrate = 0;
+    let start = Instant::now();
+    let mut microphone = match shared.hardware.microphone(chosen) {
+        Ok(microphone) => microphone,
+        Err(problem) => return problem,
+    };
+    if !turn.goes_on() {
+        return DeviceError::Changed;
+    }
+    eprintln!(
+        "call: records with {}, opened in {:?}",
+        microphone.name(),
+        start.elapsed()
+    );
+    shared.report(Kind::Microphone, None);
+    loop {
+        if shared.is_over() || shared.chosen(Kind::Microphone).as_deref() != chosen {
+            return DeviceError::Changed;
+        }
+        let mut samples = [0; SAMPLES];
+        let captured = match microphone.read(&mut samples) {
+            Ok(captured) => captured,
+            Err(problem) => return problem,
+        };
+        if !turn.goes_on() {
+            return DeviceError::Changed;
+        }
+        // Also while muted, so that it knows the room afterwards.
+        shared.clean(&mut samples, captured);
+        let wanted = shared.sound_bitrate.load(Ordering::Relaxed);
+        if wanted != bitrate && wanted > 0 {
+            encoder.set_bitrate(wanted);
+            bitrate = wanted;
+        }
+        let is_muted = shared.muted.load(Ordering::Relaxed);
+        let frame = (!is_muted).then(|| encoder.encode(&samples)).flatten();
+        // The encoder never makes a frame that is too large.
+        let _ = (shared.call).send_audio(captured, frame.as_deref().unwrap_or_default());
+    }
+}
+
+// The loudspeaker
+
+fn play(shared: &Arc<Shared>, _: &Handle) {
+    keep_serving(shared, Kind::Speaker, play_with, || {
         // Sound that nobody hears must not pile up.
-        idle(shared, Kind::Speaker, chosen.as_ref(), || {
-            let mut samples = [0; SAMPLES];
-            next(&mut samples);
+        let _ = shared.call.play_audio();
+    });
+}
+
+fn play_with(shared: &Arc<Shared>, turn: &Turn, chosen: Option<&str>) -> DeviceError {
+    set_low_latency_thread(true);
+    let Some(mut decoder) = SoundDecoder::new() else {
+        eprintln!("call: there is no decoder for sound");
+        return DeviceError::Failed(0);
+    };
+    let start = Instant::now();
+    let mut speaker = match shared.hardware.speaker(chosen) {
+        Ok(speaker) => speaker,
+        Err(problem) => return problem,
+    };
+    if !turn.goes_on() {
+        return DeviceError::Changed;
+    }
+    let mut played = Played::new(speaker.name());
+    eprintln!(
+        "call: plays on {}, opened in {:?}",
+        played.name,
+        start.elapsed()
+    );
+    let _listener = Listener::begin(shared, speaker.id());
+    loop {
+        if shared.is_over() || shared.chosen(Kind::Speaker).as_deref() != chosen {
+            return DeviceError::Changed;
+        }
+        if let Err(problem) = speaker.wait() {
+            return problem;
+        }
+        if !turn.goes_on() {
+            return DeviceError::Changed;
+        }
+        let mut samples = [0; SAMPLES];
+        decoder.play(&shared.call.play_audio(), &mut samples);
+        shared.played(&samples);
+        let delay = match speaker.play(&samples) {
+            Ok(delay) => delay,
+            Err(problem) => return problem,
+        };
+        let millis = u32::try_from(delay.as_millis()).unwrap_or(u32::MAX);
+        shared.output_delay.store(millis, Ordering::Relaxed);
+        if played.frames.is_multiple_of(50) {
+            shared.call.set_audio_output_delay(delay);
+            let problem = speaker.is_silent().then_some(DeviceError::Silent);
+            shared.report(Kind::Speaker, problem);
+        }
+        played.add(&samples);
+    }
+}
+
+/// Counts what a loudspeaker was given, and says so from time to time.
+struct Played {
+    name: String,
+    frames: u32,
+    /// Those in which the contact could be heard.
+    with_sound: u32,
+}
+
+impl Played {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            frames: 0,
+            with_sound: 0,
+        }
+    }
+
+    fn add(&mut self, samples: &[i16; SAMPLES]) {
+        self.frames = self.frames.wrapping_add(1);
+        self.with_sound += u32::from(samples.iter().any(|sample| *sample != 0));
+        // After 10 s and then every minute.
+        if self.frames == 500 || self.frames.is_multiple_of(3_000) {
+            self.tell();
+        }
+    }
+
+    fn tell(&self) {
+        let Self {
+            name,
+            frames,
+            with_sound,
+        } = self;
+        eprintln!("call: {frames} frames of 20 ms to {name}, {with_sound} of them with sound");
+    }
+}
+
+impl Drop for Played {
+    fn drop(&mut self) {
+        self.tell();
+    }
+}
+
+/// Listens to what a loudspeaker plays, also for other programs, until this is dropped.
+/// The canceller needs that to remove it from the microphone.
+struct Listener(Arc<AtomicBool>);
+
+impl Listener {
+    fn begin(shared: &Arc<Shared>, speaker: &str) -> Self {
+        let is_done = Arc::new(AtomicBool::new(false));
+        let (shared, speaker, end) = (shared.clone(), speaker.to_owned(), is_done.clone());
+        let thread = thread::Builder::new().name("call-playback".into());
+        // Without it the canceller knows only the sound of the call.
+        let _ = thread.spawn(move || {
+            set_low_latency_thread(true);
+            let listen = || {
+                let mut playback = shared.hardware.playback(&speaker)?;
+                let mut samples = Vec::new();
+                while !end.load(Ordering::Relaxed) {
+                    playback.read(&mut samples)?;
+                    lock(&shared.heard).add(&samples);
+                    samples.clear();
+                }
+                Ok::<_, DeviceError>(())
+            };
+            if let Err(problem) = listen() {
+                eprintln!("call: cannot listen to what other programs play: {problem}");
+            }
         });
+        Self(is_done)
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
 // The camera
 
-fn film(shared: &Shared, _: &Handle) {
-    set_low_latency_thread(false);
-    let mut film = Film::default();
+fn film(shared: &Arc<Shared>, _: &Handle) {
+    let mut patience = Patience::default();
+    // Since when it has not worked.
+    let mut failing: Option<Instant> = None;
     while !shared.is_over() {
-        if !shared.needs_camera() {
-            film = Film::default();
+        if !shared.needs(Kind::Camera) {
+            failing = None;
             thread::sleep(PATIENCE);
             continue;
         }
-        let chosen = shared.chosen(Kind::Camera);
-        let (lines, per_second) = shared.best;
-        let opened = (shared.hardware).camera(chosen.as_deref(), lines, per_second);
-        let mut camera = match opened {
-            Ok(camera) => camera,
-            Err(problem) => {
-                shared.give_up_camera(problem);
-                continue;
-            }
-        };
-        shared.report(Kind::Camera, None);
-        while shared.needs_camera() && shared.chosen(Kind::Camera) == chosen {
-            let asked = Instant::now();
-            let done = camera.next().and_then(|shot| {
-                shared.set_own(Some(shot.picture.clone()));
-                // It was waiting already, so the encoder is too slow for this camera. Old
-                // pictures would pile up in front of it.
-                let is_queued = asked.elapsed() < AT_ONCE;
-                if is_queued && shot.captured.elapsed() > OLD {
-                    return Ok(());
-                }
-                film.add(shared, &shot, camera.rate())
-            });
-            if let Err(problem) = done {
-                shared.give_up_camera(problem);
-                break;
-            }
-        }
-        // Its light goes out before anything else happens.
-        drop(camera);
+        let problem = serve(shared, Kind::Camera, &mut patience, film_with, || {});
         shared.set_own(None);
+        if problem == DeviceError::Changed || !shared.needs(Kind::Camera) {
+            failing = None;
+            continue;
+        }
+        eprintln!("call: the camera has stopped: {problem}");
+        let last = *lock(&shared.filmed);
+        let since = failing.filter(|since| last.is_none_or(|last| last < *since));
+        let since = *failing.insert(since.unwrap_or_else(Instant::now));
+        if since.elapsed() >= hope(problem) {
+            shared.give_up_camera(problem);
+            continue;
+        }
+        // The contact need not know. Most of this passes.
+        shared.report(Kind::Camera, Some(problem));
+        idle(shared, Kind::Camera, || {});
     }
+}
+
+/// For how long a camera with this problem is tried again before video is turned off for
+/// the contact as well.
+fn hope(problem: DeviceError) -> Duration {
+    match problem {
+        // Only the user can change that.
+        DeviceError::Denied => Duration::ZERO,
+        // A plug that is loose, or a camera that starts anew, is back soon.
+        DeviceError::Missing => Duration::from_secs(6),
+        _ => Duration::from_secs(20),
+    }
+}
+
+fn film_with(shared: &Arc<Shared>, turn: &Turn, chosen: Option<&str>) -> DeviceError {
+    set_low_latency_thread(false);
+    let mut film = Film::default();
+    let (lines, per_second) = shared.best;
+    let start = Instant::now();
+    let mut camera = match shared.hardware.camera(chosen, lines, per_second) {
+        Ok(camera) => camera,
+        Err(problem) => return problem,
+    };
+    let mut is_first = true;
+    while shared.needs(Kind::Camera) && shared.chosen(Kind::Camera).as_deref() == chosen {
+        let asked = Instant::now();
+        let shot = match camera.next() {
+            Ok(shot) => shot,
+            Err(problem) => return problem,
+        };
+        if !turn.goes_on() {
+            return DeviceError::Changed;
+        }
+        if is_first {
+            // Some say that they are open long before they give anything.
+            let after = start.elapsed();
+            eprintln!(
+                "call: films with {}, first picture after {after:?}",
+                camera.name()
+            );
+            shared.report(Kind::Camera, None);
+            is_first = false;
+        }
+        shared.set_own(Some(shot.picture.clone()));
+        // It was waiting already, so the encoder is too slow for this camera. Old pictures
+        // would pile up in front of it.
+        let is_queued = asked.elapsed() < AT_ONCE;
+        if is_queued && shot.captured.elapsed() > OLD {
+            continue;
+        }
+        match film.add(shared, &shot, camera.rate()) {
+            Ok(true) => *lock(&shared.filmed) = Some(Instant::now()),
+            Ok(false) => {}
+            Err(problem) => return problem,
+        }
+    }
+    DeviceError::Changed
 }
 
 /// Turns the pictures of a camera into those that the call asks for.
@@ -448,41 +718,38 @@ struct Film {
     /// When the next picture is due, by the clock of the camera.
     due: Option<Instant>,
     failures: u32,
-    /// An encoder has failed in this call. Some do if a keyframe needs more room than
-    /// they were given, so the next ones get more.
-    needs_room: bool,
 }
 
 impl Film {
-    /// Encodes and sends a picture, if the call has a use for it.
-    fn add(&mut self, shared: &Shared, shot: &Shot, rate: u32) -> Result<(), DeviceError> {
+    /// Encodes and sends a picture, if the call has a use for it. Returns whether
+    /// everything is well.
+    fn add(&mut self, shared: &Shared, shot: &Shot, rate: u32) -> Result<bool, DeviceError> {
         let target = *lock(&shared.target);
         let (Some(target), Some(codec)) = (target, shared.codec) else {
             // The link is too slow for video.
             self.encoder = None;
-            return Ok(());
+            return Ok(true);
         };
         let mut settings = settings(codec, &target, &shot.picture, rate);
-        if self.needs_room {
+        if shared.needs_room.load(Ordering::Relaxed) {
             settings.max_keyframe_len = settings.max_keyframe_len.saturating_mul(4);
         }
         if !self.is_due(shot.captured, settings.frame_rate, rate) || !shared.call.video_ready() {
-            return Ok(());
+            return Ok(self.failures == 0);
         }
         match self.encode(shared, shot, settings) {
             Ok(()) => {
                 self.failures = 0;
-                Ok(())
+                Ok(true)
             }
             Err(error) => {
                 eprintln!("the video encoder failed: {error}");
                 self.encoder = None;
-                self.needs_room = true;
+                shared.needs_room.store(true, Ordering::Relaxed);
                 self.failures += 1;
                 if self.failures < MOST_FAILURES {
-                    return Ok(());
+                    return Ok(false);
                 }
-                self.failures = 0;
                 Err(DeviceError::Failed(match error {
                     CodecError::Failed(error) => error.code().0,
                     _ => 0,
@@ -567,7 +834,7 @@ fn settings(codec: Codec, target: &VideoTarget, picture: &Picture, rate: u32) ->
 
 // The screen
 
-fn watch(shared: &Shared, runtime: &Handle) {
+fn watch(shared: &Arc<Shared>, runtime: &Handle) {
     set_low_latency_thread(false);
     let graphics = Graphics::new().ok();
     let mut screen = Screen {

@@ -253,15 +253,25 @@ describe('the interface', () => {
       callDevices: async () => ({
         camera: devices([], 'missing'),
         microphone: devices(['A', HOSTILE], 'busy'),
-        speaker: devices(['C'], null),
+        speaker: devices(['C'], 'silent'),
+        peerPaused: true,
       }),
     });
     await show(backend);
-    await emit({ type: 'call', call: { ...call, phase: 'active' } });
+    await emit({ type: 'call', call: { ...call, phase: 'active', own: { muted: false, camera: true } } });
     await settle();
     const text = document.querySelector('.call-devices')!.textContent;
     expect(text).toContain(t.calls.problems.camera.missing);
     expect(text).toContain(t.calls.problems.microphone.busy);
+    expect(text).toContain(t.calls.problems.speaker.silent);
+    // The camera is on for the contact, and the app goes on trying.
+    expect(text).toContain(t.calls.cameraAgain);
+    expect(text).toContain(t.calls.peerPaused);
+    // Once it is off, only the user turns it on again.
+    await emit({ type: 'call', call: { ...call, phase: 'active', own: { muted: false, camera: false }, peer: { muted: false, camera: false } } });
+    const later = document.querySelector('.call-devices')!.textContent;
+    expect(later).toContain(t.calls.cameraByHand);
+    expect(later).not.toContain(t.calls.peerPaused);
     await press(t.calls.devices);
     const microphone = document.querySelectorAll<HTMLSelectElement>('.call-devices select')[1]!;
     expect([...microphone.options].map((option) => option.textContent)).toEqual([t.calls.systemDevice, 'A', HOSTILE]);
