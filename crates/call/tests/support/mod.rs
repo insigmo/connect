@@ -163,12 +163,15 @@ impl Drop for Path {
 
 pub async fn endpoint(bind: SocketAddr, relays: Relays) -> Endpoint {
     let key = DeviceKey::generate();
-    let record = DeviceRecord::issue(&ProfileKey::generate().unwrap(), key.node_id(), 1, 0);
+    let profile = ProfileKey::generate().unwrap();
+    let record = DeviceRecord::issue(&profile, key.node_id(), 1, 0);
     let config = Config {
         bind: vec![bind],
         ..Config::new(relays)
     };
-    Endpoint::bind(key, &record, config).await.unwrap()
+    Endpoint::bind(key, &profile, &record, config)
+        .await
+        .unwrap()
 }
 
 /// A relay without encryption of its own, for which no certificate is needed.

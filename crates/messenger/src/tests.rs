@@ -326,7 +326,9 @@ impl Rogue {
         let profile = profile_key(seed);
         let key = device_key(device, relay);
         let record = DeviceRecord::issue(&profile, key.node_id(), generation, 0);
-        let endpoint = Endpoint::bind(key, &record, network(relay)).await.unwrap();
+        let endpoint = Endpoint::bind(key, &profile, &record, network(relay))
+            .await
+            .unwrap();
         Self {
             profile,
             record,

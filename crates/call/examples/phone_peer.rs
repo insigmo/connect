@@ -229,7 +229,8 @@ fn is_near(address: &SocketAddr) -> bool {
 /// Connects, and returns the bad network if there has to be one.
 async fn connect(options: &Options) -> Result<(Endpoint, Connection, Option<Path>), Error> {
     let key = DeviceKey::generate();
-    let record = DeviceRecord::issue(&ProfileKey::generate()?, key.node_id(), 1, 0);
+    let profile = ProfileKey::generate()?;
+    let record = DeviceRecord::issue(&profile, key.node_id(), 1, 0);
     let ticket = &options.ticket;
     let mut config = Config::new(if options.relay {
         Relays::Urls(ticket.relays().to_vec())
@@ -253,7 +254,7 @@ async fn connect(options: &Options) -> Result<(Endpoint, Connection, Option<Path
         config.bind = vec![(Ipv4Addr::LOCALHOST, 0).into()];
         path = Some(bad);
     }
-    let endpoint = Endpoint::bind(key, &record, config).await?;
+    let endpoint = Endpoint::bind(key, &profile, &record, config).await?;
     let conn = endpoint.connect(&address).await?;
     Ok((endpoint, conn, path))
 }

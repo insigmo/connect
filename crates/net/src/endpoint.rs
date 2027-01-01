@@ -2,13 +2,15 @@ use std::{fmt, net::SocketAddr, sync::Arc, time::Duration};
 
 use connect_core::{
     DecodeError,
-    identity::{DeviceRecord, NodeId},
+    identity::{DeviceRecord, NodeId, ProfileId, ProfileKey},
+    quantum::{End, QuantumId, QuantumKey, QuantumProof},
 };
 use iroh::{
     RelayMode, RelayUrl,
     endpoint::{
         Builder, ConnectError as IrohConnectError, ConnectOptions, ConnectingError,
-        ConnectionError, PortmapperConfig, QuicTransportConfig, VarInt, presets,
+        ConnectionError, PortmapperConfig, QuicTransportConfig, RecvStream, SendStream, VarInt,
+        presets,
     },
 };
 use tokio::{
@@ -17,8 +19,8 @@ use tokio::{
 };
 
 use crate::{
-    ALPN, CloseReason, Connection, DeviceKey, MessageError, PeerAddress,
-    connection::{self, CLOSE_REFUSED, read_frame, write_frame},
+    ALPN, CloseReason, Connection, DeviceKey, MessageError, PROVEN_ALPN, PeerAddress,
+    connection::{self, CLOSE_REFUSED, read_frame, read_part, write_frame, write_part},
     key,
     media::{CallAwareFactory, Shared},
     quantum::PostQuantumOnly,
@@ -30,6 +32,13 @@ const MAX_PENDING_HANDSHAKES: usize = 64;
 
 /// Above the size of any device record of the format this crate speaks.
 const MAX_RECORD_LEN: usize = 256;
+
+/// Above the size of any proof of an ML-DSA-65 key: a key of 1952 bytes, a
+/// signature of 3309 and their lengths.
+const MAX_PROOF_LEN: usize = 5300;
+
+/// What the two ends of a connection derive their shared secret for proofs with.
+const PROOF_LABEL: &[u8] = b"connect/quantum-proof";
 
 /// Which relay servers to use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +147,8 @@ impl Config {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum BindError {
-    /// The device record names another device than the key does.
+    /// The device record names another device than the key does, or another
+    /// profile.
     #[error("the device record was issued for another device")]
     WrongRecord,
     /// The invite address proof names another address than the key does.
@@ -179,6 +189,10 @@ pub enum ConnectError {
     /// never does, so the peer is another program.
     #[error("the peer does not protect the connection against quantum computers")]
     NotPostQuantum,
+    /// The peer's proof of the key that a quantum computer cannot forge is
+    /// malformed, or was not made for this connection.
+    #[error("the peer did not prove its second key")]
+    BadProof,
 }
 
 impl From<MessageError> for ConnectError {
@@ -234,7 +248,7 @@ impl From<IrohConnectError> for ConnectError {
 pub struct Endpoint {
     pub(crate) inner: iroh::Endpoint,
     node: NodeId,
-    record: Arc<[u8]>,
+    credentials: Arc<Credentials>,
     relays: Arc<[RelayUrl]>,
     refusals: Arc<Refusals>,
     pub(crate) connect_timeout: Duration,
@@ -242,38 +256,42 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// Opens the network endpoint of the device that owns `key`.
+    /// Opens the network endpoint of the device that owns `key`, for the owner of
+    /// `profile`.
     ///
-    /// `record` is shown to every peer that completes the encrypted handshake.
+    /// `record` is shown to every peer that completes the encrypted handshake,
+    /// with a signature of the second key of `profile`.
     ///
     /// # Errors
     ///
-    /// Returns [`BindError`] if the record is for another device, the settings
-    /// contradict each other or the network cannot be set up.
+    /// Returns [`BindError`] if the record is for another device or profile, the
+    /// settings contradict each other or the network cannot be set up.
     pub async fn bind(
         key: DeviceKey,
+        profile: &ProfileKey,
         record: &DeviceRecord,
         config: Config,
     ) -> Result<Self, BindError> {
-        Self::bind_with(key, record, config, |builder| builder).await
+        Self::bind_with(key, profile, record, config, |builder| builder).await
     }
 
     /// `adjust` lets tests trust the certificate of a local relay.
     pub(crate) async fn bind_with(
         key: DeviceKey,
+        profile: &ProfileKey,
         record: &DeviceRecord,
         config: Config,
         adjust: impl FnOnce(Builder) -> Builder,
     ) -> Result<Self, BindError> {
         let node = key.node_id();
-        if record.node() != node {
+        if record.node() != node || record.profile() != profile.public() {
             return Err(BindError::WrongRecord);
         }
         let connect_timeout = config.connect_timeout;
         let refusals = Arc::new(Refusals::default());
         let (builder, relays) = builder(key, config, &refusals)?;
         let builder = builder
-            .alpns(vec![ALPN.to_vec()])
+            .alpns(protocols())
             .transport_config(transport_config(&Arc::default()));
         let inner = adjust(builder)
             .bind()
@@ -283,7 +301,11 @@ impl Endpoint {
         Ok(Self {
             inner,
             node,
-            record: record.encode().into(),
+            credentials: Arc::new(Credentials {
+                record: record.encode(),
+                profile: profile.public(),
+                quantum: profile.quantum(),
+            }),
             relays: relays.into(),
             refusals,
             connect_timeout,
@@ -360,16 +382,17 @@ impl Endpoint {
         let deadline = Instant::now() + self.connect_timeout;
         let media = Arc::default();
         let options = ConnectOptions::new().with_transport_config(transport_config(&media));
+        let options = options.with_additional_alpns(vec![ALPN.to_vec()]);
         let connecting = async {
             let connecting = self
                 .inner
-                .connect_with_opts(address.to_iroh(), ALPN, options);
+                .connect_with_opts(address.to_iroh(), PROVEN_ALPN, options);
             Ok::<_, IrohConnectError>(connecting.await?.await?)
         };
         let conn = timeout_at(deadline, connecting)
             .await
             .map_err(|_| ConnectError::Timeout)??;
-        self.authenticate(conn, media, deadline, Role::Dialer).await
+        self.authenticate(conn, media, deadline, End::Dialer).await
     }
 
     /// Waits for the next incoming connection. Returns `None` once the endpoint
@@ -400,13 +423,13 @@ impl Endpoint {
         conn: iroh::endpoint::Connection,
         media: Arc<Shared>,
         deadline: Instant,
-        role: Role,
+        end: End,
     ) -> Result<Connection, ConnectError> {
-        let result = timeout_at(deadline, exchange_records(&conn, &self.record, role))
+        let result = timeout_at(deadline, exchange_records(&conn, &self.credentials, end))
             .await
             .unwrap_or(Err(ConnectError::Timeout));
         match result {
-            Ok(record) => Ok(Connection::new(conn, record, media)),
+            Ok((record, proven)) => Ok(Connection::new(conn, record, proven, media)),
             Err(error) => {
                 conn.close(CLOSE_REFUSED, b"");
                 Err(error)
@@ -447,7 +470,7 @@ impl Incoming {
         let deadline = Instant::now() + self.endpoint.connect_timeout;
         let media = Arc::default();
         let config = (self.endpoint.inner)
-            .create_server_config_builder(vec![ALPN.to_vec()])
+            .create_server_config_builder(protocols())
             .set_transport_config(transport_config(&media))
             .build();
         let accepting = self.inner.accept_with(Arc::new(config))?;
@@ -455,7 +478,7 @@ impl Incoming {
             .await
             .map_err(|_| ConnectError::Timeout)??;
         self.endpoint
-            .authenticate(conn, media, deadline, Role::Listener)
+            .authenticate(conn, media, deadline, End::Listener)
             .await
     }
 }
@@ -466,32 +489,90 @@ impl fmt::Debug for Incoming {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Role {
-    Dialer,
-    Listener,
+/// The protocols this device accepts, the preferred one first.
+fn protocols() -> Vec<Vec<u8>> {
+    vec![PROVEN_ALPN.to_vec(), ALPN.to_vec()]
+}
+
+/// What a device shows to a peer.
+struct Credentials {
+    /// The encoded device record.
+    record: Vec<u8>,
+    profile: ProfileId,
+    quantum: QuantumKey,
 }
 
 /// The dialer opens a stream and sends its record. The listener checks it and
-/// answers with its own on the same stream.
+/// answers with its own on the same stream. With [`PROVEN_ALPN`] each record is
+/// followed by a proof of the second key.
 async fn exchange_records(
     conn: &iroh::endpoint::Connection,
-    own_record: &[u8],
-    role: Role,
-) -> Result<DeviceRecord, ConnectError> {
-    match role {
-        Role::Dialer => {
+    own: &Credentials,
+    end: End,
+) -> Result<(DeviceRecord, Option<QuantumId>), ConnectError> {
+    let binding = (conn.alpn() == PROVEN_ALPN)
+        .then(|| channel_binding(conn))
+        .transpose()?;
+    let proof = binding
+        .map(|binding| own.quantum.prove(own.profile, end, &binding))
+        .map(|proof| postcard::to_stdvec(&proof).map_err(|_| ConnectError::BadProof))
+        .transpose()?;
+    match end {
+        End::Dialer => {
             let (mut send, mut recv) = conn.open_bi().await?;
-            write_frame(&mut send, own_record).await?;
-            check_record(conn, &read_frame(&mut recv, MAX_RECORD_LEN).await?)
+            write_credentials(&mut send, &own.record, proof.as_deref()).await?;
+            read_credentials(conn, &mut recv, binding, end.other()).await
         }
-        Role::Listener => {
+        End::Listener => {
             let (mut send, mut recv) = conn.accept_bi().await?;
-            let record = check_record(conn, &read_frame(&mut recv, MAX_RECORD_LEN).await?)?;
-            write_frame(&mut send, own_record).await?;
-            Ok(record)
+            let peer = read_credentials(conn, &mut recv, binding, end.other()).await?;
+            write_credentials(&mut send, &own.record, proof.as_deref()).await?;
+            Ok(peer)
         }
     }
+}
+
+/// A secret that only the two ends of this connection have.
+fn channel_binding(conn: &iroh::endpoint::Connection) -> Result<[u8; 32], ConnectError> {
+    let mut binding = [0; 32];
+    conn.export_keying_material(&mut binding, PROOF_LABEL, b"")
+        .map_err(|_| ConnectError::BadProof)?;
+    Ok(binding)
+}
+
+async fn write_credentials(
+    send: &mut SendStream,
+    record: &[u8],
+    proof: Option<&[u8]>,
+) -> Result<(), MessageError> {
+    match proof {
+        Some(proof) => {
+            write_part(send, record).await?;
+            write_frame(send, proof).await
+        }
+        None => write_frame(send, record).await,
+    }
+}
+
+/// Reads the record of the peer, which is at the end `peer` of the connection,
+/// and its proof if there is a `binding` for one.
+async fn read_credentials(
+    conn: &iroh::endpoint::Connection,
+    recv: &mut RecvStream,
+    binding: Option<[u8; 32]>,
+    peer: End,
+) -> Result<(DeviceRecord, Option<QuantumId>), ConnectError> {
+    let Some(binding) = binding else {
+        let record = check_record(conn, &read_frame(recv, MAX_RECORD_LEN).await?)?;
+        return Ok((record, None));
+    };
+    let record = check_record(conn, &read_part(recv, MAX_RECORD_LEN).await?)?;
+    let bytes = read_frame(recv, MAX_PROOF_LEN).await?;
+    let proof: QuantumProof = postcard::from_bytes(&bytes).map_err(|_| ConnectError::BadProof)?;
+    let proven = proof
+        .verify(record.profile(), peer, &binding)
+        .ok_or(ConnectError::BadProof)?;
+    Ok((record, Some(proven)))
 }
 
 fn check_record(

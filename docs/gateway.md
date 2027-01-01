@@ -33,6 +33,9 @@ cargo build --release --locked -p connect-gateway
 
    Напечатать его ещё раз: `connect-gateway public-key <файл>`.
 
+   Ключ гибридный, X-Wing (X25519 и ML-KEM-768), поэтому открытый ключ длинный: 1622 символа.
+   Ключ на одном X25519, созданный сборкой до 01.01.2027, не подходит: создайте новый.
+
 2. Написать `/etc/connect-gateway/gateway.toml`:
 
    ```toml

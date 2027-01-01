@@ -5,7 +5,10 @@ use std::{
 };
 
 use bytes::Bytes;
-use connect_core::identity::{DeviceRecord, NodeId, ProfileId};
+use connect_core::{
+    identity::{DeviceRecord, NodeId, ProfileId},
+    quantum::QuantumId,
+};
 use iroh::{
     TransportAddr,
     endpoint::{
@@ -218,6 +221,7 @@ impl fmt::Debug for PathInfo {
 pub struct Connection {
     pub(crate) inner: iroh::endpoint::Connection,
     record: DeviceRecord,
+    proven: Option<QuantumId>,
     media: Arc<Shared>,
 }
 
@@ -225,6 +229,7 @@ impl Connection {
     pub(crate) fn new(
         inner: iroh::endpoint::Connection,
         record: DeviceRecord,
+        proven: Option<QuantumId>,
         media: Arc<Shared>,
     ) -> Self {
         inner.set_max_concurrent_uni_streams(VarInt::from_u32(MAX_MESSAGE_STREAMS));
@@ -232,8 +237,20 @@ impl Connection {
         Self {
             inner,
             record,
+            proven,
             media,
         }
+    }
+
+    /// The key of the peer's profile that a quantum computer cannot forge, which
+    /// the peer has proven to hold on this connection. `None` from an app that
+    /// does not know such keys.
+    ///
+    /// Like the profile, it is proven to be the peer's, not to be the one of a
+    /// known contact: compare it with the remembered one.
+    #[must_use]
+    pub fn quantum_id(&self) -> Option<QuantumId> {
+        self.proven
     }
 
     /// The person on the other side. The caller decides whether this is a known

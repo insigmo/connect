@@ -191,7 +191,7 @@ impl Messenger {
             } else {
                 None
             };
-            let endpoint = Box::pin(Endpoint::bind(device_key, &record, net)).await?;
+            let endpoint = Box::pin(Endpoint::bind(device_key, &profile, &record, net)).await?;
             Some(Network { endpoint, invites })
         };
 

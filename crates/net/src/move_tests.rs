@@ -22,8 +22,11 @@ fn config() -> Config {
 
 async fn old_device() -> Endpoint {
     let key = DeviceKey::generate();
-    let record = DeviceRecord::issue(&ProfileKey::generate().unwrap(), key.node_id(), 1, 0);
-    Endpoint::bind(key, &record, config()).await.unwrap()
+    let profile = ProfileKey::generate().unwrap();
+    let record = DeviceRecord::issue(&profile, key.node_id(), 1, 0);
+    Endpoint::bind(key, &profile, &record, config())
+        .await
+        .unwrap()
 }
 
 async fn new_device() -> MoveEndpoint {

@@ -14,6 +14,7 @@ use std::{
 use connect_core::{
     DecodeError,
     identity::{DeviceRecord, NodeId, ProfileKey},
+    quantum::End,
 };
 use iroh::{
     RelayMode,
@@ -30,7 +31,8 @@ use tokio::{net::UdpSocket, time::timeout};
 use crate::{
     ALPN, BindError, CloseReason, Config, ConnectError, Connection, DatagramError, DeviceKey,
     Endpoint, InvalidAddress, MAX_ADDRESS_TEXT_LEN, MAX_MESSAGE_LEN, MAX_SIGNAL_LEN, MessageError,
-    PathKind, Paths, PeerAddress, Rates, RelayState, RelayUrl, Relays, connection::write_frame,
+    PROVEN_ALPN, PathKind, Paths, PeerAddress, Rates, RelayState, RelayUrl, Relays,
+    connection::{read_frame, write_frame, write_part},
     key,
 };
 
@@ -49,14 +51,21 @@ fn config(relays: Relays) -> Config {
     }
 }
 
+/// A new profile, on the device `node`.
+fn signed(node: NodeId) -> (ProfileKey, DeviceRecord) {
+    let profile = ProfileKey::generate().unwrap();
+    let record = DeviceRecord::issue(&profile, node, 1, 0);
+    (profile, record)
+}
+
 fn record_for(node: NodeId) -> DeviceRecord {
-    DeviceRecord::issue(&ProfileKey::generate().unwrap(), node, 1, 0)
+    signed(node).1
 }
 
 async fn start(config: Config) -> (Endpoint, DeviceRecord) {
     let key = DeviceKey::generate();
-    let record = record_for(key.node_id());
-    let endpoint = Endpoint::bind_with(key, &record, config, |builder| {
+    let (profile, record) = signed(key.node_id());
+    let endpoint = Endpoint::bind_with(key, &profile, &record, config, |builder| {
         builder.ca_tls_config(CaTlsConfig::insecure_skip_verify())
     })
     .await
@@ -400,6 +409,106 @@ async fn a_call_controls_the_rate_and_gives_messages_the_smaller_one() {
 }
 
 #[tokio::test]
+async fn both_sides_learn_the_second_key_of_the_other() {
+    let dialer_key = DeviceKey::generate();
+    let listener_key = DeviceKey::generate();
+    let (dialer_profile, dialer_record) = signed(dialer_key.node_id());
+    let (listener_profile, listener_record) = signed(listener_key.node_id());
+    let dialer = Endpoint::bind(
+        dialer_key,
+        &dialer_profile,
+        &dialer_record,
+        config(Relays::None),
+    )
+    .await
+    .unwrap();
+    let listener = Endpoint::bind(
+        listener_key,
+        &listener_profile,
+        &listener_record,
+        config(Relays::None),
+    )
+    .await
+    .unwrap();
+
+    let (at_dialer, at_listener) = connect_pair(&dialer, &listener).await;
+
+    assert_eq!(
+        at_dialer.quantum_id(),
+        Some(listener_profile.quantum().id())
+    );
+    assert_eq!(
+        at_listener.quantum_id(),
+        Some(dialer_profile.quantum().id())
+    );
+    dialer.close().await;
+    listener.close().await;
+}
+
+#[tokio::test]
+async fn an_app_without_second_keys_is_still_served() {
+    let (current, current_record) = start_direct().await;
+    let old = raw_peer(ALPN).await;
+    let old_record = record_for(raw_node(&old));
+
+    let address = current.address().to_iroh();
+    let dial = async {
+        let conn = old.connect(address, ALPN).await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        write_frame(&mut send, &old_record.encode()).await.unwrap();
+        let answer = read_frame(&mut recv, 256).await.unwrap();
+        (conn, answer)
+    };
+    let (accepted, (_conn, answer)) = tokio::join!(accept(&current), dial);
+    let accepted = accepted.unwrap();
+    assert_eq!(accepted.quantum_id(), None);
+    assert_eq!(accepted.record(), &old_record);
+    assert_eq!(answer, current_record.encode());
+
+    let address = PeerAddress::from_iroh(raw_node(&old), &old.addr());
+    let listen = async {
+        let conn = old.accept().await.unwrap().await.unwrap();
+        let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+        read_frame(&mut recv, 256).await.unwrap();
+        write_frame(&mut send, &old_record.encode()).await.unwrap();
+        conn
+    };
+    let (dialed, _conn) = tokio::join!(current.connect(&address), listen);
+    assert_eq!(dialed.unwrap().quantum_id(), None);
+    current.close().await;
+    old.close().await;
+}
+
+/// A peer in the middle, which holds two connections, cannot pass the proof of
+/// one on to the other: each is bound to the keys of its connection.
+#[tokio::test]
+async fn a_proof_made_for_another_connection_is_refused() {
+    let (listener, _) = start_direct().await;
+    let peer = raw_peer(PROVEN_ALPN).await;
+    let (profile, record) = signed(raw_node(&peer));
+    let proof = profile
+        .quantum()
+        .prove(profile.public(), End::Dialer, &[0; 32]);
+    let proof = postcard::to_stdvec(&proof).unwrap();
+
+    let address = listener.address().to_iroh();
+    let hostile = async {
+        let conn = peer.connect(address, PROVEN_ALPN).await.unwrap();
+        let (mut send, recv) = conn.open_bi().await.unwrap();
+        write_part(&mut send, &record.encode()).await.unwrap();
+        write_frame(&mut send, &proof).await.unwrap();
+        let closed = timeout(SOON, conn.closed()).await.unwrap();
+        drop(recv);
+        CloseReason::from(closed)
+    };
+    let (answer, closed) = tokio::join!(accept(&listener), hostile);
+    assert!(matches!(answer, Err(ConnectError::BadProof)), "{answer:?}");
+    assert_eq!(closed, CloseReason::Refused);
+    listener.close().await;
+    peer.close().await;
+}
+
+#[tokio::test]
 async fn listener_refuses_a_record_of_another_device() {
     let error = answer_to(
         async |_, stream| {
@@ -611,10 +720,15 @@ async fn a_false_relay_is_told_from_a_silent_one() {
     // The certificate of this relay comes from no known authority, as that of a
     // filter which answers in the name of the relay.
     let key = DeviceKey::generate();
-    let record = record_for(key.node_id());
-    let endpoint = Endpoint::bind(key, &record, config(Relays::Urls(vec![url.clone()])))
-        .await
-        .unwrap();
+    let (profile, record) = signed(key.node_id());
+    let endpoint = Endpoint::bind(
+        key,
+        &profile,
+        &record,
+        config(Relays::Urls(vec![url.clone()])),
+    )
+    .await
+    .unwrap();
     timeout(SOON, async {
         while endpoint.relay_state() == RelayState::NoAnswer {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -704,18 +818,29 @@ async fn a_relayed_connection_becomes_direct_without_reconnecting() {
 
 #[tokio::test]
 async fn contradictory_settings_are_refused() {
-    let foreign = record_for(DeviceKey::generate().node_id());
-    let result = Endpoint::bind(DeviceKey::generate(), &foreign, config(Relays::None)).await;
+    let (profile, foreign) = signed(DeviceKey::generate().node_id());
+    let result = Endpoint::bind(
+        DeviceKey::generate(),
+        &profile,
+        &foreign,
+        config(Relays::None),
+    )
+    .await;
+    assert!(matches!(result, Err(BindError::WrongRecord)));
+
+    let key = DeviceKey::generate();
+    let record = record_for(key.node_id());
+    let result = Endpoint::bind(key, &profile, &record, config(Relays::None)).await;
     assert!(matches!(result, Err(BindError::WrongRecord)));
 
     for relays in [Relays::None, Relays::Urls(vec![])] {
         let key = DeviceKey::generate();
-        let record = record_for(key.node_id());
+        let (profile, record) = signed(key.node_id());
         let config = Config {
             paths: Paths::RelayOnly,
             ..config(relays)
         };
-        let result = Endpoint::bind(key, &record, config).await;
+        let result = Endpoint::bind(key, &profile, &record, config).await;
         assert!(matches!(result, Err(BindError::NoRelays)));
     }
 }

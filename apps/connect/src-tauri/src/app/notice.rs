@@ -250,6 +250,7 @@ mod tests {
             id: id.into(),
             name: format!("Name of {id}"),
             blocked: false,
+            quantum_safe: false,
             online: false,
             seen_at: None,
             unread,

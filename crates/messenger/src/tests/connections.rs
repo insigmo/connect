@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use connect_core::identity::DeviceRecord;
+use connect_core::{identity::DeviceRecord, quantum::QuantumId};
 use connect_net::Connection;
 
 use super::{
@@ -36,6 +36,52 @@ async fn one_of_two_simultaneous_connections_remains() {
         })
         .await;
     }
+}
+
+/// A forged record is what a quantum computer could make of a contact's Ed25519
+/// key. It does not bring the second key with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_passes_for_a_contact_without_the_second_key() {
+    let (relay, _server) = relay().await;
+    let mut phone = Phone::new(1, "Phone", &relay).await;
+
+    let friend = Rogue::new(2, &relay).await;
+    friend.befriend(&phone).await;
+    friend.join(&phone).await.close();
+    let friend_id = friend.id();
+    let stored = move |store: &mut connect_store::Store| store.contact(&friend_id);
+    let known = phone.messenger.context.db.run(stored).await.unwrap();
+    assert_eq!(
+        known.unwrap().unwrap().quantum,
+        Some(friend.profile.quantum().id())
+    );
+
+    // For the other contact a second key is remembered that no one here holds.
+    let original = Rogue::new(3, &relay).await;
+    original.befriend(&phone).await;
+    let id = original.id();
+    let remember = move |store: &mut connect_store::Store| {
+        store.remember_quantum_id(&id, QuantumId::from_bytes([9; 32]))
+    };
+    phone
+        .messenger
+        .context
+        .db
+        .run(remember)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let forger = Rogue::on_device(3, 60, 2, &relay).await;
+    let conn = forger.connect(&phone).await;
+    until_closed(&conn).await;
+    phone
+        .until_event(|event| *event == Event::Unproven { contact: id })
+        .await;
+
+    let stored = move |store: &mut connect_store::Store| store.contact(&id);
+    let kept = phone.messenger.context.db.run(stored).await.unwrap();
+    assert_eq!(kept.unwrap().unwrap().device, original.record);
 }
 
 /// The owner with the smaller id decides, so this covers both roles.

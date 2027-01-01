@@ -614,12 +614,15 @@ pub mod tests {
 
     pub async fn start() -> Endpoint {
         let key = DeviceKey::generate();
-        let record = DeviceRecord::issue(&ProfileKey::generate().unwrap(), key.node_id(), 1, 0);
+        let profile = ProfileKey::generate().unwrap();
+        let record = DeviceRecord::issue(&profile, key.node_id(), 1, 0);
         let config = Config {
             bind: vec![(Ipv4Addr::LOCALHOST, 0).into()],
             ..Config::new(Relays::None)
         };
-        Endpoint::bind(key, &record, config).await.unwrap()
+        Endpoint::bind(key, &profile, &record, config)
+            .await
+            .unwrap()
     }
 
     #[tokio::test]

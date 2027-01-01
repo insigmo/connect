@@ -11,6 +11,7 @@ export const person: Person = {
   id: 'ab'.repeat(32),
   name: 'Марина',
   blocked: false,
+  quantumSafe: false,
   online: false,
   seenAt: null,
   unread: 0,

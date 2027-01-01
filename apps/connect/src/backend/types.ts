@@ -169,6 +169,8 @@ export interface Person {
   id: string;
   name: string;
   blocked: boolean;
+  /** Whether they have proven the key that a quantum computer cannot forge. */
+  quantumSafe: boolean;
   online: boolean;
   /** When they were last online, if this device has noticed it. */
   seenAt: number | null;
@@ -443,6 +445,7 @@ export type AppEvent =
   | { type: 'group'; group: string }
   | { type: 'groupProgress'; group: string; hash: string; received: number; size: number }
   | { type: 'deviceConflict'; contact: string }
+  | { type: 'unproven'; contact: string }
   | { type: 'unreadable'; contact: string }
   | { type: 'storageFailed' }
   | { type: 'network'; network: Network }

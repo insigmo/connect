@@ -278,9 +278,15 @@ async fn a_decision_made_later_reaches_the_person_who_asks_again() {
             connect_timeout: SOON,
             ..Config::new(Relays::Urls(relays.to_vec()))
         };
-        let endpoint = Endpoint::bind_with(key, &person.record(), config, trust_test_relay)
-            .await
-            .unwrap();
+        let endpoint = Endpoint::bind_with(
+            key,
+            &person.profile,
+            &person.record(),
+            config,
+            trust_test_relay,
+        )
+        .await
+        .unwrap();
         assert!(endpoint.wait_for_relay(SOON).await);
         ordinary.push(endpoint);
     }
@@ -459,7 +465,9 @@ async fn an_invite_address_proof_does_not_open_an_ordinary_connection() {
         ..Config::new(Relays::None)
     };
     let key = DeviceKey::from_secret_bytes(&person.device.secret_bytes());
-    let endpoint = Endpoint::bind(key, &person.record(), config).await.unwrap();
+    let endpoint = Endpoint::bind(key, &person.profile, &person.record(), config)
+        .await
+        .unwrap();
     let peer = raw_peer(&relay, ALPN).await;
     let to = endpoint.address().to_iroh();
     let hostile = async {
@@ -531,6 +539,7 @@ async fn a_hostile_stranger_learns_neither_ip_nor_device() {
     };
     let ordinary = Endpoint::bind_with(
         DeviceKey::from_secret_bytes(&inviter.device.secret_bytes()),
+        &inviter.profile,
         &inviter.record(),
         config,
         trust_test_relay,

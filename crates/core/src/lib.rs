@@ -13,6 +13,7 @@ pub mod group_state;
 pub mod identity;
 pub mod invite;
 pub mod move_secret;
+pub mod quantum;
 
 mod envelope;
 

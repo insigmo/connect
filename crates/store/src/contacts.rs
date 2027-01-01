@@ -6,6 +6,7 @@ use connect_core::{
     contact_request::ContactRequests,
     identity::{DeviceRecord, ProfileId, RecordDecision},
     invite::InviteBook,
+    quantum::QuantumId,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -64,6 +65,9 @@ pub struct Contact {
     pub device: DeviceRecord,
     /// When they were added, in Unix seconds.
     pub added_at: u64,
+    /// Their key that a quantum computer cannot forge, once they have proven to
+    /// hold it. From then on nobody passes for them without it.
+    pub quantum: Option<QuantumId>,
 }
 
 impl fmt::Debug for Contact {
@@ -74,6 +78,7 @@ impl fmt::Debug for Contact {
             .field("state", &self.state)
             .field("device", &self.device)
             .field("added_at", &self.added_at)
+            .field("quantum", &self.quantum)
             .finish()
     }
 }
@@ -132,6 +137,24 @@ impl Store {
         let decision = update_record(&tx, device)?.ok_or(StoreError::UnknownContact)?;
         tx.commit()?;
         Ok(decision)
+    }
+
+    /// Remembers the second key that a contact has proven to hold. The first one
+    /// remembered stays: a later call with another key changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn remember_quantum_id(
+        &mut self,
+        profile: &ProfileId,
+        id: QuantumId,
+    ) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE contacts SET quantum = COALESCE(quantum, ?2) WHERE profile = ?1",
+            params![profile.as_bytes(), id.as_bytes()],
+        )?;
+        require_contact(changed)
     }
 
     /// One contact, or nothing if the profile is unknown.
@@ -382,18 +405,25 @@ fn update_record(
 }
 
 fn select(rest: &str) -> String {
-    format!("SELECT profile, name, state, device_record, added_at FROM contacts {rest}")
+    format!("SELECT profile, name, state, device_record, added_at, quantum FROM contacts {rest}")
 }
 
 fn read_contact(row: &Row<'_>) -> Result<Contact, StoreError> {
     let profile = array_from_db(row.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?)?;
     let device = row.get_ref(3)?.as_blob().map_err(rusqlite::Error::from)?;
+    let quantum = row
+        .get_ref(5)?
+        .as_blob_or_null()
+        .map_err(rusqlite::Error::from)?
+        .map(array_from_db)
+        .transpose()?;
     Ok(Contact {
         profile: ProfileId::from_bytes(profile).map_err(|_| StoreError::Damaged)?,
         name: row.get(1)?,
         state: ContactState::from_db(row.get(2)?)?,
         device: DeviceRecord::decode(device).map_err(|_| StoreError::Damaged)?,
         added_at: time_from_db(row.get(4)?)?,
+        quantum: quantum.map(QuantumId::from_bytes),
     })
 }
 

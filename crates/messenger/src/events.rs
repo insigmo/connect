@@ -78,6 +78,13 @@ pub enum Event {
         /// The contact.
         contact: ProfileId,
     },
+    /// Somebody connected as this contact without the second key that the contact
+    /// has proven before, and was refused. Either the contact went back to an
+    /// older app, or somebody is posing as them.
+    Unproven {
+        /// The contact.
+        contact: ProfileId,
+    },
     /// A contact sent something that this version cannot read. It is lost: the
     /// app has to be updated, and the contact asked to send it again.
     UnreadableMessage {
@@ -115,6 +122,7 @@ impl Event {
             | Self::Typing { contact }
             | Self::FileProgress { contact, .. }
             | Self::DeviceConflict { contact }
+            | Self::Unproven { contact }
             | Self::UnreadableMessage { contact } => Some(*contact),
             _ => None,
         };

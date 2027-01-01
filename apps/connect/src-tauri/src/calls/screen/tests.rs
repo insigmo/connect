@@ -13,10 +13,13 @@ const BLOCK: Duration = Duration::from_millis(20);
 
 async fn endpoint() -> Endpoint {
     let key = DeviceKey::generate();
-    let record = DeviceRecord::issue(&ProfileKey::generate().unwrap(), key.node_id(), 1, 0);
+    let profile = ProfileKey::generate().unwrap();
+    let record = DeviceRecord::issue(&profile, key.node_id(), 1, 0);
     let mut config = connect_net::Config::new(Relays::None);
     config.bind = vec![(Ipv4Addr::LOCALHOST, 0).into()];
-    Endpoint::bind(key, &record, config).await.unwrap()
+    Endpoint::bind(key, &profile, &record, config)
+        .await
+        .unwrap()
 }
 
 async fn connections() -> ([Endpoint; 2], [Connection; 2]) {

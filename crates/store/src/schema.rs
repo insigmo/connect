@@ -17,11 +17,12 @@ const MIGRATIONS: &[Migration] = &[
     |tx| Ok(tx.execute_batch(VERSION_4)?),
     |tx| Ok(tx.execute_batch(VERSION_5)?),
     |tx| Ok(tx.execute_batch(VERSION_6)?),
+    |tx| Ok(tx.execute_batch(VERSION_7)?),
 ];
 
 /// Version of the tables that this crate makes. It reads the pieces of an
 /// [`export`](crate::Store::export) up to this one.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
 ///
@@ -264,6 +265,11 @@ CREATE TABLE group_people (
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
+";
+
+/// `quantum` is the hash of the contact's ML-DSA key, once they have proven it.
+const VERSION_7: &str = "
+ALTER TABLE contacts ADD COLUMN quantum BLOB;
 ";
 
 pub(crate) fn version(conn: &Connection) -> Result<i64, StoreError> {

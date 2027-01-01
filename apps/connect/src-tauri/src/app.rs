@@ -330,6 +330,9 @@ impl App {
                 Event::DeviceConflict { contact } => AppEvent::DeviceConflict {
                     contact: id(contact),
                 },
+                Event::Unproven { contact } => AppEvent::Unproven {
+                    contact: id(contact),
+                },
                 Event::UnreadableMessage { contact } => AppEvent::Unreadable {
                     contact: id(contact),
                 },

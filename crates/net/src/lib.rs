@@ -89,6 +89,12 @@ pub use relay::RelayState;
 /// incompatible change, so that different versions refuse each other cleanly.
 pub const ALPN: &[u8] = b"connect/1";
 
+/// The same protocol, with one step more: after its device record each side
+/// proves its profile with the key that a quantum computer cannot forge, see
+/// [`connect_core::quantum`]. It is preferred; [`ALPN`] remains for apps that do
+/// not know it, and a contact who has proven the key once may not go back.
+pub const PROVEN_ALPN: &[u8] = b"connect/2";
+
 /// Protocol name of contact requests, which are made only at an
 /// [`InviteEndpoint`]. Its number changes independently of [`ALPN`].
 pub const INVITE_ALPN: &[u8] = b"connect-invite/1";

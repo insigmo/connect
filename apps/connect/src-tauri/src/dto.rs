@@ -172,6 +172,9 @@ pub(crate) enum AppEvent {
     DeviceConflict {
         contact: String,
     },
+    Unproven {
+        contact: String,
+    },
     Unreadable {
         contact: String,
     },
@@ -536,6 +539,8 @@ pub(crate) struct PersonDto {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) blocked: bool,
+    /// Whether they have proven the key that a quantum computer cannot forge.
+    pub(crate) quantum_safe: bool,
     pub(crate) online: bool,
     /// When the person was last online, if this device has noticed it.
     pub(crate) seen_at: Option<u64>,
@@ -563,6 +568,7 @@ impl PersonDto {
             id: contact.profile.to_string(),
             name: contact.name,
             blocked: contact.state == ContactState::Blocked,
+            quantum_safe: contact.quantum.is_some(),
             online: false,
             seen_at: None,
             unread: store.unread_count(&contact.profile)?,

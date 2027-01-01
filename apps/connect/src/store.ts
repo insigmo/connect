@@ -316,6 +316,9 @@ export class Store {
       case 'deviceConflict':
         this.notify(`conflict:${event.contact}`, t.notice.deviceConflict(this.nameOf(event.contact)));
         break;
+      case 'unproven':
+        this.notify(`unproven:${event.contact}`, t.notice.unproven(this.nameOf(event.contact)));
+        break;
       case 'unreadable':
         this.notify(`unreadable:${event.contact}`, t.notice.unreadable(this.nameOf(event.contact)));
         break;

@@ -1,23 +1,24 @@
 //! Sealed permissions and the keys around them.
 //!
-//! A permission is one version byte, the 32-byte encapsulated key and the
-//! ciphertext of HPKE (RFC 9180) with X25519, HKDF-SHA256 and ChaCha20-Poly1305.
-//! The plaintext is padded, so the length does not tell an iPhone from an
-//! Android phone.
+//! A permission is one version byte, the 1120-byte encapsulated key and the
+//! ciphertext of HPKE (RFC 9180) with X-Wing, HKDF-SHA256 and ChaCha20-Poly1305.
+//! X-Wing is X25519 and ML-KEM-768 together, so a permission that was recorded
+//! today stays closed to a quantum computer. The plaintext is padded, so the
+//! length does not tell an iPhone from an Android phone.
 
 use std::{fmt, str::FromStr};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use hpke::{
     Deserializable, Kem as _, OpModeR, OpModeS, Serializable, aead::ChaCha20Poly1305,
-    kdf::HkdfSha256, kem::X25519HkdfSha256,
+    kdf::HkdfSha256, kem::XWing,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::{RandomError, random_bytes};
 
-type Kem = X25519HkdfSha256;
+type Kem = XWing;
 
 /// How long a permission can be used after it was made, in seconds.
 ///
@@ -28,10 +29,12 @@ pub const VALIDITY: u64 = 365 * 24 * 60 * 60;
 /// How far the clock of a phone may be ahead of the gateway, in seconds.
 pub const MAX_CLOCK_SKEW: u64 = 24 * 60 * 60;
 
-const VERSION: u8 = 1;
+/// Version 1 was sealed with X25519 alone and was never in use.
+const VERSION: u8 = 2;
 /// Separates these ciphertexts from any other use of the same key.
-const INFO: &[u8] = b"connect push permission 1";
-const ENCAPPED_LEN: usize = 32;
+const INFO: &[u8] = b"connect push permission 2";
+const ENCAPPED_LEN: usize = 1120;
+const PUBLIC_KEY_LEN: usize = 1216;
 const TAG_LEN: usize = 16;
 /// Real addresses take up to about 250 bytes. Neither Google nor Apple promises
 /// a limit, so there is room for growth.
@@ -93,7 +96,7 @@ pub enum PermissionError {
     /// The push address is longer than a permission can hold.
     #[error("push address is too long")]
     AddressTooLong,
-    /// The public key of the gateway cannot be used for sealing.
+    /// The bytes of the gateway's public key are not a key.
     #[error("the key of the gateway cannot be used")]
     BadGatewayKey,
     /// The bytes do not have the form of a permission of a known version.
@@ -114,8 +117,7 @@ impl Permission {
     /// # Errors
     ///
     /// Returns [`PermissionError::AddressTooLong`] if the address does not fit,
-    /// or [`PermissionError::BadGatewayKey`] if `gateway` is one of the few keys
-    /// that protect nothing.
+    /// or [`PermissionError::BadGatewayKey`] if `gateway` is not a key.
     ///
     /// # Panics
     ///
@@ -191,12 +193,12 @@ impl fmt::Debug for Permission {
     }
 }
 
-/// The text is not a key of 32 bytes in unpadded URL-safe Base64.
+/// The text is not a key of the expected length in unpadded URL-safe Base64.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("not a key of the push gateway")]
 pub struct InvalidKey;
 
-fn key_from_text(text: &str) -> Result<Zeroizing<[u8; 32]>, InvalidKey> {
+fn key_from_text<const N: usize>(text: &str) -> Result<Zeroizing<[u8; N]>, InvalidKey> {
     let bytes = BASE64_URL_SAFE_NO_PAD
         .decode(text)
         .map(Zeroizing::new)
@@ -207,7 +209,7 @@ fn key_from_text(text: &str) -> Result<Zeroizing<[u8; 32]>, InvalidKey> {
 
 /// Public key of the gateway, for which permissions are sealed. Part of the app.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct PublicKey([u8; 32]);
+pub struct PublicKey([u8; PUBLIC_KEY_LEN]);
 
 impl fmt::Display for PublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -242,9 +244,9 @@ impl SecretKey {
     ///
     /// # Panics
     ///
-    /// Never: any 32 bytes are a key.
+    /// Never: any 32 bytes are the seed of a key.
     pub fn generate() -> Result<Self, RandomError> {
-        Ok(Self::from_bytes(&*random_bytes()?).expect("32 bytes are a key"))
+        Ok(Self::from_bytes(&*random_bytes()?).expect("32 bytes are a seed"))
     }
 
     fn from_bytes(bytes: &[u8; 32]) -> Result<Self, InvalidKey> {
@@ -363,6 +365,17 @@ mod tests {
         Permission::seal(&gateway.public(), address, true, &revocation, NOW).unwrap()
     }
 
+    /// What a quantum computer would have to break twice.
+    #[test]
+    fn a_permission_is_sealed_with_the_hybrid() {
+        let gateway = SecretKey::generate().unwrap();
+        let permission = sealed(&gateway, android());
+        assert_eq!(permission.as_bytes()[0], 2);
+        assert_eq!(permission.as_bytes().len(), 1 + 1120 + 1024 + 16);
+        assert_eq!(gateway.public().to_string().len(), 1622);
+        assert_eq!(gateway.to_secret_text().len(), 43);
+    }
+
     #[test]
     fn only_the_right_gateway_reads_a_permission() {
         let gateway = SecretKey::generate().unwrap();
@@ -427,10 +440,12 @@ mod tests {
     }
 
     #[test]
-    fn a_key_that_protects_nothing_is_refused() {
+    fn bytes_that_are_no_key_are_refused() {
         let revocation = RevocationKey::generate().unwrap();
+        // No coefficient of ML-KEM is as large as this.
+        let damaged = PublicKey([0xFF; PUBLIC_KEY_LEN]);
         assert_eq!(
-            Permission::seal(&PublicKey([0; 32]), android(), true, &revocation, NOW),
+            Permission::seal(&damaged, android(), true, &revocation, NOW),
             Err(PermissionError::BadGatewayKey)
         );
     }
@@ -445,6 +460,9 @@ mod tests {
             Ok::<_, InvalidKey>(gateway.public())
         );
         assert_eq!("too short".parse::<PublicKey>(), Err(InvalidKey));
+        // A key of the first version.
+        let old = BASE64_URL_SAFE_NO_PAD.encode([1; 32]);
+        assert_eq!(old.parse::<PublicKey>(), Err(InvalidKey));
         assert_eq!(format!("{gateway:?}"), "SecretKey(..)");
     }
 }

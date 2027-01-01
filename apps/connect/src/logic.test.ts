@@ -266,6 +266,7 @@ describe('lists', () => {
       id,
       name: id,
       blocked,
+      quantumSafe: false,
       online: false,
       seenAt: null,
       unread: 0,

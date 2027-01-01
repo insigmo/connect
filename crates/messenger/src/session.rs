@@ -9,6 +9,7 @@ use std::{
 use connect_core::{
     contact_request::{RequestState, is_valid_name},
     identity::{DeviceRecord, ProfileId, RecordDecision},
+    quantum::QuantumId,
 };
 use connect_net::{Connection, MAX_INTRODUCTION_RELAYS, MessageError, PeerAddress};
 use connect_store::{
@@ -113,6 +114,8 @@ enum Admission {
     TellOutdated(DeviceRecord),
     Refuse,
     Conflict,
+    /// The peer did not prove the second key that the contact has shown before.
+    Unproven,
     /// This device's own profile has moved on.
     Superseded(DeviceRecord),
 }
@@ -123,9 +126,16 @@ pub(crate) async fn run(context: &Arc<Context>, conn: Connection, dial: Option<D
     let contact = conn.profile();
     let has_dialed = dial.is_some();
     let (own, peer) = (context.record.clone(), conn.record().clone());
+    // Deriving the key takes a moment, and only another device of the owner has
+    // to be checked against it.
+    let own_key = (contact == own.profile()).then(|| context.profile.quantum().id());
+    let proof = Proof {
+        shown: conn.quantum_id(),
+        own_key,
+    };
     let admission = context
         .db
-        .run(move |store| admit(store, &own, &peer, now()))
+        .run(move |store| admit(store, &own, &peer, proof, now()))
         .await;
     match admission {
         Ok(Ok(Admission::Serve { is_new })) => {
@@ -139,6 +149,7 @@ pub(crate) async fn run(context: &Arc<Context>, conn: Connection, dial: Option<D
         Ok(Ok(Admission::TellOutdated(record))) => tell_outdated(context, &conn, &record).await,
         Ok(Ok(Admission::Superseded(record))) => context.lock(record).await,
         Ok(Ok(Admission::Conflict)) => context.reporter.report(Event::DeviceConflict { contact }),
+        Ok(Ok(Admission::Unproven)) => context.reporter.report(Event::Unproven { contact }),
         Ok(Ok(Admission::Refuse)) | Err(_) => {}
         Ok(Err(error)) => context.report_failure(&error.into()),
     }
@@ -169,14 +180,27 @@ async fn postpone(context: &Context, contact: ProfileId) {
     }
 }
 
+/// What the connection has shown of the peer's second key.
+#[derive(Clone, Copy)]
+struct Proof {
+    shown: Option<QuantumId>,
+    /// The owner's own, if the peer claims the owner's profile.
+    own_key: Option<QuantumId>,
+}
+
 fn admit(
     store: &mut Store,
     own: &DeviceRecord,
     peer: &DeviceRecord,
+    proof: Proof,
     now: u64,
 ) -> Result<Admission, StoreError> {
     let profile = peer.profile();
     if profile == own.profile() {
+        // Only the owner has the owner's second key.
+        if proof.shown.is_some() && proof.shown != proof.own_key {
+            return Ok(Admission::Refuse);
+        }
         return Ok(match own.evaluate(peer) {
             RecordDecision::Replace => Admission::Superseded(peer.clone()),
             // The old device after a move whose confirmation was lost.
@@ -189,12 +213,27 @@ fn admit(
             return Ok(Admission::Refuse);
         };
         let _ = store.complete_introduction(peer, &name, None, now)?;
+        if let Some(key) = proof.shown {
+            store.remember_quantum_id(&profile, key)?;
+        }
         return Ok(Admission::Serve { is_new: true });
     };
     if contact.state != ContactState::Approved {
         return Ok(Admission::Refuse);
     }
-    Ok(match store.update_device_record(peer)? {
+    // Checked before the record is taken: a forged one must change nothing.
+    if contact.quantum.is_some() && contact.quantum != proof.shown {
+        return Ok(Admission::Unproven);
+    }
+    let decision = store.update_device_record(peer)?;
+    let is_their_device = matches!(
+        decision,
+        RecordDecision::Replace | RecordDecision::AlreadyKnown
+    );
+    if is_their_device && let Some(key) = proof.shown {
+        store.remember_quantum_id(&profile, key)?;
+    }
+    Ok(match decision {
         RecordDecision::Replace => Admission::Serve { is_new: true },
         RecordDecision::AlreadyKnown => Admission::Serve { is_new: false },
         RecordDecision::Outdated => Admission::TellOutdated(contact.device),

@@ -92,6 +92,7 @@ export function PersonPage({ contact }: { contact: string }) {
             <h2>{t.person.fingerprint}</h2>
             <p class="print">{fingerprint(contact)}</p>
             <p class="hint">{t.person.fingerprintText}</p>
+            <p class="hint">{person.quantumSafe ? t.person.quantumSafe : t.person.quantumUnknown}</p>
           </section>
           {person.blocked ? (
             <button type="button" class="big quiet" onClick={() => void store.attempt(backend.unblockContact(contact))}>

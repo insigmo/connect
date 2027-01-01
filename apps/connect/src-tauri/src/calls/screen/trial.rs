@@ -59,8 +59,10 @@ pub(crate) fn prepare(relays: Relays) {
 async fn run(video: bool, incoming: bool, codec: VideoCodec) -> Result<(), Error> {
     let setting = SETTING.get().ok_or("the app has not started yet")?;
     let key = DeviceKey::generate();
-    let record = DeviceRecord::issue(&ProfileKey::generate()?, key.node_id(), 1, 0);
-    let endpoint = Endpoint::bind(key, &record, Config::new(setting.relays.clone())).await?;
+    let profile = ProfileKey::generate()?;
+    let record = DeviceRecord::issue(&profile, key.node_id(), 1, 0);
+    let endpoint =
+        Endpoint::bind(key, &profile, &record, Config::new(setting.relays.clone())).await?;
     if setting.relays != Relays::None {
         endpoint.wait_for_relay(RELAY_PATIENCE).await;
     }

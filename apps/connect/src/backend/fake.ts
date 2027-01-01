@@ -126,6 +126,7 @@ const person = (personId: string, name: string, more: Partial<Person> = {}): Per
   id: personId,
   name,
   blocked: false,
+  quantumSafe: false,
   online: false,
   seenAt: null,
   unread: 0,

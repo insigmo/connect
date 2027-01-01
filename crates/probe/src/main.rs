@@ -149,8 +149,9 @@ async fn main() -> ExitCode {
 async fn start(config: Config) -> Result<Endpoint, Error> {
     let uses_relays = config.relays != Relays::None;
     let key = DeviceKey::generate();
-    let record = DeviceRecord::issue(&ProfileKey::generate()?, key.node_id(), 1, 0);
-    let endpoint = Endpoint::bind(key, &record, config).await?;
+    let profile = ProfileKey::generate()?;
+    let record = DeviceRecord::issue(&profile, key.node_id(), 1, 0);
+    let endpoint = Endpoint::bind(key, &profile, &record, config).await?;
     if uses_relays && !endpoint.wait_for_relay(RELAY_PATIENCE).await {
         let reason = match endpoint.diagnose_relay().await {
             RelayState::NotGenuine => {
