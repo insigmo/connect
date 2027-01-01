@@ -168,7 +168,8 @@ describe('keys', () => {
     await vi.waitFor(() => expect(document.querySelector('.find-bar p')!.textContent).toBe(t.search.place(1, 2, false)));
     expect(sent('search').at(-1)).toEqual(['чай', person.id, null]);
     expect([...document.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['Чай', 'Чай']);
-    expect(document.querySelector('.row.found')!.textContent).toContain('Чайник');
+    // The highlight comes with an effect, which may run after the count is on the screen.
+    await vi.waitFor(() => expect(document.querySelector('.row.found')?.textContent).toContain('Чайник'));
     await key('Enter', {}, document.querySelector('.find-bar input')!);
     await settle();
     expect(document.querySelector('.row.found')!.textContent).toContain('Чай в пять');
