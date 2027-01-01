@@ -80,6 +80,8 @@ pub(crate) enum Code {
     Moving,
     /// There is no move that could be cancelled or taken back.
     NoMove,
+    /// The list of messages that wait for their time is full.
+    TooManyScheduled,
     BadMove,
     UnknownGroup,
     /// The user does not belong to the group, or has not agreed to.

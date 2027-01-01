@@ -7,6 +7,7 @@ pub(crate) mod groups;
 pub(crate) mod moving;
 pub(crate) mod notice;
 pub(crate) mod password;
+pub(crate) mod scheduled;
 pub(crate) mod shelf;
 pub(crate) mod voice;
 
@@ -104,6 +105,10 @@ pub(crate) struct App {
     state: Mutex<State>,
     /// Held while a profile is opened, created or closed.
     changing: tokio::sync::Mutex<()>,
+    /// Held while the list of scheduled messages is read and written back.
+    scheduling: tokio::sync::Mutex<()>,
+    /// The list has changed.
+    rescheduled: Notify,
     /// Whether somebody can see the interface.
     is_visible: AtomicBool,
     /// Something has changed that may be news.
@@ -147,6 +152,8 @@ impl App {
             paths: Paths::default(),
             state: Mutex::new(state),
             changing: tokio::sync::Mutex::new(()),
+            scheduling: tokio::sync::Mutex::new(()),
+            rescheduled: Notify::new(),
             is_visible: AtomicBool::new(true),
             changed: Notify::new(),
         })
@@ -259,9 +266,11 @@ impl App {
         let events = tokio::spawn(events).abort_handle();
         let relay = tokio::spawn(self.clone().watch_relay(messenger.clone())).abort_handle();
         let news = tokio::spawn(self.clone().watch_news(messenger.clone())).abort_handle();
+        let later = self.clone().send_scheduled(messenger.clone());
+        let later = tokio::spawn(later).abort_handle();
         self.state().running = Some(Running {
             messenger,
-            tasks: vec![events, relay, news],
+            tasks: vec![events, relay, news, later],
         });
         self.set_status(Status::Ready { locked });
         self.tell_background().await;
@@ -605,14 +614,16 @@ impl App {
 
     pub(crate) async fn clear_chat(&self, id: &str) -> Result<(), Code> {
         let contact = parse_profile(id)?;
-        Ok(self.messenger()?.clear_conversation(contact).await?)
+        self.messenger()?.clear_conversation(contact).await?;
+        // What has not left yet is not sent.
+        self.unschedule_talk(id).await
     }
 
     pub(crate) async fn remove_contact(&self, id: &str) -> Result<(), Code> {
         let (messenger, contact) = (self.messenger()?, parse_profile(id)?);
         messenger.remove_contact(contact).await?;
         self.forget_last_seen(&messenger, &contact).await;
-        Ok(())
+        self.unschedule_talk(id).await
     }
 
     pub(crate) async fn messages(

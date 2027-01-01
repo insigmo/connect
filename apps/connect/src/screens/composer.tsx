@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { PickedFile } from '../backend/types';
 import { fileSize, plain } from '../format';
 import { t } from '../i18n';
+import { useHold } from '../hold';
 import { useCloser } from '../menu';
 import { hasKeyboard } from '../platform';
 import { emptyComposition, useStore, useValue } from '../store';
@@ -10,6 +11,7 @@ import { Icon, IconButton } from '../ui';
 import { isVoice } from '../voice';
 import { EmojiPanel } from './emoji';
 import { isPicture } from './file';
+import { LaterDialog } from './later';
 import { quoteText } from './message';
 import { RecordButton, RecordingPanel, VoiceBar } from './voice';
 
@@ -31,6 +33,7 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
   const { text, files, replyTo, editing } = composition;
   const [isSending, setSending] = useState(false);
   const [hasEmoji, setEmoji] = useState(false);
+  const [isPlanning, setPlanning] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const members = useValue((state) => (talk.isGroup ? state.overview?.groups.find((group) => groupKey(group.id) === key)?.members : undefined));
   // Read from the field itself: every letter that is typed draws the composer again.
@@ -80,6 +83,11 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
 
   const stop = () => store.compose(key, editing ? emptyComposition : { replyTo: null });
   useCloser(editing !== null || replyTo !== null, stop);
+
+  // Files are only held until the app closes, so they cannot wait for a later time.
+  const canPlan = !editing && !replyTo && files.length === 0 && text.trim() !== '';
+  const plan = () => canPlan && setPlanning(true);
+  const hold = useHold(plan);
 
   const send = async () => {
     if (!canSend) return;
@@ -167,101 +175,117 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
   };
 
   return (
-    <form
-      class="compose"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void send();
-      }}
-    >
-      {hasEmoji && <EmojiPanel onChoose={insert} onClose={() => setEmoji(false)} />}
-      {editing && (
-        <div class="about">
-          <Icon name="edit" />
-          <p>
-            <strong>{t.chat.editing}</strong>
-          </p>
-          <IconButton icon="close" label={t.chat.cancelEdit} onClick={stop} />
-        </div>
-      )}
-      {replyTo && (
-        <div class="about">
-          <Icon name="reply" />
-          <p>
-            <strong>{t.chat.replying(replyTo.mine ? t.chat.me : replyTo.author ? authorName(replyTo.author) : name)}</strong>
-            <span>{quoteText(replyTo)}</span>
-          </p>
-          <IconButton icon="close" label={t.chat.cancelReply} onClick={stop} />
-        </div>
-      )}
-      {files.length > 0 && (
-        <ul class="picked">
-          {files.map((file) => (
-            <li key={file.token}>
-              {isVoice(file.name) ? (
-                <VoiceBar sound={{ key: file.token, id: file.token }}>{fileRow(file)}</VoiceBar>
-              ) : (
-                fileRow(file)
+    <>
+      <form
+        class="compose"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
+        }}
+      >
+        {hasEmoji && <EmojiPanel onChoose={insert} onClose={() => setEmoji(false)} />}
+        {editing && (
+          <div class="about">
+            <Icon name="edit" />
+            <p>
+              <strong>{t.chat.editing}</strong>
+            </p>
+            <IconButton icon="close" label={t.chat.cancelEdit} onClick={stop} />
+          </div>
+        )}
+        {replyTo && (
+          <div class="about">
+            <Icon name="reply" />
+            <p>
+              <strong>{t.chat.replying(replyTo.mine ? t.chat.me : replyTo.author ? authorName(replyTo.author) : name)}</strong>
+              <span>{quoteText(replyTo)}</span>
+            </p>
+            <IconButton icon="close" label={t.chat.cancelReply} onClick={stop} />
+          </div>
+        )}
+        {files.length > 0 && (
+          <ul class="picked">
+            {files.map((file) => (
+              <li key={file.token}>
+                {isVoice(file.name) ? (
+                  <VoiceBar sound={{ key: file.token, id: file.token }}>{fileRow(file)}</VoiceBar>
+                ) : (
+                  fileRow(file)
+                )}
+                <IconButton
+                  icon="close"
+                  label={isVoice(file.name) ? t.voice.remove : t.chat.removeFile(plain(file.name))}
+                  onClick={() => removeFile(file.token)}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        {named.length > 0 && (
+          <ul class="mentions" aria-label={t.chat.mention}>
+            {named.map((member) => (
+              <li key={member.id}>
+                <button type="button" onClick={() => mention(member.name)}>
+                  @<bdi>{member.name}</bdi>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div class="send">
+          {isRecording ? (
+            <RecordingPanel />
+          ) : (
+            <>
+              {!editing && <IconButton icon="attach" label={t.chat.attach} onClick={() => void attach()} />}
+              <textarea
+                ref={input}
+                rows={1}
+                placeholder={files.length > 0 ? t.chat.caption : t.chat.placeholder}
+                aria-label={t.chat.placeholderTo(name)}
+                value={text}
+                onInput={(event) => store.typed(key, event.currentTarget.value)}
+                onKeyDown={onKeyDown}
+              />
+              {/* A phone has them on its keyboard. */}
+              {!backend.isPhone() && (
+                <IconButton
+                  icon="smile"
+                  class="plain smile"
+                  label={t.emoji.title}
+                  aria-expanded={hasEmoji}
+                  onClick={() => setEmoji(!hasEmoji)}
+                />
               )}
+            </>
+          )}
+          {isRecording || (canRecord && isEmpty && !editing) ? (
+            <RecordButton talk={key} onSend={() => void sendRecording()} />
+          ) : (
+            <span
+              class="holds"
+              title={canPlan ? t.later.hold : undefined}
+              {...hold}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                plan();
+              }}
+            >
               <IconButton
-                icon="close"
-                label={isVoice(file.name) ? t.voice.remove : t.chat.removeFile(plain(file.name))}
-                onClick={() => removeFile(file.token)}
+                icon={editing ? 'check' : 'send'}
+                class={canSend ? 'go' : 'quiet'}
+                type="submit"
+                label={editing ? t.chat.saveEdit : t.chat.send}
+                disabled={!canSend}
               />
-            </li>
-          ))}
-        </ul>
+            </span>
+          )}
+        </div>
+      </form>
+      {/* A dialog has a form of its own, which must not be inside that of the composer. */}
+      {isPlanning && (
+        <LaterDialog talk={key} text={text.trim()} onPlanned={() => store.compose(key, emptyComposition)} onClose={() => setPlanning(false)} />
       )}
-      {named.length > 0 && (
-        <ul class="mentions" aria-label={t.chat.mention}>
-          {named.map((member) => (
-            <li key={member.id}>
-              <button type="button" onClick={() => mention(member.name)}>
-                @<bdi>{member.name}</bdi>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div class="send">
-        {isRecording ? (
-          <RecordingPanel />
-        ) : (
-          <>
-            {!editing && <IconButton icon="attach" label={t.chat.attach} onClick={() => void attach()} />}
-            <textarea
-              ref={input}
-              rows={1}
-              placeholder={files.length > 0 ? t.chat.caption : t.chat.placeholder}
-              aria-label={t.chat.placeholderTo(name)}
-              value={text}
-              onInput={(event) => store.typed(key, event.currentTarget.value)}
-              onKeyDown={onKeyDown}
-            />
-            {/* A phone has them on its keyboard. */}
-            {!backend.isPhone() && (
-              <IconButton
-                icon="smile"
-                class="plain smile"
-                label={t.emoji.title}
-                aria-expanded={hasEmoji}
-                onClick={() => setEmoji(!hasEmoji)}
-              />
-            )}
-          </>
-        )}
-        {isRecording || (canRecord && isEmpty && !editing) ? (
-          <RecordButton talk={key} onSend={() => void sendRecording()} />
-        ) : (
-          <IconButton
-            icon={editing ? 'check' : 'send'}
-            class={canSend ? 'go' : 'quiet'}
-            type="submit"
-            label={editing ? t.chat.saveEdit : t.chat.send}
-            disabled={!canSend}
-          />
-        )}
-      </div>
-    </form>
+    </>
   );
 }

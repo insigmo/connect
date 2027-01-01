@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 #[cfg(desktop)]
 use crate::app::export::open_export as open_export_file;
 use crate::{
-    app::App,
+    app::{App, scheduled::ScheduledDto},
     dto::{
         CallDevicesDto, CallDto, CallQualityDto, CallsDto, DeviceKindDto, DraftDto, FoundDto,
         InviteDto, InviteKindDto, MessageDto, NetworkState, Overview, PageStartDto, PickedFile,
@@ -63,6 +63,9 @@ macro_rules! handler {
             crate::commands::remove_contact,
             crate::commands::clear_chat,
             crate::commands::waiting,
+            crate::commands::scheduled,
+            crate::commands::schedule,
+            crate::commands::unschedule,
             crate::commands::export_chat,
             crate::commands::open_export,
             crate::commands::messages,
@@ -390,6 +393,26 @@ async fn pass_on(
     let phone = window.state::<Phone>().inner().clone();
     phone.copy_out(copy, &target.to_string()).await?;
     Ok(true)
+}
+
+#[tauri::command]
+pub(crate) async fn scheduled(app: Shared<'_>) -> Result<Vec<ScheduledDto>, Code> {
+    app.scheduled().await
+}
+
+#[tauri::command]
+pub(crate) async fn schedule(
+    app: Shared<'_>,
+    talk: String,
+    text: String,
+    at: u64,
+) -> Result<(), Code> {
+    app.schedule(&talk, text, at).await
+}
+
+#[tauri::command]
+pub(crate) async fn unschedule(app: Shared<'_>, id: String) -> Result<(), Code> {
+    app.unschedule(&id).await
 }
 
 #[tauri::command]

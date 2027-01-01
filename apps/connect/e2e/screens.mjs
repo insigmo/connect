@@ -174,6 +174,12 @@ const screens = [
     await page.getByLabel('С даты').fill('2020-01-01');
     await page.locator('.found-list').waitFor();
   }],
+  ['send-later', 'people', async (page) => {
+    await open('Марина')(page);
+    await page.locator('.compose textarea').fill('С днём рождения!');
+    await page.locator('.compose button[type=submit]').dispatchEvent('contextmenu');
+    await page.locator('dialog[open] input').fill('2099-01-01T09:00');
+  }],
   ['groups', 'groups'],
   ['group-invitation', 'groups', (page) => page.getByRole('button', { name: /Хор на Пушкинской/ }).click()],
   ['group-new', 'groups', async (page) => {

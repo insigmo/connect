@@ -22,6 +22,7 @@ import {
   type Overview,
   type Person,
   type Settings,
+  type Scheduled,
   type Shelf,
   type Status,
 } from './types';
@@ -245,6 +246,7 @@ const inGroupOf = (group: string) => (groupMessages[group] ??= []);
 const groupChanged = (group: string) => emit({ type: 'group', group });
 
 // Scene `shelf` has pinned and muted conversations, a draft and somebody who writes.
+const later: Scheduled[] = [];
 const isArranged = scene === 'shelf';
 let shelf: Shelf = {
   pinned: isArranged ? [GRANDPA, LENA] : [],
@@ -491,6 +493,15 @@ export const backend: Backend = {
   },
   async openExport() {
     return true;
+  },
+  async schedule(talk, text, at) {
+    later.push({ id: String(later.length + 1), talk, text, at });
+  },
+  async scheduled() {
+    return [...later].sort((one, other) => one.at - other.at);
+  },
+  async unschedule(which) {
+    later.splice(0, later.length, ...later.filter((entry) => entry.id !== which));
   },
   async waiting() {
     return Object.entries(conversations)

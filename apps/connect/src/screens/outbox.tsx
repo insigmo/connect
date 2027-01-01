@@ -1,20 +1,34 @@
 // What still waits for its recipient, in one list.
 
 import { useEffect, useState } from 'preact/hooks';
-import type { Found } from '../backend/types';
-import { listTime, nowSeconds, plain } from '../format';
+import type { Found, Scheduled } from '../backend/types';
+import { dateAndTime, listTime, nowSeconds, plain } from '../format';
 import { errorText, t } from '../i18n';
 import { unstyled } from '../links';
-import { useStore } from '../store';
+import { useStore, useValue } from '../store';
+import { groupKey } from '../talk';
 import { Confirm, Face, IconButton, PageHead } from '../ui';
+import { groupName } from './groups';
 
 export function OutboxPage() {
   const store = useStore();
   const [waiting, setWaiting] = useState<Found[] | null>(null);
   const [cancelled, setCancelled] = useState<Found | null>(null);
+  const [planned, setPlanned] = useState<Scheduled[]>([]);
+  const overview = useValue((state) => state.overview);
+  const readPlanned = () => void store.backend.scheduled().then(setPlanned, (error) => store.toast(errorText(error)));
+  const talkName = (talk: string) => {
+    const group = overview?.groups.find((entry) => groupKey(entry.id) === talk);
+    return group ? groupName(group) : store.nameOf(talk);
+  };
+  const unplan = async (id: string) => {
+    if (await store.attempt(store.backend.unschedule(id))) readPlanned();
+  };
   useEffect(() => {
-    const read = () =>
+    const read = () => {
       void store.backend.waiting().then(setWaiting, (error) => store.toast(errorText(error)));
+      readPlanned();
+    };
     read();
     return store.onConversation(read);
   }, []);
@@ -26,6 +40,25 @@ export function OutboxPage() {
       <PageHead title={t.outbox.title} />
       <div class="scroll">
         <div class="pad">
+          {planned.length > 0 && (
+            <>
+              <h2 class="hint">{t.later.waiting}</h2>
+              <ul class="found-list waiting-messages planned">
+                {planned.map((entry) => (
+                  <li key={entry.id}>
+                    <span class="one">
+                      <strong>
+                        <bdi>{talkName(entry.talk)}</bdi>
+                        <time>{dateAndTime(entry.at)}</time>
+                      </strong>
+                      <span class="last">{plain(unstyled(entry.text))}</span>
+                    </span>
+                    <IconButton icon="trash" label={t.later.cancel} onClick={() => void unplan(entry.id)} />
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <p class="hint">{t.outbox.text}</p>
           {waiting?.length === 0 && <p class="hint">{t.outbox.nothing}</p>}
           <ul class="found-list waiting-messages">

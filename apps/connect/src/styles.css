@@ -405,6 +405,8 @@ small { font-size: .8125rem; color: var(--muted); }
 .period .field { min-width: 0; min-height: var(--tap); }
 .mentions { display: flex; gap: 6px; padding: 6px var(--gutter) 0; margin: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
 .mentions button { min-height: var(--tap); padding: 0 14px; border-radius: var(--round-button); background: var(--raised); white-space: nowrap; }
+.holds { display: contents; }
+.waiting-messages .one { flex: 1; min-width: 0; padding: 10px var(--gutter); }
 .results { padding-bottom: 96px; }
 .results h2 { padding: 14px var(--gutter) 0; font-size: .875rem; color: var(--muted); }
 .results .found-list { margin: 6px 0 0; }

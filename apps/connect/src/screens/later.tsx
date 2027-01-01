@@ -1,0 +1,59 @@
+// A message that is to leave later.
+
+import { useState } from 'preact/hooks';
+import { errorText, t } from '../i18n';
+import { useStore } from '../store';
+import { Dialog } from '../ui';
+
+/** The value of a `datetime-local` field, in the time of this device. */
+export function localTime(seconds: number): string {
+  const time = new Date(seconds * 1000);
+  return new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+interface Props {
+  talk: string;
+  text: string;
+  onPlanned: () => void;
+  onClose: () => void;
+}
+
+export function LaterDialog({ talk, text, onPlanned, onClose }: Props) {
+  const store = useStore();
+  const now = Math.floor(Date.now() / 1000);
+  const [when, setWhen] = useState(() => localTime(now + 3600));
+  const [problem, setProblem] = useState('');
+  const at = Math.floor(new Date(when).getTime() / 1000);
+  const submit = async (event: Event) => {
+    event.preventDefault();
+    try {
+      await store.backend.schedule(talk, text, at);
+      store.toast(t.later.planned);
+      onPlanned();
+      onClose();
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  };
+  return (
+    <Dialog title={t.later.title} onClose={onClose}>
+      <form class="stack tight" onSubmit={submit}>
+        <p>{t.later.text}</p>
+        <input
+          type="datetime-local"
+          class="field"
+          aria-label={t.later.when}
+          min={localTime(now)}
+          value={when}
+          onInput={(event) => setWhen(event.currentTarget.value)}
+        />
+        <p class="error" role="alert">
+          {problem}
+        </p>
+        <button type="submit" class="big go" disabled={!(at > now)}>
+          {t.later.plan}
+        </button>
+      </form>
+    </Dialog>
+  );
+}

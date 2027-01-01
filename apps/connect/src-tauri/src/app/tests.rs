@@ -738,3 +738,41 @@ async fn a_saved_conversation_opens_with_its_password_only() {
     let opened: serde_json::Value = serde_json::from_slice(&opened).unwrap();
     assert_eq!(opened, plain);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_leaves_when_its_time_has_come() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, guest_id) = introduce(&host, &guest).await;
+    let far = crate::dto::now() + 3600;
+    guest
+        .app
+        .schedule(&host_id, "потом".into(), far)
+        .await
+        .unwrap();
+    guest
+        .app
+        .schedule(&host_id, " сейчас ".into(), 1)
+        .await
+        .unwrap();
+
+    until("the due one", async || {
+        host.texts(&guest_id).await == ["сейчас"]
+    })
+    .await;
+    let waiting = guest.app.scheduled().await.unwrap();
+    assert!(waiting.len() == 1 && waiting[0].text == "потом");
+    guest.app.unschedule(&waiting[0].id).await.unwrap();
+    assert!(guest.app.scheduled().await.unwrap().is_empty());
+
+    guest
+        .app
+        .schedule(&host_id, "никогда".into(), far)
+        .await
+        .unwrap();
+    guest.app.clear_chat(&host_id).await.unwrap();
+    assert!(guest.app.scheduled().await.unwrap().is_empty());
+}

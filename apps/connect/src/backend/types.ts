@@ -68,6 +68,7 @@ export type ErrorCode =
   | 'backupRunning'
   | 'moving'
   | 'noMove'
+  | 'tooManyScheduled'
   | 'badMove'
   | 'moveCodeTooNew'
   | 'unknownGroup'
@@ -492,6 +493,16 @@ export interface Period {
   until: number | null;
 }
 
+/** A message that waits for its time. */
+export interface Scheduled {
+  id: string;
+  /** A profile, or a group after `group:`. */
+  talk: string;
+  text: string;
+  /** Unix seconds. */
+  at: number;
+}
+
 export interface Folder {
   name: string;
   talks: string[];
@@ -569,6 +580,11 @@ export interface Backend {
   exportChat(id: string, name: string, password: string | null): Promise<boolean>;
   /** Opens a file that was saved under a password, and saves what is in it. */
   openExport(password: string): Promise<boolean>;
+  /** Sends the text at this time, if the app runs then. */
+  schedule(talk: string, text: string, at: number): Promise<void>;
+  /** The next one first. */
+  scheduled(): Promise<Scheduled[]>;
+  unschedule(id: string): Promise<void>;
   /** What has not reached its recipient yet, newest first. */
   waiting(): Promise<Found[]>;
   send(contact: string, draft: Draft): Promise<void>;
