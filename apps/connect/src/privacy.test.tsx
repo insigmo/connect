@@ -50,3 +50,23 @@ describe('the privacy settings', () => {
     expect(readReceipts!.checked).toBe(false);
   });
 });
+
+describe('emptying a conversation', () => {
+  it('asks first, and then keeps the person', async () => {
+    const others = { clearChat: async () => {}, safetyNumber: async () => null };
+    const { backend, sent } = standIn({ people: [person] }, [], others);
+    const store = await show(backend);
+    await act(async () => store.push({ kind: 'person', contact: person.id }));
+
+    await press(t.person.clear);
+    expect(sent('clearChat')).toEqual([]);
+    expect(place.textContent).toContain(t.person.clearText);
+    // The button of the page and that of the question have one name.
+    const named = [...document.querySelectorAll('button')].filter((entry) => entry.textContent?.trim() === t.person.clear);
+    await act(async () => named.at(-1)!.click());
+    await settle();
+
+    expect(sent('clearChat')).toEqual([[person.id]]);
+    expect(store.state.toast?.text).toBe(t.person.cleared);
+  });
+});

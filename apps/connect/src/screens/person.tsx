@@ -123,7 +123,7 @@ export function PersonPage({ contact }: { contact: string }) {
   const store = useStore();
   const { backend } = store;
   const person = useValue((state) => state.overview?.people.find((entry) => entry.id === contact));
-  const [asked, setAsked] = useState<'block' | 'remove' | null>(null);
+  const [asked, setAsked] = useState<'block' | 'clear' | 'remove' | null>(null);
   useEffect(() => {
     if (!person) store.closePages();
   }, [!person]);
@@ -179,6 +179,9 @@ export function PersonPage({ contact }: { contact: string }) {
               {t.person.block}
             </button>
           )}
+          <button type="button" class="big quiet" onClick={() => setAsked('clear')}>
+            {t.person.clear}
+          </button>
           <button type="button" class="big quiet" onClick={() => setAsked('remove')}>
             {t.person.remove}
           </button>
@@ -190,6 +193,15 @@ export function PersonPage({ contact }: { contact: string }) {
           text={t.person.blockText}
           action={t.person.block}
           onConfirm={() => void store.attempt(backend.blockContact(contact))}
+          onClose={close}
+        />
+      )}
+      {asked === 'clear' && (
+        <Confirm
+          title={t.person.clearTitle(name)}
+          text={t.person.clearText}
+          action={t.person.clear}
+          onConfirm={() => void store.attempt(backend.clearChat(contact).then(() => store.toast(t.person.cleared)))}
           onClose={close}
         />
       )}

@@ -544,6 +544,8 @@ export interface Backend {
   renameContact(id: string, name: string): Promise<void>;
   blockContact(id: string): Promise<void>;
   unblockContact(id: string): Promise<void>;
+  /** Empties the conversation on this device. The contact keeps theirs. */
+  clearChat(id: string): Promise<void>;
   removeContact(id: string): Promise<void>;
 
   /** Oldest first. */

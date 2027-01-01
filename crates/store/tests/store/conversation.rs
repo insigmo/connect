@@ -641,3 +641,40 @@ fn damaged_events_never_cause_a_panic_or_an_error() {
         .unwrap();
     assert!(decoded.get() > 50, "only {} were readable", decoded.get());
 }
+
+#[test]
+fn a_cleared_conversation_stays_empty_on_this_device_only() {
+    let (mut alice, mut bob) = alice_and_bob();
+    let first = alice.say(profile(2), 1, "first");
+    let original = alice.queue(profile(2)).remove(0);
+    assert_eq!(deliver(&mut alice, &mut bob), [APPLIED]);
+    // A deletion that has not left yet, and a message that has not.
+    alice.store.delete_message(&profile(2), first, NOW).unwrap();
+    alice.say(profile(2), 2, "not sent yet");
+
+    alice.store.clear_conversation(&profile(2)).unwrap();
+
+    assert!(alice.conversation(profile(2)).is_empty());
+    let found = alice.store.search("sent", None, None, 10).unwrap();
+    assert!(found.is_empty());
+    // The deletion still goes, the unsent message never does.
+    let queue = alice.queue(profile(2));
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].change, Change::Delete { target: first });
+    assert_eq!(bob.texts(profile(1)), ["first"]);
+
+    // What arrives again brings nothing back, on either side.
+    bob.store.clear_conversation(&profile(1)).unwrap();
+    assert_eq!(
+        bob.store.receive(&profile(1), &original, NOW).unwrap(),
+        NO_CHANGE
+    );
+    assert!(bob.conversation(profile(1)).is_empty());
+    assert_eq!(bob.store.unread_count(&profile(1)).unwrap(), 0);
+
+    // The conversation goes on.
+    alice.say(profile(2), 3, "after");
+    deliver(&mut alice, &mut bob);
+    assert_eq!(bob.texts(profile(1)), ["after"]);
+    assert_eq!(alice.reopen().texts(profile(2)), ["after"]);
+}

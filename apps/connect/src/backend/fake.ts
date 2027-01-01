@@ -485,6 +485,11 @@ export const backend: Backend = {
     find(personId).blocked = false;
     emit({ type: 'people' });
   },
+  async clearChat(personId) {
+    find(personId);
+    conversations[personId] = [];
+    changed(personId);
+  },
   async removeContact(personId) {
     people = people.filter((entry) => entry.id !== personId);
     delete conversations[personId];

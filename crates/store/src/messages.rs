@@ -293,6 +293,43 @@ impl Store {
         Ok(())
     }
 
+    /// Empties the conversation on this device only: the contact keeps theirs and
+    /// is not told. What has not left yet is not sent. The rows stay, empty, so
+    /// that nothing which arrives again brings a message back.
+    ///
+    /// Release the files of the conversation in the content store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn clear_conversation(&mut self, contact: &ProfileId) -> Result<(), StoreError> {
+        let tx = self.transaction()?;
+        let (contact_id, _) = find_contact(&tx, contact)?.ok_or(StoreError::UnknownContact)?;
+        // Changes of messages that have left, above all taking one back, still go.
+        tx.execute(
+            "DELETE FROM outbox WHERE contact = ?1 AND message IN
+                 (SELECT message FROM outbox WHERE contact = ?1 AND is_message)",
+            [contact_id],
+        )?;
+        let shown = "SELECT id FROM messages WHERE contact = ?1 AND position IS NOT NULL";
+        for table in ["attachments", "reactions"] {
+            let delete = format!("DELETE FROM {table} WHERE message IN ({shown})");
+            tx.execute(&delete, [contact_id])?;
+        }
+        let unindex = format!("DELETE FROM message_search WHERE rowid IN ({shown})");
+        tx.execute(&unindex, [contact_id])?;
+        tx.execute(
+            "UPDATE messages
+             SET position = NULL, deleted = 1, text = '', reply_outgoing = NULL,
+                 reply_id = NULL, sent_at = 0, stored_at = 0, status = 2,
+                 call = NULL, call_video = 0, call_duration = NULL
+             WHERE contact = ?1 AND position IS NOT NULL",
+            [contact_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Sets the owner's reaction to any message, or takes it back.
     ///
     /// # Errors

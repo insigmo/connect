@@ -602,6 +602,25 @@ impl Messenger {
         self.release(contact, used).await
     }
 
+    /// Empties the conversation with a contact on this device, files included.
+    /// The contact stays one, keeps their own copy and is not told.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::clear_conversation`] or another [`Error`].
+    pub async fn clear_conversation(&self, contact: ProfileId) -> Result<(), Error> {
+        let used: files::Uses = self
+            .change_conversation(contact, move |store| {
+                let all = store.file_uses()?.into_iter();
+                let theirs = all.filter(|used| used.contact == contact);
+                let released = theirs.map(|used| (used.message, used.hash)).collect();
+                store.clear_conversation(&contact)?;
+                Ok(released)
+            })
+            .await?;
+        self.release(contact, used).await
+    }
+
     /// Sets the owner's reaction to any message, or takes it back.
     ///
     /// # Errors

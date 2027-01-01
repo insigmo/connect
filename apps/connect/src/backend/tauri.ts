@@ -31,6 +31,7 @@ export const backend: Backend = {
   renameContact: (id, name) => call('rename_contact', { id, name }),
   blockContact: (id) => call('block_contact', { id }),
   unblockContact: (id) => call('unblock_contact', { id }),
+  clearChat: (id) => call('clear_chat', { id }),
   removeContact: (id) => call('remove_contact', { id }),
 
   messages: (contact, start, limit) => call('messages', { contact, start, limit }),

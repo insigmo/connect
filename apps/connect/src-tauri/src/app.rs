@@ -600,6 +600,11 @@ impl App {
             .await?)
     }
 
+    pub(crate) async fn clear_chat(&self, id: &str) -> Result<(), Code> {
+        let contact = parse_profile(id)?;
+        Ok(self.messenger()?.clear_conversation(contact).await?)
+    }
+
     pub(crate) async fn remove_contact(&self, id: &str) -> Result<(), Code> {
         let (messenger, contact) = (self.messenger()?, parse_profile(id)?);
         messenger.remove_contact(contact).await?;
