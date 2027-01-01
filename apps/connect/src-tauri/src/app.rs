@@ -2,6 +2,7 @@
 //! only pass on to this.
 
 pub(crate) mod backup;
+pub(crate) mod export;
 pub(crate) mod groups;
 pub(crate) mod moving;
 pub(crate) mod notice;

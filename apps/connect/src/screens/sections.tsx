@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import { type Section, useStore, useValue } from '../store';
 import { Choice, PageHead } from '../ui';
 import { BackupBox } from './backup';
+import { FileDialog } from './export';
 import { NameField } from './person';
 
 const MIB = 1024 * 1024;
@@ -28,6 +29,7 @@ export function SectionPage({ section }: { section: Section }) {
           {section === 'privacy' && <PrivacySection settings={settings} />}
           {section === 'look' && <Looks />}
           {section === 'files' && <Files settings={settings} />}
+          {section === 'files' && <OpenExport />}
           {section === 'keys' && <Keys />}
           {section === 'blocked' && <Blocked />}
           {section === 'backup' && <BackupBox />}
@@ -192,6 +194,32 @@ function Keys() {
         </section>
       ))}
     </>
+  );
+}
+
+/** A phone only saves such files. */
+function OpenExport() {
+  const { backend } = useStore();
+  const [isAsking, setAsking] = useState(false);
+  if (backend.isPhone()) return null;
+  return (
+    <section class="box">
+      <h2>{t.exports.open}</h2>
+      <p class="hint">{t.exports.openText}</p>
+      <button type="button" class="big quiet" onClick={() => setAsking(true)}>
+        {t.exports.choose}
+      </button>
+      {isAsking && (
+        <FileDialog
+          title={t.exports.open}
+          text={t.exports.openText}
+          isOptional={false}
+          action={t.exports.choose}
+          run={(password) => backend.openExport(password ?? '')}
+          onClose={() => setAsking(false)}
+        />
+      )}
+    </section>
   );
 }
 

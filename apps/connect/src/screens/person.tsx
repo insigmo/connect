@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { useStore, useValue } from '../store';
 import { Confirm, Face, Icon, PageHead, QrPicture } from '../ui';
 import { Scanner } from './add';
+import { FileDialog } from './export';
 import { NAME_LENGTH } from './start';
 
 /** A name with a button to save it. */
@@ -123,7 +124,7 @@ export function PersonPage({ contact }: { contact: string }) {
   const store = useStore();
   const { backend } = store;
   const person = useValue((state) => state.overview?.people.find((entry) => entry.id === contact));
-  const [asked, setAsked] = useState<'block' | 'clear' | 'remove' | null>(null);
+  const [asked, setAsked] = useState<'block' | 'clear' | 'remove' | 'export' | null>(null);
   useEffect(() => {
     if (!person) store.closePages();
   }, [!person]);
@@ -179,6 +180,9 @@ export function PersonPage({ contact }: { contact: string }) {
               {t.person.block}
             </button>
           )}
+          <button type="button" class="big quiet" onClick={() => setAsked('export')}>
+            {t.exports.chat}
+          </button>
           <button type="button" class="big quiet" onClick={() => setAsked('clear')}>
             {t.person.clear}
           </button>
@@ -187,6 +191,16 @@ export function PersonPage({ contact }: { contact: string }) {
           </button>
         </div>
       </div>
+      {asked === 'export' && (
+        <FileDialog
+          title={t.exports.chat}
+          text={t.exports.chatText}
+          isOptional
+          action={t.exports.save}
+          run={(password) => backend.exportChat(contact, name, password)}
+          onClose={close}
+        />
+      )}
       {asked === 'block' && (
         <Confirm
           title={t.person.blockTitle(name)}

@@ -33,6 +33,8 @@ export const backend: Backend = {
   unblockContact: (id) => call('unblock_contact', { id }),
   clearChat: (id) => call('clear_chat', { id }),
   waiting: () => call('waiting'),
+  exportChat: (contact, name, password) => call('export_chat', { contact, name, password }),
+  openExport: (password) => call('open_export', { password }),
   removeContact: (id) => call('remove_contact', { id }),
 
   messages: (contact, start, limit) => call('messages', { contact, start, limit }),

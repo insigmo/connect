@@ -565,6 +565,10 @@ export interface Backend {
   messages(contact: string, start: PageStart, limit: number): Promise<Message[]>;
   /** Newest first. */
   search(query: string, contact: string | null, before: number | null, period?: Period): Promise<Found[]>;
+  /** Saves the conversation where the user chooses; false if they chose nowhere. */
+  exportChat(id: string, name: string, password: string | null): Promise<boolean>;
+  /** Opens a file that was saved under a password, and saves what is in it. */
+  openExport(password: string): Promise<boolean>;
   /** What has not reached its recipient yet, newest first. */
   waiting(): Promise<Found[]>;
   send(contact: string, draft: Draft): Promise<void>;

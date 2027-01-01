@@ -21,6 +21,8 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
+#[cfg(desktop)]
+use crate::app::export::open_export as open_export_file;
 use crate::{
     app::App,
     dto::{
@@ -33,6 +35,10 @@ use crate::{
 };
 #[cfg(mobile)]
 use crate::{files::random_name, phone::Phone};
+
+/// A file that is larger is no saved conversation.
+#[cfg(desktop)]
+const MAX_EXPORT_LEN: u64 = 256 * 1024 * 1024;
 
 #[cfg(target_os = "ios")]
 use crate::files::{copy_out, file_name};
@@ -57,6 +63,8 @@ macro_rules! handler {
             crate::commands::remove_contact,
             crate::commands::clear_chat,
             crate::commands::waiting,
+            crate::commands::export_chat,
+            crate::commands::open_export,
             crate::commands::messages,
             crate::commands::search,
             crate::commands::send,
@@ -273,6 +281,115 @@ pub(crate) async fn block_contact(app: Shared<'_>, id: String) -> Result<(), Cod
 #[tauri::command]
 pub(crate) async fn unblock_contact(app: Shared<'_>, id: String) -> Result<(), Code> {
     app.unblock_contact(&id).await
+}
+
+/// Saves a conversation where the user chooses. False if they chose nowhere.
+#[tauri::command]
+pub(crate) async fn export_chat(
+    app: Shared<'_>,
+    window: WebviewWindow,
+    contact: String,
+    name: String,
+    password: Option<String>,
+) -> Result<bool, Code> {
+    let password = password.map(Zeroizing::new);
+    let kind = if password.is_some() {
+        "connect-export"
+    } else {
+        "json"
+    };
+    let content = app.export_chat(&contact, password).await?;
+    give(&window, safe_name(&format!("{name}.{kind}")), content).await
+}
+
+/// Opens a file that was saved under a password, and saves what is in it.
+#[cfg(desktop)]
+#[tauri::command]
+pub(crate) async fn open_export(window: WebviewWindow, password: String) -> Result<bool, Code> {
+    let password = Zeroizing::new(password);
+    let picked = match test_answer(&window, "CONNECT_TEST_OPEN") {
+        Some(path) => Some(path),
+        None => ask_for_files(&window).await?.into_iter().next(),
+    };
+    let Some(picked) = picked else {
+        return Ok(false);
+    };
+    let path = into_path(picked)?;
+    let opened = tokio::task::spawn_blocking(move || {
+        let size = std::fs::metadata(&path)
+            .map_err(|_| Code::FileUnavailable)?
+            .len();
+        if size > MAX_EXPORT_LEN {
+            return Err(Code::FileUnavailable);
+        }
+        let file = std::fs::read(&path).map_err(|_| Code::FileUnavailable)?;
+        open_export_file(&file, &password)
+    });
+    let json = opened.await.map_err(|_| Failure::Internal)??;
+    give(&window, "connect-export.json".into(), json.to_vec()).await
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub(crate) async fn open_export(password: String) -> Result<bool, Code> {
+    drop(Zeroizing::new(password));
+    Err(Code::FileUnavailable)
+}
+
+/// Saves content that the app has made as a file, where the user chooses.
+#[cfg(desktop)]
+async fn give(window: &WebviewWindow, name: String, content: Vec<u8>) -> Result<bool, Code> {
+    let target = match test_answer(window, "CONNECT_TEST_SAVE") {
+        Some(folder) => Some(inside(folder, &name)),
+        None => ask_for_target(window, name).await?,
+    };
+    let Some(target) = target else {
+        return Ok(false);
+    };
+    let path = into_path(target)?;
+    let written = tokio::task::spawn_blocking(move || std::fs::write(path, content));
+    let written = written.await.map_err(|_| Failure::Internal)?;
+    written.map(|()| true).map_err(|_| Code::Storage)
+}
+
+/// A phone passes a file on only from a copy of its own, which is removed after.
+#[cfg(mobile)]
+async fn give(window: &WebviewWindow, name: String, content: Vec<u8>) -> Result<bool, Code> {
+    let folder = crate::copies_folder(window.app_handle()).ok_or(Failure::Internal)?;
+    let folder = folder.join(random_name()?);
+    std::fs::create_dir_all(&folder).map_err(|_| Code::Storage)?;
+    let copy = folder.join(&name);
+    let given = match std::fs::write(&copy, content) {
+        Ok(()) => pass_on(window, &copy, name).await,
+        Err(_) => Err(Code::Storage),
+    };
+    // What is left behind is removed at the next start.
+    let _ = std::fs::remove_dir_all(folder);
+    given
+}
+
+#[cfg(target_os = "ios")]
+async fn pass_on(
+    window: &WebviewWindow,
+    copy: &std::path::Path,
+    _name: String,
+) -> Result<bool, Code> {
+    let phone = window.state::<Phone>().inner().clone();
+    phone.save(copy).await
+}
+
+#[cfg(target_os = "android")]
+async fn pass_on(
+    window: &WebviewWindow,
+    copy: &std::path::Path,
+    name: String,
+) -> Result<bool, Code> {
+    let Some(target) = ask_for_target(window, name).await? else {
+        return Ok(false);
+    };
+    let phone = window.state::<Phone>().inner().clone();
+    phone.copy_out(copy, &target.to_string()).await?;
+    Ok(true)
 }
 
 #[tauri::command]

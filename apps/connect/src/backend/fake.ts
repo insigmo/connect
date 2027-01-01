@@ -486,6 +486,12 @@ export const backend: Backend = {
     find(personId).blocked = false;
     emit({ type: 'people' });
   },
+  async exportChat() {
+    return true;
+  },
+  async openExport() {
+    return true;
+  },
   async waiting() {
     return Object.entries(conversations)
       .flatMap(([contact, all]) => all.map((message) => ({ contact, message })))

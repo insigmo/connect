@@ -709,3 +709,32 @@ async fn an_opened_invite_is_given_out_once() {
     assert_eq!(taken.as_deref(), Some("connect://invite/x"));
     assert_eq!(computer.app.take_opened_invite(), None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_conversation_opens_with_its_password_only() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, _) = introduce(&host, &guest).await;
+    guest.say(&host_id, "секрет").await;
+
+    let plain = guest.app.export_chat(&host_id, None).await.unwrap();
+    let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    assert_eq!(plain["messages"][0]["text"], "секрет");
+    assert_eq!(plain["messages"][0]["mine"], true);
+
+    let short = Some(zeroize::Zeroizing::new("12345".into()));
+    let refused = guest.app.export_chat(&host_id, short).await;
+    assert_eq!(refused, Err(Code::WeakPassword));
+
+    let chosen = Some(zeroize::Zeroizing::new("correct horse".into()));
+    let sealed = guest.app.export_chat(&host_id, chosen).await.unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("секрет"));
+    let wrong = export::open_export(&sealed, "correct hors");
+    assert_eq!(wrong.map(|_| ()), Err(Code::WrongPassword));
+    let opened = export::open_export(&sealed, "correct horse").unwrap();
+    let opened: serde_json::Value = serde_json::from_slice(&opened).unwrap();
+    assert_eq!(opened, plain);
+}
