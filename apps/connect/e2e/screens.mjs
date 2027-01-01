@@ -303,6 +303,13 @@ const screens = [
     await open('Показать фразу')(page);
     await open('Фраза записана')(page);
   }],
+  // These change what the app remembers, so each has a context of its own: `own-`.
+  ['own-dense', 'people', async (page) => {
+    await section('Оформление')(page);
+    await page.getByRole('checkbox', { name: 'Плотный список чатов' }).check();
+    await page.getByRole('button', { name: 'Зелёный' }).click();
+    await page.reload();
+  }],
   // Longer words than the Russian ones must fit too. The names start with `en-`.
   ['en-start-empty', 'new'],
   ['en-people', 'people'],
@@ -346,8 +353,10 @@ const planned = jobs.length;
 
 /** Pages of one context share what they have loaded, which saves most of the time. */
 const contexts = new Map();
-const contextOf = (device, { look, colorScheme }, english) => {
-  const key = [device, look, colorScheme, english].join();
+const contextOf = (device, { look, colorScheme }, name) => {
+  const english = name.startsWith('en-');
+  const own = name.startsWith('own-') ? name : '';
+  const key = [device, look, colorScheme, english, own].join();
   const open = async () => {
     const context = await browser.newContext({ ...devices[device], colorScheme, reducedMotion: 'reduce', locale: 'ru' });
     await context.addInitScript((value) => localStorage.setItem('look', value), look);
@@ -360,7 +369,7 @@ const contextOf = (device, { look, colorScheme }, english) => {
 
 async function take({ device, variant, screen: [name, scene, go] }) {
   const file = `${name}-${device}-${variant.look}-${variant.colorScheme}`;
-  const page = await (await contextOf(device, variant, name.startsWith('en-'))).newPage();
+  const page = await (await contextOf(device, variant, name)).newPage();
   page.on('pageerror', (error) => problems.push(`${file}: ${error.message}`));
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(`${file}: ${message.text()}`);

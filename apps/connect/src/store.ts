@@ -2,6 +2,7 @@
 // the user is. The Rust side decides everything; this only keeps copies.
 
 import { useEffect, useState } from 'preact/hooks';
+import { applyAccent, isColour } from './accent';
 import { BackendError } from './backend/types';
 import type {
   AppEvent,
@@ -108,6 +109,9 @@ export interface State {
   toast: Toast | null;
   theme: Theme;
   look: Look;
+  /** A colour of one's own in place of that of the look. */
+  accent: string | null;
+  denseList: boolean;
   calls: Calls;
   /** It stays for a moment after its end, so that the user learns the reason. */
   call: Call | null;
@@ -139,6 +143,13 @@ const LEVELS = 100;
 
 const THEME_KEY = 'theme';
 const LOOK_KEY = 'look';
+const ACCENT_KEY = 'accent';
+const DENSE_KEY = 'denseList';
+
+function savedAccent(): string | null {
+  const saved = localStorage.getItem(ACCENT_KEY);
+  return isColour(saved) ? saved : null;
+}
 
 function savedTheme(): Theme {
   const saved = localStorage.getItem(THEME_KEY);
@@ -172,6 +183,8 @@ export class Store {
     toast: null,
     theme: savedTheme(),
     look: savedLook(),
+    accent: savedAccent(),
+    denseList: localStorage.getItem(DENSE_KEY) === '1',
     calls: 'unavailable',
     call: null,
     isCallHidden: false,
@@ -793,8 +806,24 @@ export class Store {
     this.applyTheme();
   }
 
+  setAccent(accent: string | null) {
+    if (accent === null) localStorage.removeItem(ACCENT_KEY);
+    else localStorage.setItem(ACCENT_KEY, accent);
+    this.set({ accent });
+    this.applyTheme();
+  }
+
+  setDenseList(denseList: boolean) {
+    if (denseList) localStorage.setItem(DENSE_KEY, '1');
+    else localStorage.removeItem(DENSE_KEY);
+    this.set({ denseList });
+    this.applyTheme();
+  }
+
   applyTheme() {
-    const { theme, look, pages } = this.state;
+    const { theme, look, accent, denseList, pages } = this.state;
+    applyAccent(document.documentElement, accent);
+    document.documentElement.toggleAttribute('data-dense', denseList);
     const kind = pages.at(-1)?.kind;
     document.documentElement.dataset.look = look;
     if (theme === 'system') delete document.documentElement.dataset.theme;

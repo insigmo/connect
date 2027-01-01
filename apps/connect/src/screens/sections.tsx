@@ -1,6 +1,7 @@
 // The pages behind the rows of the settings.
 
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { ACCENTS, onColour } from '../accent';
 import type { Look, NoticeAccess, Notices, Privacy, Settings, Theme } from '../backend/types';
 import { PasswordBoxes } from './password';
 import { fileSize, fingerprint, plain } from '../format';
@@ -182,6 +183,8 @@ function Looks() {
   const store = useStore();
   const theme = useValue((state) => state.theme);
   const look = useValue((state) => state.look);
+  const accent = useValue((state) => state.accent);
+  const denseList = useValue((state) => state.denseList);
   return (
     <>
       <section class="box">
@@ -204,6 +207,37 @@ function Looks() {
           options={(['system', 'light', 'dark'] as Theme[]).map((value) => ({ value, label: t.me.themes[value] }))}
         />
       </section>
+    <section class="box">
+      <h2>{t.me.accent}</h2>
+      <div class="accents" role="group" aria-label={t.me.accent}>
+        <button type="button" class="own" aria-pressed={accent === null} onClick={() => store.setAccent(null)}>
+          {t.me.accentOfLook}
+        </button>
+        {ACCENTS.map((value, index) => (
+          <button
+            key={value}
+            type="button"
+            aria-label={t.me.accents[index]}
+            aria-pressed={accent === value}
+            style={{ background: value, color: onColour(value) }}
+            onClick={() => store.setAccent(value)}
+          >
+            {accent === value && '✓'}
+          </button>
+        ))}
+        <input
+          type="color"
+          aria-label={t.me.accentFree}
+          title={t.me.accentFree}
+          value={accent ?? '#7a4fe0'}
+          onInput={(event) => store.setAccent(event.currentTarget.value)}
+        />
+      </div>
+      <label class="toggle">
+        <span>{t.me.denseList}</span>
+        <input type="checkbox" checked={denseList} onChange={(event) => store.setDenseList(event.currentTarget.checked)} />
+      </label>
+    </section>
       <section class="box">
         <h2>{t.me.language}</h2>
         <Choice
