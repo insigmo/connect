@@ -14,8 +14,9 @@ pub(crate) mod voice;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-#[cfg(desktop)]
 use tauri::Theme;
+#[cfg(desktop)]
+use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, Runtime, State, Url, WebviewWindow, ipc::Invoke};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tokio::sync::oneshot;
@@ -63,6 +64,7 @@ macro_rules! handler {
             crate::commands::remove_contact,
             crate::commands::clear_chat,
             crate::commands::waiting,
+            crate::commands::picture_content,
             crate::commands::read_text,
             crate::commands::scheduled,
             crate::commands::schedule,
@@ -420,6 +422,16 @@ pub(crate) async fn unschedule(app: Shared<'_>, id: String) -> Result<(), Code> 
 #[tauri::command]
 pub(crate) async fn read_text(app: Shared<'_>, hash: String) -> Result<String, Code> {
     app.read_text(&hash).await
+}
+
+/// The bytes of a stored or picked picture, for the webview to make a smaller one of.
+#[tauri::command]
+pub(crate) async fn picture_content(app: Shared<'_>, id: String) -> Result<Response, Code> {
+    let served = app.picture(&id, None).await;
+    let picture = served.filter(|served| served.kind.starts_with("image/"));
+    picture
+        .map(|served| Response::new(served.content))
+        .ok_or(Code::FileUnavailable)
 }
 
 #[tauri::command]

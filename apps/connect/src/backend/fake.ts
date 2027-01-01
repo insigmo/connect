@@ -510,6 +510,9 @@ export const backend: Backend = {
   async unschedule(which) {
     later.splice(0, later.length, ...later.filter((entry) => entry.id !== which));
   },
+  async pictureContent() {
+    return new Uint8Array();
+  },
   async setPhoto(jpeg) {
     settings.photo = jpeg.length > 0 ? 'photo-me' : null;
   },
@@ -707,7 +710,10 @@ export const backend: Backend = {
     emit({ type: 'groups' });
   },
 
-  pickFiles: async () => [{ token: 'Смета.xlsx', name: 'Смета.xlsx', size: 1_234_567 }],
+  pickFiles: async () => [
+    { token: 'Смета.xlsx', name: 'Смета.xlsx', size: 1_234_567 },
+    { token: 'Вид из окна.jpg', name: 'Вид из окна.jpg', size: 3_400_000 },
+  ],
   forgetFiles: async () => {},
   pickStored: async (_hash, name) => ({ token: name, name, size: 48_213 }),
   pasteFile: async (name, content) => ({ token: name, name, size: content.length }),

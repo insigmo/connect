@@ -234,6 +234,7 @@ export const ru = {
     today: 'Сегодня',
     yesterday: 'Вчера',
     placeholder: 'Сообщение',
+    shrink: 'Уменьшить фото и убрать геометки',
     mention: 'Кого назвать',
     placeholderTo: (name: string) => `Сообщение, ${name}`,
     caption: 'Подпись',

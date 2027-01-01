@@ -35,6 +35,7 @@ export const backend: Backend = {
   waiting: () => call('waiting'),
   readText: (hash) => call('read_text', { hash }),
   setPhoto: (jpeg) => call('set_photo', jpeg),
+  pictureContent: async (id) => new Uint8Array(await call<ArrayBuffer | number[]>('picture_content', { id })),
   schedule: (talk, text, at) => call('schedule', { talk, text, at }),
   scheduled: () => call('scheduled'),
   unschedule: (id) => call('unschedule', { id }),

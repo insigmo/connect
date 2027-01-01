@@ -14,6 +14,7 @@ import { isPicture } from './file';
 import { LaterDialog } from './later';
 import { quoteText } from './message';
 import { RecordButton, RecordingPanel, VoiceBar } from './voice';
+import { isJpeg, isShrinkable, lighter } from '../photo';
 
 interface ComposerProps {
   talk: Talk;
@@ -25,6 +26,8 @@ interface ComposerProps {
   onStepReply: (by: -1 | 1) => void;
 }
 
+const SHRINK_KEY = 'shrink';
+
 export function Composer({ talk, name, onSent, onEditLast, onStepReply }: ComposerProps) {
   const store = useStore();
   const { backend } = store;
@@ -34,6 +37,8 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
   const [isSending, setSending] = useState(false);
   const [hasEmoji, setEmoji] = useState(false);
   const [isPlanning, setPlanning] = useState(false);
+  // Kept as it was left, as the speed of voice messages is.
+  const [isShrinking, setShrinking] = useState(() => localStorage.getItem(SHRINK_KEY) !== '0');
   const input = useRef<HTMLTextAreaElement>(null);
   const members = useValue((state) => (talk.isGroup ? state.overview?.groups.find((group) => groupKey(group.id) === key)?.members : undefined));
   // Read from the field itself: every letter that is typed draws the composer again.
@@ -89,17 +94,35 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
   const plan = () => canPlan && setPlanning(true);
   const hold = useHold(plan);
 
+  /** What stands for the file when it is sent: a smaller copy of a picture, if wished. */
+  const prepared = async (file: PickedFile): Promise<string> => {
+    if (!isShrinking || !isShrinkable(file)) return file.token;
+    // A file that only has the name of a picture goes as it is.
+    const content = await backend.pictureContent(file.token).catch(() => null);
+    const smaller = content && (await lighter(new Blob([content])));
+    if (!smaller || (!isJpeg(file.name) && smaller.length >= file.size)) return file.token;
+    return (await backend.pasteFile(file.name.replace(/\.\w+$/, '.jpg'), smaller)).token;
+  };
+  const sendWithFiles = async () => {
+    const tokens: string[] = [];
+    const originals = files.map((file) => file.token);
+    try {
+      for (const file of files) tokens.push(await prepared(file));
+      await talk.send({ text: text.trim(), files: tokens, replyTo: replyTo && { mine: replyTo.mine, id: replyTo.id } });
+    } catch (error) {
+      // The copies are made again the next time.
+      const copies = tokens.filter((token) => !originals.includes(token));
+      if (copies.length > 0) void backend.forgetFiles(copies).catch(() => {});
+      throw error;
+    }
+    const replaced = originals.filter((token) => !tokens.includes(token));
+    if (replaced.length > 0) void backend.forgetFiles(replaced).catch(() => {});
+  };
+
   const send = async () => {
     if (!canSend) return;
     setSending(true);
-    const command = editing
-      ? talk.edit(editing.id, text.trim())
-      : talk.send({
-          text: text.trim(),
-          files: files.map((file) => file.token),
-          replyTo: replyTo && { mine: replyTo.mine, id: replyTo.id },
-        });
-    const isDone = await store.attempt(command);
+    const isDone = await store.attempt(editing ? talk.edit(editing.id, text.trim()) : sendWithFiles());
     setSending(false);
     if (!isDone) return;
     stopHearing();
@@ -220,6 +243,19 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
               </li>
             ))}
           </ul>
+        )}
+        {!editing && files.some(isShrinkable) && (
+          <label class="toggle shrink">
+            <span>{t.chat.shrink}</span>
+            <input
+              type="checkbox"
+              checked={isShrinking}
+              onChange={(event) => {
+                setShrinking(event.currentTarget.checked);
+                localStorage.setItem(SHRINK_KEY, event.currentTarget.checked ? '1' : '0');
+              }}
+            />
+          </label>
         )}
         {named.length > 0 && (
           <ul class="mentions" aria-label={t.chat.mention}>

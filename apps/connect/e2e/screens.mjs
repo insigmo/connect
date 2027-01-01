@@ -144,6 +144,11 @@ const screens = [
     await page.evaluate(() => window.connectFake.emit({ type: 'recordingEnded' }));
     await page.locator('.picked .voice').waitFor();
   }],
+  ['chat-attach', 'people', async (page) => {
+    await open('Марина')(page);
+    await page.getByRole('button', { name: 'Приложить файлы' }).click();
+    await page.locator('.toggle.shrink').waitFor();
+  }],
   ['shelf', 'shelf', (page) => page.locator('.card .typing').waitFor()],
   ['chat-remove', 'people', async (page) => {
     await open('Марина')(page);

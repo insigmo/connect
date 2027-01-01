@@ -647,6 +647,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .about > .i { color: var(--accent-ink); }
 .about p { flex: 1; min-width: 0; display: grid; padding-left: 10px; border-left: 3px solid var(--accent); font-size: .875rem; }
 .about span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.toggle.shrink { padding: 0 16px; font-size: .9375rem; }
 .picked { max-height: 160px; overflow-y: auto; padding: 6px 8px 0 16px; }
 .picked li { display: flex; align-items: center; gap: 12px; min-height: 52px; font-size: .9375rem; overflow-wrap: anywhere; }
 .picked li > span { flex: 1; min-width: 0; }

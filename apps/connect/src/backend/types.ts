@@ -585,6 +585,8 @@ export interface Backend {
   exportChat(id: string, name: string, password: string | null): Promise<boolean>;
   /** Opens a file that was saved under a password, and saves what is in it. */
   openExport(password: string): Promise<boolean>;
+  /** The bytes of a stored picture, or of a picked one by its token. */
+  pictureContent(id: string): Promise<Uint8Array<ArrayBuffer>>;
   /** Shows this JPEG to the contacts as one's picture, or none if it is empty. */
   setPhoto(jpeg: Uint8Array): Promise<void>;
   /** A stored file as plain text, if it is not too long for that. */
