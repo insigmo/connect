@@ -511,6 +511,8 @@ small { font-size: .8125rem; color: var(--muted); }
 .m.gone, .me .m.gone { background: transparent; color: var(--muted); border: 1px solid var(--line); font-style: italic; box-shadow: none; }
 .m .author { font-size: .8125rem; font-weight: 600; line-height: 1.3; color: var(--accent-ink); }
 .m .text { display: inline; white-space: pre-wrap; }
+.m .text code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, currentColor 9%, transparent); overflow-wrap: anywhere; }
+.m .text code.block { display: block; margin-block: 4px; padding: 6px 8px; }
 @media (hover: hover) { .m .text, .link-in-text { user-select: text; -webkit-user-select: text; } }
 /* In the last line of the text if there is room. */
 .st { float: right; margin: 6px -2px -1px 12px; font-size: .75rem; line-height: 1.3; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px 5px; }

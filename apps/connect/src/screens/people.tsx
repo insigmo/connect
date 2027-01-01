@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import type { ContactRequest, Followed, LastMessage, Person } from '../backend/types';
 import { t } from '../i18n';
+import { unstyled } from '../links';
 import { dateAndTime, fingerprint, listTime, nowSeconds, plain } from '../format';
 import { useHold } from '../hold';
 import { Menu, MenuItem, type Point, pointOf } from '../menu';
@@ -17,7 +18,7 @@ export function lastText(last: LastMessage | null): string {
   if (!last) return t.people.noMessages;
   if (last.call) return callText(last.call, last.mine);
   if (last.deleted) return t.people.deleted;
-  const text = last.text || (last.fileName ? t.people.file(last.fileName) : '');
+  const text = unstyled(last.text) || (last.fileName ? t.people.file(last.fileName) : '');
   return (last.mine ? t.people.you : '') + plain(text);
 }
 

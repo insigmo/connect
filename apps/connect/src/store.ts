@@ -25,6 +25,7 @@ import type {
   Voice,
 } from './backend/types';
 import { errorText, t } from './i18n';
+import { unstyled } from './links';
 import { plain } from './format';
 import { emptyShelf, keyOfPage, toggle, withEmoji, without } from './shelf';
 import { groupKey } from './talk';
@@ -699,7 +700,7 @@ export class Store {
 
   #showNotice(notice: Notice) {
     const { title, text } = t.notices.show(notice);
-    void this.backend.showNotice(plain(title), plain(text)).catch(() => {});
+    void this.backend.showNotice(plain(title), plain(unstyled(text))).catch(() => {});
   }
 
   composition(talk: string): Composition {

@@ -3,7 +3,7 @@ import type { Message, PageStart } from './backend/types';
 import { loadAround, type Loaded, loadNewer, loadNewest, loadOlder, loadUnread, MAX_LOADED, PAGE, reload } from './conversation';
 import { dayTitle, fileSize, fingerprint, initial, listTime, messageTime, plain, presence } from './format';
 import { ru } from './i18n/ru';
-import { marked, split, webAddress } from './links';
+import { marked, split, unstyled, webAddress } from './links';
 import { qrCode } from './qr';
 import { decode } from './scan';
 import { excerpt } from './screens/search';
@@ -100,11 +100,11 @@ describe('format', () => {
 });
 
 describe('links', () => {
-  const links = (text: string) => split(text).flatMap((piece) => (piece.kind === 'text' ? [] : [piece.url]));
+  const links = (text: string) => split(text).flatMap((piece) => ('url' in piece ? [piece.url] : []));
 
   it('keep all of the text', () => {
     for (const text of ['', 'просто', 'см. https://a.example/x, и http://b.example!', 'https://', 'connect://invite/AgX']) {
-      expect(split(text).map((piece) => piece.text).join('')).toBe(text);
+      expect(split(text).map((piece) => ('text' in piece ? piece.text : '')).join('')).toBe(text);
     }
   });
 
@@ -309,5 +309,44 @@ describe('the platform', () => {
     ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/143.0', 10, 'computer'],
   ])('is known from %s with %i touch points', (agent, touchPoints, platform) => {
     expect(platformOf(agent, touchPoints)).toBe(platform);
+  });
+});
+
+describe('the style of a text', () => {
+  const text = (words: string) => ({ kind: 'text', text: words });
+
+  it('is read from its signs, also inside one another', () => {
+    expect(split('a **very __good__** day')).toEqual([
+      text('a '),
+      { kind: 'bold', pieces: [text('very '), { kind: 'italic', pieces: [text('good')] }] },
+      text(' day'),
+    ]);
+    expect(split('run `a **b**` now')).toEqual([
+      text('run '),
+      { kind: 'code', text: 'a **b**', isBlock: false },
+      text(' now'),
+    ]);
+    expect(split('```\nfirst\nsecond\n```')).toEqual([{ kind: 'code', text: 'first\nsecond', isBlock: true }]);
+  });
+
+  it('leaves alone what only looks like it', () => {
+    for (const words of ['2 ** 3 ** 4', 'a_name__like__this', '**not closed', '** spaced **', 'one ` alone']) {
+      expect(split(words)).toEqual([text(words)]);
+    }
+    const address = 'https://a.example/__init__/**x**';
+    expect(split(address)).toEqual([{ kind: 'web', text: address, url: address }]);
+  });
+
+  it('keeps links inside it', () => {
+    expect(split('**see https://a.example/x.**')).toEqual([
+      {
+        kind: 'bold',
+        pieces: [text('see '), { kind: 'web', text: 'https://a.example/x', url: 'https://a.example/x' }, text('.')],
+      },
+    ]);
+  });
+
+  it('is left out of a line that shows none', () => {
+    expect(unstyled('**Important**: `ls` and __soon__ https://a.example/')).toBe('Important: ls and soon https://a.example/');
   });
 });

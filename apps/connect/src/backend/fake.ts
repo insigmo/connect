@@ -111,6 +111,7 @@ const conversations: Record<string, Message[]> = {
     message(true, '', today(17, 30), { deleted: true, delivery: 'delivered' }),
     pastCall(false, today(17, 40), { video: false, outcome: 'unanswered', duration: null }),
     pastCall(true, today(17, 45), { video: true, outcome: 'answered', duration: 252 }),
+    message(false, '**Не опаздывай**: двери закрывают в `18:55`, __правда__', today(18, 5)),
     message(true, 'Билеты у меня, встретимся у входа', today(18, 40), { delivery: 'waiting' }),
   ],
   [TIMUR]: [...long, message(false, 'Дошёл до дома, набери как сможешь', today(18, 41))],

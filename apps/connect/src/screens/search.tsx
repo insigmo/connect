@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Found } from '../backend/types';
 import { listTime, nowSeconds, plain } from '../format';
 import { errorText, t } from '../i18n';
+import { unstyled } from '../links';
 import { useStore } from '../store';
 import { Face, PageHead } from '../ui';
 import { isVoice } from '../voice';
@@ -87,7 +88,7 @@ export function Messages({ search: { found, hasMore, more }, query, isFromList =
                 </strong>
                 <span class="last">
                   {entry.message.mine && t.people.you}
-                  {excerpt([entry.message.text, ...entry.message.files.map(({ name }) => (isVoice(name) ? t.voice.title : name))].join(' '), query)}
+                  {excerpt([unstyled(entry.message.text), ...entry.message.files.map(({ name }) => (isVoice(name) ? t.voice.title : name))].join(' '), query)}
                 </span>
               </span>
             </button>

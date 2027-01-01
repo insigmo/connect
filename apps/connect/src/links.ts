@@ -1,8 +1,26 @@
 export type Piece =
   | { kind: 'text'; text: string }
-  | { kind: 'web' | 'invite'; text: string; url: string };
+  | { kind: 'web' | 'invite'; text: string; url: string }
+  | { kind: 'code'; text: string; isBlock: boolean }
+  | { kind: 'bold' | 'italic'; pieces: Piece[] };
 
-const LINK = /(?:https?:\/\/|connect:\/\/invite\/)[^\s<>"'`\u200b]+/giu;
+// What a message may contain besides words. The one that begins first wins, so
+// that `__` in an address or in code stays as it is. Bold and italic end on the
+// line on which they begin, which also bounds the search for their end.
+const SPECIAL = new RegExp(
+  [
+    // A block of code.
+    /```\n?([\s\S]+?)\n?```/.source,
+    // Code within a line.
+    /`([^`\n]+)`/.source,
+    /((?:https?:\/\/|connect:\/\/invite\/)[^\s<>"'`\u200b]+)/.source,
+    // **bold**
+    /\*\*(?=\S)([^\n]{0,1000}?\S)\*\*/.source,
+    // __italic__, but not the middle of a_name__like__this.
+    /(?<![\p{L}\p{N}_])__(?=\S)([^\n]{0,1000}?[^\s_])__(?![\p{L}\p{N}_])/u.source,
+  ].join('|'),
+  'giu',
+);
 const TRAILING = /[.,;:!?…»”’]+$/u;
 
 const occurrences = (text: string, part: string) => text.split(part).length - 1;
@@ -40,19 +58,36 @@ export function marked(text: string, query: string): { text: string; isMarked: b
   return parts.map((part, index) => ({ text: part, isMarked: index % 2 === 1 })).filter((part) => part.text);
 }
 
-/** Splits a message into text and links. Nothing here becomes HTML. */
+/** Splits a message into text, links and styled parts. Nothing here becomes HTML. */
 export function split(text: string): Piece[] {
   const pieces: Piece[] = [];
   let end = 0;
-  for (const match of text.matchAll(LINK)) {
-    const link = trim(match[0]);
-    const isInvite = link.toLowerCase().startsWith('connect:');
-    const url = isInvite ? link : webAddress(link);
-    if (url === null) continue;
-    if (match.index > end) pieces.push({ kind: 'text', text: text.slice(end, match.index) });
-    pieces.push({ kind: isInvite ? 'invite' : 'web', text: link, url });
-    end = match.index + link.length;
+  /** Adds a part that stands at `start`, after the words before it. */
+  const add = (start: number, length: number, piece: Piece) => {
+    if (start > end) pieces.push({ kind: 'text', text: text.slice(end, start) });
+    pieces.push(piece);
+    end = start + length;
+  };
+  for (const match of text.matchAll(SPECIAL)) {
+    const [whole, block, code, address, bold, italic] = match;
+    if (address !== undefined) {
+      const link = trim(address);
+      const isInvite = link.toLowerCase().startsWith('connect:');
+      const url = isInvite ? link : webAddress(link);
+      if (url !== null) add(match.index, link.length, { kind: isInvite ? 'invite' : 'web', text: link, url });
+    } else if (block !== undefined || code !== undefined) {
+      add(match.index, whole.length, { kind: 'code', text: (block ?? code)!, isBlock: block !== undefined });
+    } else {
+      const kind = bold !== undefined ? 'bold' : 'italic';
+      add(match.index, whole.length, { kind, pieces: split((bold ?? italic)!) });
+    }
   }
   if (end < text.length) pieces.push({ kind: 'text', text: text.slice(end) });
   return pieces;
 }
+
+const words = (pieces: Piece[]): string =>
+  pieces.map((piece) => ('pieces' in piece ? words(piece.pieces) : piece.text)).join('');
+
+/** The text without the signs of its style, for a line that shows no styles. */
+export const unstyled = (text: string) => words(split(text));

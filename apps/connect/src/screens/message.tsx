@@ -1,9 +1,10 @@
+import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import type { Message, MessageFile } from '../backend/types';
 import { clock, messageTime, plain } from '../format';
 import { t } from '../i18n';
 import { useHold } from '../hold';
-import { marked, split } from '../links';
+import { marked, type Piece, split, unstyled } from '../links';
 import { Menu, MenuItem, type Point, pointOf } from '../menu';
 import { emptyComposition, type Store, useStore } from '../store';
 import { authorName, type Talk } from '../talk';
@@ -157,7 +158,7 @@ function openMenu(event: MouseEvent, onMenu: (at: Point) => void) {
 export const quoteText = (quote: { state: string; text: string; fileName: string | null }) => {
   if (quote.state === 'deleted') return t.chat.deleted;
   if (quote.state === 'unknown') return t.chat.unknownQuote;
-  return plain(quote.text || (quote.fileName ? t.people.file(quote.fileName) : ''));
+  return plain(unstyled(quote.text) || (quote.fileName ? t.people.file(quote.fileName) : ''));
 };
 
 interface FooterProps {
@@ -192,22 +193,37 @@ function TextView({ text, query }: { text: string; query: string }) {
   const [link, setLink] = useState<string | null>(null);
   const show = (part: string) =>
     query ? marked(part, query).map((piece, index) => (piece.isMarked ? <mark key={index}>{piece.text}</mark> : piece.text)) : part;
+  const draw = (pieces: Piece[]): ComponentChildren =>
+    pieces.map((piece, index) => {
+      switch (piece.kind) {
+        case 'text':
+          return show(piece.text);
+        case 'bold':
+          return <strong key={index}>{draw(piece.pieces)}</strong>;
+        case 'italic':
+          return <em key={index}>{draw(piece.pieces)}</em>;
+        case 'code':
+          return (
+            <code key={index} class={piece.isBlock ? 'block' : undefined} dir="ltr">
+              {show(piece.text)}
+            </code>
+          );
+        default:
+          return (
+            <button
+              key={index}
+              type="button"
+              class="link-in-text"
+              onClick={() => (piece.kind === 'invite' ? store.push({ kind: 'add', link: piece.url }) : setLink(piece.url))}
+            >
+              {show(piece.text)}
+            </button>
+          );
+      }
+    });
   return (
     <p class="text" dir="auto">
-      {split(text).map((piece, index) =>
-        piece.kind === 'text' ? (
-          show(piece.text)
-        ) : (
-          <button
-            key={index}
-            type="button"
-            class="link-in-text"
-            onClick={() => (piece.kind === 'invite' ? store.push({ kind: 'add', link: piece.url }) : setLink(piece.url))}
-          >
-            {show(piece.text)}
-          </button>
-        ),
-      )}
+      {draw(split(text))}
       {link && <LinkDialog url={link} onClose={() => setLink(null)} />}
     </p>
   );
