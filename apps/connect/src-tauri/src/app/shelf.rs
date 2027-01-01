@@ -16,6 +16,7 @@ use crate::{
 };
 
 /// Names of the settings in the profile.
+pub(super) const HIDE_TYPING: &str = "hide-typing";
 const SHELF: &str = "shelf";
 const SEEN: &str = "last-seen";
 
@@ -32,6 +33,8 @@ pub(crate) struct ShelfDto {
     pub(crate) drafts: BTreeMap<String, String>,
     /// Emoji that were used last, the latest first.
     pub(crate) emoji: Vec<String>,
+    /// Contacts whose safety number the user has compared.
+    pub(crate) verified: Vec<String>,
 }
 
 /// When each contact was last connected, in Unix seconds, by profile.
@@ -62,7 +65,10 @@ impl App {
 
     /// Tells a contact that the owner is writing to them.
     pub(crate) fn tell_typing(&self, contact: &str) -> Result<(), Code> {
-        self.messenger()?.tell_typing(&parse_profile(contact)?);
+        let (messenger, contact) = (self.messenger()?, parse_profile(contact)?);
+        if !self.state().hides_typing {
+            messenger.tell_typing(&contact);
+        }
         Ok(())
     }
 
@@ -133,6 +139,7 @@ mod tests {
     fn a_shelf_has_the_shape_that_the_interface_expects() {
         let shelf = json!({
             "pinned": ["a"], "muted": ["group:b"], "drafts": { "a": "text" }, "emoji": ["+"],
+            "verified": ["c"],
         });
         let read: ShelfDto = from_value(shelf.clone()).unwrap();
         assert_eq!(to_value(&read).unwrap(), shelf);

@@ -504,6 +504,48 @@ async fn a_file_arrives_once_and_can_be_saved() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn two_people_see_the_same_safety_number() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, guest_id) = introduce(&host, &guest).await;
+    // Both have it once they have connected with each other.
+    until("the second keys", async || {
+        host.app.safety_number(&guest_id).await.unwrap().is_some()
+            && guest.app.safety_number(&host_id).await.unwrap().is_some()
+    })
+    .await;
+
+    let number = host.app.safety_number(&guest_id).await.unwrap();
+    assert_eq!(number, guest.app.safety_number(&host_id).await.unwrap());
+    assert_eq!(number.unwrap().split(' ').count(), 12);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_contacts_are_told_is_kept_with_the_profile() {
+    let (relays, _server) = relay().await;
+    let phone = Computer::new("Ира", &relays).await;
+    let told = async || phone.app.settings().await.unwrap().privacy;
+    let everything = PrivacyDto {
+        read_receipts: true,
+        typing: true,
+    };
+    assert_eq!(told().await, everything);
+
+    let nothing = PrivacyDto {
+        read_receipts: false,
+        typing: false,
+    };
+    phone.app.set_privacy(nothing).await.unwrap();
+    assert_eq!(told().await, nothing);
+    phone.app.stop().await;
+    phone.app.start().await;
+    assert_eq!(told().await, nothing);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_large_file_waits_for_the_user() {
     let (relays, _server) = relay().await;
     let (host, guest) = tokio::join!(

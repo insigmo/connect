@@ -27,6 +27,7 @@ use crate::identity::{ProfileId, ProfileKey};
 
 const SEED_CONTEXT: &str = "connect 2027-01-01 ml-dsa-65 profile key";
 const PROOF_DOMAIN: &[u8] = b"connect/quantum-proof/1";
+const NUMBER_CONTEXT: &str = "connect 2027-01-01 safety number";
 
 /// Which end of a connection made a proof. It is part of what is signed, so
 /// that nobody can be answered with their own proof.
@@ -84,6 +85,33 @@ impl fmt::Debug for QuantumId {
         crate::write_hex(f, &self.0)?;
         f.write_str(")")
     }
+}
+
+/// A number that two people compare, aloud or by eye, to be sure that nobody
+/// sits between them: twelve groups of five digits. Both see the same one. It is
+/// made of both keys of both, so a quantum computer does not forge it either.
+#[must_use]
+pub fn safety_number(one: (ProfileId, QuantumId), other: (ProfileId, QuantumId)) -> String {
+    let mut both = [one, other];
+    both.sort_by_key(|&(profile, _)| profile);
+    let mut hasher = blake3::Hasher::new_derive_key(NUMBER_CONTEXT);
+    for (profile, quantum) in both {
+        hasher.update(profile.as_bytes());
+        hasher.update(quantum.as_bytes());
+    }
+    let mut bytes = [0; 60];
+    hasher.finalize_xof().fill(&mut bytes);
+    let group = |chunk: &[u8]| {
+        let number = chunk
+            .iter()
+            .fold(0_u64, |number, &byte| number << 8 | u64::from(byte));
+        format!("{:05}", number % 100_000)
+    };
+    bytes
+        .chunks_exact(5)
+        .map(group)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The secret ML-DSA key of a profile. It is wiped from memory when dropped.
@@ -206,6 +234,23 @@ mod tests {
         assert_eq!(proof.verify(profile, End::Dialer, &[8; 32]), None);
         let other = ProfileKey::from_secret_bytes(&[2; 32]).public();
         assert_eq!(proof.verify(other, End::Dialer, &BINDING), None);
+    }
+
+    /// People write it down and compare it later, so it must never change.
+    #[test]
+    fn two_people_see_one_safety_number() {
+        let one = (key().public(), QuantumId::from_bytes([3; 32]));
+        let other = ProfileKey::from_secret_bytes(&[2; 32]).public();
+        let other = (other, QuantumId::from_bytes([4; 32]));
+        let number = safety_number(one, other);
+
+        assert_eq!(number, safety_number(other, one));
+        assert_eq!(
+            number,
+            "16551 05562 60839 61230 61993 26130 68999 48868 00003 06379 72418 84082"
+        );
+        let another = (other.0, QuantumId::from_bytes([5; 32]));
+        assert_ne!(number, safety_number(one, another));
     }
 
     #[test]

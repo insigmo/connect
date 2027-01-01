@@ -54,7 +54,7 @@ export function standIn(overview: Partial<Overview>, messages: Message[] = [], c
   const known: Partial<Backend> = {
     listen: async (given) => void (handler = given),
     status: async () => ({ phase: 'ready', locked: false }),
-    settings: async () => ({ id: 'cd'.repeat(32), name: 'Ира', downloadLimit: 0, notices: 'full', version: '1', publicRelays: true }),
+    settings: async () => ({ id: 'cd'.repeat(32), name: 'Ира', downloadLimit: 0, notices: 'full', privacy: { readReceipts: true, typing: true }, version: '1', publicRelays: true }),
     network: async () => 'reachable',
     overview: async () => ({ people: [], requests: [], followed: [], groups: [], ...overview }),
     messages: async () => messages,
@@ -65,7 +65,7 @@ export function standIn(overview: Partial<Overview>, messages: Message[] = [], c
     takeOpenedTalk: async () => null,
     noticeAccess: async () => ({ allowed: true, awake: true }),
     pictureUrl: (id) => `picture:${id}`,
-    shelf: async () => ({ pinned: [], muted: [], drafts: {}, emoji: [] }),
+    shelf: async () => ({ pinned: [], muted: [], drafts: {}, emoji: [], verified: [] }),
     calls: async () => 'available',
     call: async () => null,
     callQuality: async () => ({ height: 720, delay: 126 }),

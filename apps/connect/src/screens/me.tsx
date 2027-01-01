@@ -66,6 +66,7 @@ export function MePage() {
         </div>
         <div class="row-list">
           {row('notices', 'bell', t.notices.kinds[settings.notices])}
+          {row('privacy', 'shield', t.me.privacyText)}
           {row('look', 'look', `${t.me.looks[look]}, ${t.me.themes[theme].toLocaleLowerCase(t.locale)}`)}
           {row('files', 'download', limitText(settings.downloadLimit))}
           {!store.backend.isPhone() && row('keys', 'keys', t.me.keysText)}

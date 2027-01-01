@@ -1,7 +1,7 @@
 // The pages behind the rows of the settings.
 
 import { useEffect, useState } from 'preact/hooks';
-import type { Look, NoticeAccess, Notices, Settings, Theme } from '../backend/types';
+import type { Look, NoticeAccess, Notices, Privacy, Settings, Theme } from '../backend/types';
 import { fileSize, fingerprint, plain } from '../format';
 import { t } from '../i18n';
 import { type Section, useStore, useValue } from '../store';
@@ -24,6 +24,7 @@ export function SectionPage({ section }: { section: Section }) {
         <div class="pad">
           {section === 'profile' && <Profile settings={settings} />}
           {section === 'notices' && <NoticesSection settings={settings} />}
+          {section === 'privacy' && <PrivacySection settings={settings} />}
           {section === 'look' && <Looks />}
           {section === 'files' && <Files settings={settings} />}
           {section === 'keys' && <Keys />}
@@ -107,6 +108,33 @@ function NoticesSection({ settings }: { settings: Settings }) {
         </section>
       )}
     </>
+  );
+}
+
+function PrivacySection({ settings }: { settings: Settings }) {
+  const store = useStore();
+  const { backend } = store;
+  const { privacy } = settings;
+  const set = async (next: Privacy) => {
+    if (await store.attempt(backend.setPrivacy(next))) store.set({ settings: { ...settings, privacy: next } });
+  };
+  const toggle = (key: keyof Privacy) => (
+    <label class="toggle">
+      <span>{t.privacy[key]}</span>
+      <input
+        type="checkbox"
+        checked={privacy[key]}
+        onChange={(event) => void set({ ...privacy, [key]: event.currentTarget.checked })}
+      />
+    </label>
+  );
+  return (
+    <section class="box">
+      <h2 class="vh">{t.me.sections.privacy}</h2>
+      {toggle('readReceipts')}
+      {toggle('typing')}
+      <p class="hint">{t.privacy.text}</p>
+    </section>
   );
 }
 

@@ -4,7 +4,7 @@ import type { Group, Overview, Person, Shelf } from './backend/types';
 import type { Page } from './store';
 import { groupKey } from './talk';
 
-export const emptyShelf: Shelf = { pinned: [], muted: [], drafts: {}, emoji: [] };
+export const emptyShelf: Shelf = { pinned: [], muted: [], drafts: {}, emoji: [], verified: [] };
 
 /** How many emoji are remembered. */
 const EMOJI = 24;
@@ -50,5 +50,5 @@ export const withEmoji = (list: string[], emoji: string) =>
 export function without(shelf: Shelf, talk: string): Shelf {
   const { [talk]: _, ...drafts } = shelf.drafts;
   const others = (list: string[]) => list.filter((other) => other !== talk);
-  return { ...shelf, pinned: others(shelf.pinned), muted: others(shelf.muted), drafts };
+  return { ...shelf, pinned: others(shelf.pinned), muted: others(shelf.muted), drafts, verified: others(shelf.verified) };
 }

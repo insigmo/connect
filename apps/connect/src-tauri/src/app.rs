@@ -29,8 +29,8 @@ use crate::{
     dto::{
         AppEvent, CallDevicesDto, CallDto, CallQualityDto, CallsDto, DeviceKindDto, DraftDto,
         FoundDto, InviteDto, InviteKindDto, MessageDto, NetworkState, Overview, PageStartDto,
-        PickedFile, ReadInviteDto, ReferenceDto, SettingsDto, Status, hex, now, parse_call,
-        parse_hash, parse_message, parse_profile,
+        PickedFile, PrivacyDto, ReadInviteDto, ReferenceDto, SettingsDto, Status, hex, now,
+        parse_call, parse_hash, parse_message, parse_profile,
     },
     error::{Code, Failure},
     files::{self, Paths},
@@ -76,6 +76,9 @@ struct State {
     backup: backup::Pending,
     /// A profile on its way to this device.
     receiving: Option<moving::Receiving>,
+    /// Contacts are not told that the owner is writing. Kept here, because it
+    /// is asked at every key.
+    hides_typing: bool,
 }
 
 /// The app without its window.
@@ -121,6 +124,7 @@ impl App {
             served: Weak::new(),
             backup: backup::Pending::default(),
             receiving: None,
+            hides_typing: false,
         };
         Arc::new(Self {
             options,
@@ -221,6 +225,11 @@ impl App {
         let (messenger, events) = Messenger::start(config).await?;
         let locked = messenger.is_locked();
         self.recall_last_seen(&messenger).await;
+        // A failure of the storage is reported where it matters.
+        let hides = messenger
+            .read(|store| store.setting(shelf::HIDE_TYPING))
+            .await;
+        self.state().hides_typing = hides.ok().flatten().is_some_and(|value| value == [1]);
         if let Some(devices) = &self.devices {
             devices.attach(&messenger);
         }
@@ -833,6 +842,7 @@ impl App {
             name: String::from_utf8(name.unwrap_or_default()).unwrap_or_default(),
             download_limit,
             notices,
+            privacy: self.privacy().await?,
             version: env!("CARGO_PKG_VERSION"),
             public_relays: self.options.relays == Relays::PublicForDevelopment,
         })
@@ -850,6 +860,32 @@ impl App {
 
     pub(crate) async fn set_download_limit(&self, bytes: u64) -> Result<(), Code> {
         Ok(self.messenger()?.set_incoming_file_limit(bytes).await?)
+    }
+
+    pub(crate) async fn privacy(&self) -> Result<PrivacyDto, Code> {
+        let read_receipts = self.messenger()?.read(Store::read_receipts).await?;
+        Ok(PrivacyDto {
+            read_receipts,
+            typing: !self.state().hides_typing,
+        })
+    }
+
+    /// The number to compare with a contact, once there is one.
+    pub(crate) async fn safety_number(&self, contact: &str) -> Result<Option<String>, Code> {
+        Ok(self
+            .messenger()?
+            .safety_number(parse_profile(contact)?)
+            .await?)
+    }
+
+    /// What contacts are told about the owner besides the messages.
+    pub(crate) async fn set_privacy(&self, privacy: PrivacyDto) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        messenger.set_read_receipts(privacy.read_receipts).await?;
+        let hides = vec![u8::from(!privacy.typing)];
+        messenger.save_setting(shelf::HIDE_TYPING, hides).await?;
+        self.state().hides_typing = !privacy.typing;
+        Ok(())
     }
 }
 

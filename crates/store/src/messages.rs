@@ -14,6 +14,7 @@ use crate::{
     files::{initial_state, size_from_db, size_to_db},
     outbox::{self, enqueue},
     search,
+    settings::read_receipts,
 };
 
 /// Most messages returned at once.
@@ -368,7 +369,7 @@ impl Store {
              WHERE contact = ?1 AND outgoing = 0 AND status < 2 AND position <= ?2",
             params![contact_id, through.0],
         )?;
-        if state == ContactState::Approved {
+        if state == ContactState::Approved && read_receipts(&tx)? {
             for part in unread.chunks(MAX_READ_MESSAGES) {
                 let change = Change::Read {
                     messages: part.to_vec(),

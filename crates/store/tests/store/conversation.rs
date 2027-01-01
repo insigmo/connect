@@ -307,6 +307,25 @@ fn status_goes_from_waiting_to_delivered_to_read() {
 }
 
 #[test]
+fn what_is_read_is_not_told_if_the_owner_does_not_want_it() {
+    let (mut alice, mut bob) = alice_and_bob();
+    let target = alice.say(profile(2), 1, "hello");
+    deliver(&mut alice, &mut bob);
+    assert!(bob.store.read_receipts().unwrap());
+    bob.store.set_read_receipts(false).unwrap();
+
+    let position = bob.conversation(profile(1))[0].position;
+    assert_eq!(bob.store.mark_read(&profile(1), position, NOW).unwrap(), 1);
+
+    // Read here, and nothing is said about it.
+    assert_eq!(bob.store.unread_count(&profile(1)).unwrap(), 0);
+    assert!(bob.queue(profile(1)).is_empty());
+    let message = alice.store.message(&profile(2), target).unwrap().unwrap();
+    assert_eq!(message.status, MessageStatus::Delivered);
+    assert!(!bob.reopen().store.read_receipts().unwrap());
+}
+
+#[test]
 fn a_lost_confirmation_does_not_undo_the_read_state() {
     let (mut alice, mut bob) = alice_and_bob();
     alice.say(profile(2), 1, "hello");

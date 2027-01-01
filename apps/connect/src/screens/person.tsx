@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
 import { fingerprint, nowSeconds, plain, presence } from '../format';
+import { canScan, isRefusal } from '../scan';
 import { t } from '../i18n';
 import { useStore, useValue } from '../store';
-import { Confirm, Face, Icon, PageHead } from '../ui';
+import { Confirm, Face, Icon, PageHead, QrPicture } from '../ui';
+import { Scanner } from './add';
 import { NAME_LENGTH } from './start';
 
 /** A name with a button to save it. */
@@ -35,6 +37,85 @@ export function NameField({ label, name, onSave }: { label: string; name: string
         </button>
       )}
     </form>
+  );
+}
+
+/** In a code for the camera, so that an invite is not taken for a safety number. */
+const SAFETY_CODE = 'connect-safety:';
+
+/**
+ * How to make sure that this is the right person. Once they have proven their second key, by the
+ * safety number of both, before that by the fingerprint of their profile.
+ */
+function Keys({ contact, quantumSafe }: { contact: string; quantumSafe: boolean }) {
+  const store = useStore();
+  const { backend } = store;
+  const [number, setNumber] = useState<string | null>(null);
+  const [shown, setShown] = useState<'nothing' | 'code' | 'camera'>('nothing');
+  const [problem, setProblem] = useState('');
+  const isVerified = useValue((state) => state.shelf.verified.includes(contact));
+  useEffect(() => {
+    void backend.safetyNumber(contact).then(setNumber, () => {});
+  }, [contact, quantumSafe]);
+
+  if (number === null) {
+    return (
+      <section class="box">
+        <h2>{t.person.fingerprint}</h2>
+        <p class="print">{fingerprint(contact)}</p>
+        <p class="hint">{t.person.fingerprintText}</p>
+        <p class="hint">{t.safety.unknown}</p>
+      </section>
+    );
+  }
+  const compare = (found: string) => {
+    setShown('nothing');
+    if (found !== SAFETY_CODE + number) return setProblem(t.safety.different);
+    setProblem('');
+    if (!isVerified) store.toggleVerified(contact);
+  };
+  return (
+    <section class="box">
+      <h2>{t.safety.title}</h2>
+      <ol class="safety" aria-label={t.safety.title}>
+        {number.split(' ').map((group, index) => (
+          <li key={index}>{group}</li>
+        ))}
+      </ol>
+      <p class="hint">{t.safety.text}</p>
+      {isVerified && (
+        <p class="meta on" role="status">
+          {t.safety.verified}
+        </p>
+      )}
+      <p class="error" role="alert">
+        {problem}
+      </p>
+      {shown === 'code' && <QrPicture text={SAFETY_CODE + number} label={t.safety.code} />}
+      {shown === 'camera' && (
+        <Scanner
+          onFound={compare}
+          onFailed={(failure) => {
+            setShown('nothing');
+            setProblem(isRefusal(failure) ? t.add.scanRefused : t.add.scanFailed);
+          }}
+          onCancel={() => setShown('nothing')}
+        />
+      )}
+      <button type="button" class="big quiet" onClick={() => setShown(shown === 'code' ? 'nothing' : 'code')}>
+        <Icon name="qr" />
+        {shown === 'code' ? t.safety.hideCode : t.safety.showCode}
+      </button>
+      {canScan() && shown !== 'camera' && (
+        <button type="button" class="big quiet" onClick={() => setShown('camera')}>
+          <Icon name="camera" />
+          {t.safety.scan}
+        </button>
+      )}
+      <button type="button" class={isVerified ? 'big quiet' : 'big go'} onClick={() => store.toggleVerified(contact)}>
+        {isVerified ? t.safety.unmark : t.safety.mark}
+      </button>
+    </section>
   );
 }
 
@@ -88,12 +169,7 @@ export function PersonPage({ contact }: { contact: string }) {
             </button>
           </div>
           <NameField label={t.person.name} name={person.name} onSave={rename} />
-          <section class="box">
-            <h2>{t.person.fingerprint}</h2>
-            <p class="print">{fingerprint(contact)}</p>
-            <p class="hint">{t.person.fingerprintText}</p>
-            <p class="hint">{person.quantumSafe ? t.person.quantumSafe : t.person.quantumUnknown}</p>
-          </section>
+          <Keys contact={contact} quantumSafe={person.quantumSafe} />
           {person.blocked ? (
             <button type="button" class="big quiet" onClick={() => void store.attempt(backend.unblockContact(contact))}>
               {t.person.unblock}

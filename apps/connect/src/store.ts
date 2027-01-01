@@ -44,7 +44,7 @@ export type Page =
   | { kind: 'settings'; section: Section }
   | { kind: 'move' };
 
-export type Section = 'profile' | 'notices' | 'look' | 'files' | 'keys' | 'blocked' | 'backup' | 'about';
+export type Section = 'profile' | 'notices' | 'privacy' | 'look' | 'files' | 'keys' | 'blocked' | 'backup' | 'about';
 
 /** What the user has begun to write to somebody. */
 export interface Composition {
@@ -534,6 +534,12 @@ export class Store {
 
   toggleMuted(talk: string) {
     this.set({ shelf: { ...this.state.shelf, muted: toggle(this.state.shelf.muted, talk) } });
+    this.#shelfChanged();
+  }
+
+  /** Marks that the safety number of a contact was compared, or takes the mark back. */
+  toggleVerified(contact: string) {
+    this.set({ shelf: { ...this.state.shelf, verified: toggle(this.state.shelf.verified, contact) } });
     this.#shelfChanged();
   }
 

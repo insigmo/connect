@@ -927,6 +927,16 @@ pub(crate) struct ReadInviteDto {
     pub(crate) known_as: Option<String>,
 }
 
+/// What contacts are told about the owner besides the messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PrivacyDto {
+    /// Which of their messages were read.
+    pub(crate) read_receipts: bool,
+    /// That the owner is writing.
+    pub(crate) typing: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SettingsDto {
@@ -934,6 +944,7 @@ pub(crate) struct SettingsDto {
     pub(crate) name: String,
     pub(crate) download_limit: u64,
     pub(crate) notices: NoticesDto,
+    pub(crate) privacy: PrivacyDto,
     pub(crate) version: &'static str,
     pub(crate) public_relays: bool,
 }

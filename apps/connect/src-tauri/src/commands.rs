@@ -27,7 +27,7 @@ use crate::{
     dto::{
         CallDevicesDto, CallDto, CallQualityDto, CallsDto, DeviceKindDto, DraftDto, FoundDto,
         InviteDto, InviteKindDto, MessageDto, NetworkState, Overview, PageStartDto, PickedFile,
-        ReadInviteDto, ReferenceDto, SavedDto, SettingsDto, Status,
+        PrivacyDto, ReadInviteDto, ReferenceDto, SavedDto, SettingsDto, Status,
     },
     error::{Code, Failure},
     files::safe_name,
@@ -88,6 +88,8 @@ macro_rules! handler {
             crate::commands::settings,
             crate::commands::set_name,
             crate::commands::set_download_limit,
+            crate::commands::set_privacy,
+            crate::commands::safety_number,
             crate::commands::set_theme,
             crate::commands::notice::set_notices,
             crate::commands::notice::take_opened_talk,
@@ -553,6 +555,16 @@ pub(crate) async fn set_name(app: Shared<'_>, name: String) -> Result<(), Code> 
 #[tauri::command]
 pub(crate) async fn set_download_limit(app: Shared<'_>, bytes: u64) -> Result<(), Code> {
     app.set_download_limit(bytes).await
+}
+
+#[tauri::command]
+pub(crate) async fn safety_number(app: Shared<'_>, id: String) -> Result<Option<String>, Code> {
+    app.safety_number(&id).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_privacy(app: Shared<'_>, privacy: PrivacyDto) -> Result<(), Code> {
+    app.set_privacy(privacy).await
 }
 
 /// What calls can do on this device.

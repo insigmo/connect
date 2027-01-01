@@ -358,10 +358,17 @@ export interface ReadInvite {
   knownAs: string | null;
 }
 
+/** What contacts are told about the user besides the messages. */
+export interface Privacy {
+  readReceipts: boolean;
+  typing: boolean;
+}
+
 export interface Settings {
   id: string;
   name: string;
   downloadLimit: number;
+  privacy: Privacy;
   notices: Notices;
   version: string;
   publicRelays: boolean;
@@ -474,6 +481,8 @@ export interface Shelf {
   drafts: Record<string, string>;
   /** Emoji that were used last, the latest first. */
   emoji: string[];
+  /** Contacts whose safety number the user has compared. */
+  verified: string[];
 }
 
 /** How much a notice tells to whoever sees the screen. */
@@ -651,6 +660,9 @@ export interface Backend {
   settings(): Promise<Settings>;
   setName(name: string): Promise<void>;
   setDownloadLimit(bytes: number): Promise<void>;
+  setPrivacy(privacy: Privacy): Promise<void>;
+  /** The number to compare with a contact. Null until they have proven their second key. */
+  safetyNumber(id: string): Promise<string | null>;
   /** `chat` says that the heading of a conversation is below the clock of a phone. */
   setTheme(theme: Theme, look: Look, chat: boolean): Promise<void>;
   setNotices(notices: Notices): Promise<void>;

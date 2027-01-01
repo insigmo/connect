@@ -137,7 +137,7 @@ const person = (personId: string, name: string, more: Partial<Person> = {}): Per
 
 let people: Person[] = [
   person(TIMUR, 'Тимур', { online: true, unread: 1 }),
-  person(MARINA, 'Марина', { seenAt: today(18, 42) }),
+  person(MARINA, 'Марина', { seenAt: today(18, 42), quantumSafe: true }),
   person(GRANDPA, 'Дедушка', { online: true, unread: 3 }),
   person(LENA, 'Елена Константиновна Преображенская-Заболоцкая', { addedAt: now - 60 }),
   person(BLOCKED, 'Незнакомец', { blocked: true }),
@@ -250,6 +250,7 @@ let shelf: Shelf = {
   muted: isArranged ? [GRANDPA] : [],
   drafts: isArranged ? { [MARINA]: 'Захвати ещё' } : {},
   emoji: ['👍', '😂', '❤️'],
+  verified: [],
 };
 // Scene `unread` has more new messages than fit into the window.
 if (scene === 'unread') people[0]!.unread = 24;
@@ -258,7 +259,7 @@ if (isArranged) setInterval(() => listener({ type: 'typing', contact: TIMUR }), 
 const settings: Settings = {
   id: id('7'),
   name: 'Ира',
-  downloadLimit: 100 * 1024 * 1024, notices: 'full',
+  downloadLimit: 100 * 1024 * 1024, notices: 'full', privacy: { readReceipts: true, typing: true },
   version: '0.1.0',
   publicRelays: true,
 };
@@ -815,6 +816,13 @@ export const backend: Backend = {
   async setName(name) {
     if (!name.trim()) throw new BackendError('invalidName');
     settings.name = name;
+  },
+  async safetyNumber(id) {
+    const known = people.find((entry) => entry.id === id);
+    return known?.quantumSafe ? '30417 22985 61304 88210 04795 51267 93021 47768 10593 66402 29871 75130' : null;
+  },
+  async setPrivacy(privacy) {
+    settings.privacy = privacy;
   },
   async setDownloadLimit(bytes) {
     settings.downloadLimit = bytes;

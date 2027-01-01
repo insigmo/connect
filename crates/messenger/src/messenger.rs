@@ -14,6 +14,7 @@ use connect_core::{
         DeviceRecord, InviteAddress, InviteAddressProof, ProfileId, ProfileKey, RecordDecision,
     },
     invite::{Invite, InviteKind, InviteSecret},
+    quantum::safety_number,
 };
 use connect_net::{DeviceKey, Endpoint, InviteEndpoint, InviteKey, PathInfo, RelayState, Relays};
 use connect_store::{
@@ -618,8 +619,33 @@ impl Messenger {
         .await
     }
 
+    /// The number to compare with a contact, see
+    /// [`safety_number`](connect_core::quantum::safety_number). Nothing until
+    /// the contact has proven their second key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] if the database cannot be read.
+    pub async fn safety_number(&self, contact: ProfileId) -> Result<Option<String>, Error> {
+        let known = self.read(move |store| store.contact(&contact)).await?;
+        let Some(theirs) = known.and_then(|known| known.quantum) else {
+            return Ok(None);
+        };
+        let own = (self.profile(), self.context.profile.quantum().id());
+        Ok(Some(safety_number(own, (contact, theirs))))
+    }
+
+    /// Sets whether contacts are told what the owner has read.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::set_read_receipts`] or another [`Error`].
+    pub async fn set_read_receipts(&self, send: bool) -> Result<(), Error> {
+        self.write(move |store| store.set_read_receipts(send)).await
+    }
+
     /// Marks the contact's messages up to and including `through` as read and
-    /// tells the contact.
+    /// tells the contact, unless [read receipts](Store::read_receipts) are off.
     ///
     /// # Errors
     ///
