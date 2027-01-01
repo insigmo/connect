@@ -4,6 +4,7 @@
 //! as the messenger says, and remembers which devices the user has chosen.
 
 mod attempt;
+mod dictation;
 mod echo;
 mod engine;
 mod hardware;
@@ -19,7 +20,11 @@ use connect_windows::{Codec, DeviceError, VideoWindow, codecs};
 use tokio::runtime::Handle;
 
 use super::{Devices, best_step};
-use crate::dto::{CallDeviceDto, CallDevicesDto, DeviceKindDto, DeviceNameDto, DeviceProblemDto};
+use crate::{
+    dto::{CallDeviceDto, CallDevicesDto, DeviceKindDto, DeviceNameDto, DeviceProblemDto},
+    voice::microphone::Open,
+};
+use dictation::Dictation;
 use engine::{Choice, Engine, Plan, Problems};
 use hardware::{Area, Hardware, Kind};
 
@@ -270,6 +275,14 @@ impl Devices for ComputerDevices {
                 }
             });
         }
+    }
+
+    fn microphone(&self) -> Option<Open> {
+        let (hardware, choice) = (self.hardware.clone(), self.choice.clone());
+        Some(Arc::new(move || {
+            let wanted = lock(&choice).microphone.clone();
+            Ok(Box::new(Dictation::open(hardware.clone(), wanted)?))
+        }))
     }
 }
 

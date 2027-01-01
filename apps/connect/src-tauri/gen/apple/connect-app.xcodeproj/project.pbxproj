@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0A51C7E2B94D4F6E8A3B1C01 /* AVFAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0A51C7E2B94D4F6E8A3B1C02 /* AVFAudio.framework */; };
+		0A51C7E2B94D4F6E8A3B1C03 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0A51C7E2B94D4F6E8A3B1C04 /* AudioToolbox.framework */; };
 		5DB83F5FCA52FC999C995B17 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3105B83E7AB2879489ED154D /* WebKit.framework */; };
 		62505FBB2AA5B9D070FE7275 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = E00963C1D5D2555AEF1A127F /* main.mm */; };
 		81BC3CB6E03023CDDAB3ACDB /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2F9F3512FDC5E7AD23488E1F /* Security.framework */; };
@@ -17,6 +19,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0A51C7E2B94D4F6E8A3B1C02 /* AVFAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFAudio.framework; path = System/Library/Frameworks/AVFAudio.framework; sourceTree = SDKROOT; };
+		0A51C7E2B94D4F6E8A3B1C04 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		1EF767E8AC193CB9A0A95411 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		273C6A8FF284A9ECD3A1D4DA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		2F9F3512FDC5E7AD23488E1F /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
@@ -32,6 +36,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0A51C7E2B94D4F6E8A3B1C01 /* AVFAudio.framework in Frameworks */,
+				0A51C7E2B94D4F6E8A3B1C03 /* AudioToolbox.framework in Frameworks */,
 				AA561B00ED0CC8DCEDE740D7 /* Foundation.framework in Frameworks */,
 				81BC3CB6E03023CDDAB3ACDB /* Security.framework in Frameworks */,
 				F5EDBA79560151C1D6E7E3CC /* SystemConfiguration.framework in Frameworks */,
@@ -80,6 +86,8 @@
 		CDE888439EFB2FEBEE4E120D /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				0A51C7E2B94D4F6E8A3B1C02 /* AVFAudio.framework */,
+				0A51C7E2B94D4F6E8A3B1C04 /* AudioToolbox.framework */,
 				1EF767E8AC193CB9A0A95411 /* Foundation.framework */,
 				2F9F3512FDC5E7AD23488E1F /* Security.framework */,
 				4975CF6498F40B37AABE1E55 /* SystemConfiguration.framework */,

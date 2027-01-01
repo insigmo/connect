@@ -41,6 +41,16 @@ const rowMenu = async (page) => {
   await row.getByRole('button', { name: 'Действия с сообщением' }).click();
 };
 
+const record = (name) => page => page.getByRole('button', { name }).click();
+/** Begins a voice message as a finger does, which then stays on the button. */
+const hold = async (page) => {
+  const { x, y, width, height } = await page.getByRole('button', { name: 'Записать голосовое сообщение' }).boundingBox();
+  const touchPoints = [{ x: x + width / 2, y: y + height / 2 }];
+  const session = await page.context().newCDPSession(page);
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
+  await page.locator('.record.held').waitFor();
+};
+
 /** Name, scene, the way to the screen, and the only size if phones do not have it. */
 const screens = [
   ['start', 'new', async (page) => page.getByRole('textbox').fill('Ира')],
@@ -110,6 +120,29 @@ const screens = [
   ['chat-album', 'people', async (page) => {
     await open('Марина')(page);
     await page.locator('.album').scrollIntoViewIfNeeded();
+  }],
+  ['chat-voice', 'people', async (page) => {
+    await open('Дедушка')(page);
+    await page.getByRole('button', { name: 'Слушать' }).nth(1).click();
+    await page.getByRole('slider', { name: 'Место в сообщении' }).nth(1).click();
+    await page.getByRole('button', { name: 'Пауза' }).click();
+  }],
+  ['chat-recording', 'people', async (page) => {
+    await open('Дедушка')(page);
+    await record('Записать голосовое сообщение')(page);
+    await page.locator('.recording time', { hasText: '0:02' }).waitFor();
+  }],
+  ['chat-recording-held', 'people', async (page) => {
+    await open('Дедушка')(page);
+    await hold(page);
+    await page.locator('.recording time', { hasText: '0:01' }).waitFor();
+  }, 'phone'],
+  ['chat-recording-kept', 'people', async (page) => {
+    await open('Дедушка')(page);
+    await record('Записать голосовое сообщение')(page);
+    await page.locator('.recording time', { hasText: '0:01' }).waitFor();
+    await page.evaluate(() => window.connectFake.emit({ type: 'recordingEnded' }));
+    await page.locator('.picked .voice').waitFor();
   }],
   ['shelf', 'shelf', (page) => page.locator('.card .typing').waitFor()],
   ['chat-remove', 'people', async (page) => {
@@ -256,7 +289,7 @@ const chosen = Object.keys(devices).filter((device) => !process.argv[3] || devic
 const jobs = chosen.flatMap((device) =>
   variants[device].flatMap(([look, colorScheme]) =>
     screens
-      .filter(([, , , only]) => !only || only === device)
+      .filter(([, , , only]) => !only || only === device || (only === 'phone' && device !== 'wide'))
       .map((screen) => ({ device, variant: { look, colorScheme }, screen })),
   ),
 );

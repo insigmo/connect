@@ -2,6 +2,7 @@
 // `Texts` and a line in ./index.ts.
 
 import type { ErrorCode, FailureCode, Notice } from '../backend/types';
+import { isVoice } from '../voice';
 
 const plural = new Intl.PluralRules('ru');
 const count = (n: number, one: string, few: string, many: string) => {
@@ -74,6 +75,10 @@ const errors: Partial<Record<ErrorCode, string>> = {
   noCalls: 'На этом устройстве звонки пока не работают.',
   inCall: 'Сначала завершите разговор, который идёт сейчас.',
   unknownCall: 'Этот звонок уже закончился.',
+  noMicrophone: 'Микрофон не найден. Подключите его и попробуйте снова.',
+  microphoneBusy: 'Микрофон занят другой программой. Закройте её и попробуйте снова.',
+  microphoneDenied: 'Приложению не разрешён микрофон. Разрешите его в настройках устройства.',
+  microphoneAllowed: 'Теперь можно записывать: удерживайте кнопку с микрофоном.',
   noPhrase: 'Сначала создайте фразу восстановления.',
   wordCount: 'Во фразе должно быть 12 слов.',
   wrongWords: 'Слова не сходятся с фразой. Проверьте их и порядок.',
@@ -97,6 +102,10 @@ const errors: Partial<Record<ErrorCode, string>> = {
   notAllowed: 'Ваша роль в группе этого не позволяет.',
   moveCodeTooNew: 'На новом устройстве более новая версия приложения. Обновите приложение здесь.',
 };
+
+const voiceTitle = 'Голосовое сообщение';
+/** A file where there is only room for one line. */
+const file = (name: string) => (isVoice(name) ? voiceTitle : `Файл: ${name}`);
 
 /** 252 becomes «4 мин 12 с». */
 const duration = (seconds: number) => {
@@ -165,7 +174,7 @@ export const ru = {
     you: 'Вы: ',
     noMessages: 'Сообщений пока нет',
     deleted: 'Сообщение удалено',
-    file: (name: string) => `Файл: ${name}`,
+    file,
     unread: (n: number) => count(n, 'новое сообщение', 'новых сообщения', 'новых сообщений'),
     typing: 'печатает…',
     seenToday: (time: string) => `был(а) в сети в ${time}`,
@@ -371,6 +380,24 @@ export const ru = {
     next: 'Следующая картинка',
     enlarge: 'Настоящий размер',
     whole: 'Показать целиком',
+  },
+
+  voice: {
+    title: voiceTitle,
+    record: 'Записать голосовое сообщение',
+    recording: 'Идёт запись',
+    opening: 'Включаем микрофон…',
+    hold: 'Удерживайте кнопку, пока говорите.',
+    slide: 'Отмена',
+    cancel: 'Отменить',
+    play: 'Слушать',
+    pause: 'Пауза',
+    position: 'Место в сообщении',
+    place: (at: string, all: string) => `${at} / ${all}`,
+    speed: (speed: number) => `Скорость ${speed.toLocaleString('ru')}x`,
+    times: (speed: number) => `${speed.toLocaleString('ru')}x`,
+    save: 'Сохранить как файл',
+    remove: 'Убрать голосовое сообщение',
   },
 
   forward: {
@@ -631,11 +658,11 @@ export const ru = {
     allow: 'Открыть настройки телефона',
     asleep: 'Чтобы сберечь заряд, телефон может усыпить приложение. Тогда новое придёт с опозданием.',
     keepAwake: 'Не усыплять приложение',
-    show: ({ request, group, title, author, text, file, missedCall, unread }: Notice) => {
+    show: ({ request, group, title, author, text, file: name, missedCall, unread }: Notice) => {
       const many = count(unread, 'новое сообщение', 'новых сообщения', 'новых сообщений');
       if (request) return { title: title ?? (group ? 'Приглашение в группу' : 'Новый запрос'), text: group ? 'Вас приглашают в группу' : 'Хочет добавить вас' };
       if (title === null) return { title: 'Новое сообщение', text: many };
-      const said = missedCall ? 'Пропущенный звонок' : text || (file ? `Файл: ${file}` : many);
+      const said = missedCall ? 'Пропущенный звонок' : text || (name ? file(name) : many);
       return { title, text: author ? `${author}: ${said}` : said };
     },
   },

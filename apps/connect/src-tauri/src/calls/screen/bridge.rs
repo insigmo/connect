@@ -62,7 +62,7 @@ unsafe fn memory<'b>(env: &Env, buffer: &'b mut JByteBuffer) -> Result<&'b mut [
 /// # Safety
 ///
 /// See [`memory`].
-unsafe fn samples<'b>(env: &Env, buffer: &'b mut JByteBuffer) -> Result<&'b mut [i16]> {
+pub(crate) unsafe fn samples<'b>(env: &Env, buffer: &'b mut JByteBuffer) -> Result<&'b mut [i16]> {
     // SAFETY: as demanded from the caller.
     let bytes = unsafe { memory(env, buffer)? };
     // SAFETY: every pattern of bits is a valid number.

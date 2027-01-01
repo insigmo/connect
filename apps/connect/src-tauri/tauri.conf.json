@@ -19,6 +19,7 @@
         "style-src": "'self'",
         "img-src": "'self' picture: http://picture.localhost",
         "connect-src": "ipc: http://ipc.localhost",
+        "media-src": "blob:",
         "base-uri": "'none'",
         "form-action": "'none'",
         "frame-ancestors": "'none'",

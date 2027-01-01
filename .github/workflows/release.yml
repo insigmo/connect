@@ -152,7 +152,7 @@ jobs:
 
           - Windows warns at the start: \"More info\", then \"Run anyway\".
           - macOS refuses the first start: allow it in System Settings, \"Privacy & Security\".
-          - Calls work on Android and Windows only."
+          - Calls and the recording of voice messages work on Android and Windows only."
           if [ "$KEPT_KEY" != true ]; then
             notes+="
           - The APK is signed with a one-time key. It does not install over another build, and removing the app deletes its profile."

@@ -4,6 +4,7 @@ import { listTime, nowSeconds, plain } from '../format';
 import { errorText, t } from '../i18n';
 import { useStore } from '../store';
 import { Face, PageHead } from '../ui';
+import { isVoice } from '../voice';
 
 const PAUSE_MS = 200;
 /** The Rust side returns at most this many at once. */
@@ -86,7 +87,7 @@ export function Messages({ search: { found, hasMore, more }, query, isFromList =
                 </strong>
                 <span class="last">
                   {entry.message.mine && t.people.you}
-                  {excerpt([entry.message.text, ...entry.message.files.map((file) => file.name)].join(' '), query)}
+                  {excerpt([entry.message.text, ...entry.message.files.map(({ name }) => (isVoice(name) ? t.voice.title : name))].join(' '), query)}
                 </span>
               </span>
             </button>

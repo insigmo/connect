@@ -12,8 +12,10 @@ import { toggle } from '../shelf';
 import { useStore, useValue } from '../store';
 import type { Talk } from '../talk';
 import { IconButton, Unread } from '../ui';
+import { isVoice, type Sound } from '../voice';
 import { CallRow } from './call';
 import { Composer } from './composer';
+import { soundOf } from './file';
 import { FindBar } from './find';
 import { canForward, ForwardDialog } from './forward';
 import { answer, edit, keyOf, MessageMenu, MessageRow, RemoveDialog, transcript } from './message';
@@ -231,6 +233,33 @@ export function Thread(props: ThreadProps) {
     return () => removeEventListener('focus', markRead);
   }, [loaded, isAtEnd, unread, canRead, isVisible]);
 
+  /** The voice messages of a conversation, each with its place among all messages. */
+  const sounds = useMemo(
+    () =>
+      (loaded?.messages ?? []).flatMap((message, index) => {
+        const voices = message.files.filter((file) => file.state === 'present' && isVoice(file.name));
+        return message.deleted || message.hidden ? [] : voices.map((file) => ({ index, sound: soundOf(message, file) }));
+      }),
+    [loaded],
+  );
+  useEffect(() => {
+    // Those that follow one another are heard one after the other.
+    store.player.next = (key: string): Sound | null => {
+      const at = sounds.findIndex(({ sound }) => sound.key === key);
+      const [now, next] = [sounds[at], sounds[at + 1]];
+      return now && next && next.index - now.index <= 1 ? next.sound : null;
+    };
+    const gone = (loaded?.messages ?? []).filter((message) => message.deleted || message.hidden);
+    if (gone.some((message) => store.state.playing?.key.startsWith(`${keyOf(message)}:`))) store.player.stop();
+  }, [sounds]);
+  useEffect(
+    () => () => {
+      store.player.next = () => null;
+      store.player.stop();
+    },
+    [],
+  );
+
   const messages = loaded?.messages ?? [];
   const isUsable = (message: Message) => !message.deleted && !message.hidden && !message.call;
   const byKey = (key: string) => messages.find((message) => keyOf(message) === key && isUsable(message));
@@ -267,7 +296,7 @@ export function Thread(props: ThreadProps) {
   /** Two clicks next to a text answer the message. On the text they select a word. */
   const doubleClick = (event: MouseEvent) => {
     const target = event.target as Element;
-    if (props.stopped || chosen || !hasKeyboard() || target.closest('.text, button, .file')) return;
+    if (props.stopped || chosen || !hasKeyboard() || target.closest('.text, button, .file, .voice')) return;
     const rows = [...list.current!.querySelectorAll<HTMLElement>('.row[data-key]')];
     const row = rows.find((entry) => {
       const { top, bottom } = entry.getBoundingClientRect();

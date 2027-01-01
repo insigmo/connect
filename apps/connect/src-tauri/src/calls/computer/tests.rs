@@ -23,6 +23,7 @@ use super::{
     made_up::{MadeUp, Room, Voice, lock as state},
     *,
 };
+use crate::voice::microphone::Problem;
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -168,6 +169,46 @@ impl Two {
             connections,
         }
     }
+}
+
+/// The microphone that the user has chosen for calls also serves voice messages.
+#[test]
+fn a_voice_message_uses_the_chosen_microphone() {
+    let hardware = Arc::new(MadeUp::new(360, 30, |_| Box::new(Watcher(Eyes::default()))));
+    let devices = ComputerDevices::with(hardware.clone(), Area::default(), |_| {});
+    lock(&devices.choice).microphone = Some("Microphone 2".into());
+    let open = devices.microphone().unwrap();
+    let mut samples = [0; hardware::SAMPLES];
+    {
+        let mut microphone = open().unwrap();
+        for _ in 0..10 {
+            microphone.read(&mut samples).unwrap();
+        }
+        assert!(made_up::power(&samples) > 1_000_000.0);
+        assert_eq!(state(&hardware.state).in_use, [Kind::Microphone]);
+        // Windows prefers another one now, and the recording goes on.
+        state(&hardware.state).broken = vec![(Kind::Microphone, DeviceError::Changed)];
+        let healing = hardware.clone();
+        let heal = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            state(&healing.state).broken.clear();
+        });
+        assert_eq!(microphone.read(&mut samples), Ok(()));
+        heal.join().unwrap();
+        assert_eq!(state(&hardware.state).in_use, [Kind::Microphone]);
+    }
+    assert!(state(&hardware.state).in_use.is_empty());
+
+    // The chosen one is not plugged in, so the one of Windows has to do.
+    let missing = (Kind::Microphone, DeviceError::Missing);
+    state(&hardware.state).broken = vec![missing];
+    assert_eq!(open().err(), Some(Problem::Missing));
+    let opened = state(&hardware.state).opened.clone();
+    let last = [Some("Microphone 2".to_owned()), None].map(|id| (Kind::Microphone, id));
+    assert_eq!(opened[opened.len() - 2..], last);
+
+    state(&hardware.state).broken = vec![(Kind::Microphone, DeviceError::Denied)];
+    assert_eq!(open().err(), Some(Problem::Denied));
 }
 
 async fn until(what: &str, mut is_so: impl FnMut() -> bool) {

@@ -8,7 +8,8 @@ import { Menu, MenuItem, type Point, pointOf } from '../menu';
 import { emptyComposition, type Store, useStore } from '../store';
 import { authorName, type Talk } from '../talk';
 import { Confirm, DeliveryMark, Dialog, Face, Icon, IconButton, Name } from '../ui';
-import { Files, isPicture } from './file';
+import { isVoice } from '../voice';
+import { Files, isPicture, useSaveFile } from './file';
 import { canForward } from './forward';
 
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -293,6 +294,9 @@ export function MessageMenu(props: MessageMenuProps) {
   const store = useStore();
   const isLocked = store.state.status.phase === 'ready' && store.state.status.locked;
   const own = message.reactions.find((entry) => entry.mine)?.reaction;
+  const save = useSaveFile();
+  // Other files have a button of their own.
+  const voice = message.files.find((file) => file.state === 'present' && isVoice(file.name));
   const then = (run: () => void) => () => {
     onClose();
     run();
@@ -328,6 +332,11 @@ export function MessageMenu(props: MessageMenuProps) {
         {message.text && (
           <MenuItem icon="copy" onClick={then(() => void store.copy(message.text))}>
             {t.chat.copyText}
+          </MenuItem>
+        )}
+        {voice && (
+          <MenuItem icon="download" onClick={then(() => void save(voice))}>
+            {t.voice.save}
           </MenuItem>
         )}
         {canForward(message) && !isLocked && (

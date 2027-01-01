@@ -22,12 +22,17 @@ use std::sync::Arc;
 use connect_messenger::{CallState, CallSupport, Messenger, call::Call};
 use tauri::AppHandle;
 
-use crate::dto::{CallDevicesDto, DeviceKindDto};
+use crate::{
+    dto::{CallDevicesDto, DeviceKindDto},
+    voice::microphone::Open,
+};
 
 #[cfg(all(test, target_os = "windows"))]
 pub(crate) use computer::ComputerDevices;
 #[cfg(test)]
 pub(crate) use on_screen::ScreenDevices;
+#[cfg(target_os = "android")]
+pub(crate) use screen::samples_of;
 #[cfg(all(target_os = "android", debug_assertions))]
 pub(crate) use screen::trial::prepare as prepare_trials;
 #[cfg(test)]
@@ -75,6 +80,11 @@ pub(crate) trait Devices: Send + Sync {
 
     /// The user prefers this device, or leaves it to the system.
     fn choose(&self, _kind: DeviceKindDto, _id: Option<String>) {}
+
+    /// Opens the microphone for a voice message. Nothing if that is not possible.
+    fn microphone(&self) -> Option<Open> {
+        None
+    }
 }
 
 #[cfg(any(test, target_os = "android", target_os = "windows"))]
@@ -154,7 +164,8 @@ pub(crate) mod imitated {
 
     use connect_messenger::call::synthetic;
 
-    use super::{Arc, Call, CallState, CallSupport, Devices};
+    use super::{Arc, Call, CallState, CallSupport, Devices, Open};
+    use crate::voice::microphone;
 
     /// Longer than anybody tries a call without sound.
     const LONGEST: Duration = Duration::from_hours(1);
@@ -173,6 +184,10 @@ pub(crate) mod imitated {
 
         fn serve(&self, call: Arc<Call>, _state: &CallState) {
             std::thread::spawn(move || synthetic::run(&call, Instant::now(), LONGEST));
+        }
+
+        fn microphone(&self) -> Option<Open> {
+            Some(microphone::made_up())
         }
     }
 }

@@ -9,6 +9,7 @@ import { decode } from './scan';
 import { excerpt } from './screens/search';
 import { conversations } from './shelf';
 import { platformOf } from './platform';
+import { isVoice, voiceName, voiceTime } from './voice';
 
 const at = (text: string) => new Date(text).getTime() / 1000;
 
@@ -282,6 +283,19 @@ describe('lists', () => {
     const text = `${'слово '.repeat(40)}Чайник стоит`;
     expect(excerpt(text, 'чайник')).toMatch(/^….*Чайник стоит$/);
     expect(excerpt('Чайник', 'чай')).toBe('Чайник');
+  });
+});
+
+describe('a voice message', () => {
+  it('is known by its name, which tells when it was recorded', () => {
+    expect(voiceName(new Date(2026, 11, 31, 8, 5, 7))).toBe('voice-20261231-080507.ogg');
+    expect(isVoice(voiceName(new Date()))).toBe(true);
+    const others = ['voice-1.ogg', 'my voice-20261231-184507.ogg', 'voice-20261231-184507.ogg.exe', 'voice-20261231-184507.mp3'];
+    expect(others.filter(isVoice)).toEqual([]);
+  });
+
+  it('shows how long it is', () => {
+    expect([0, 59.9, 75, 3600].map(voiceTime)).toEqual(['0:00', '0:59', '1:15', '60:00']);
   });
 });
 

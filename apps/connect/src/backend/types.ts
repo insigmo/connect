@@ -43,6 +43,11 @@ export type ErrorCode =
   | 'noCalls'
   | 'inCall'
   | 'unknownCall'
+  | 'noMicrophone'
+  | 'microphoneBusy'
+  | 'microphoneDenied'
+  /** The user has just answered the question of the system, and can begin now. */
+  | 'microphoneAllowed'
   | 'noPhrase'
   | 'wordCount'
   | 'wrongWords'
@@ -315,6 +320,13 @@ export interface PickedFile {
   size: number;
 }
 
+/** What is shown of a voice message before anybody listens. */
+export interface Voice {
+  millis: number;
+  /** The loudness from the beginning to the end, from 0 to 31. Empty if it is not known. */
+  wave: number[];
+}
+
 export interface Draft {
   text: string;
   files: string[];
@@ -438,6 +450,10 @@ export type AppEvent =
   | { type: 'filesDropped'; files: PickedFile[] }
   | { type: 'filesOver'; on: boolean }
   | { type: 'call'; call: Call }
+  /** A voice message is being recorded. `level`: how loud it is now, from 0 to 100. */
+  | { type: 'recording'; millis: number; level: number }
+  /** The recording has ended without the user. `finishRecording` still returns it. */
+  | { type: 'recordingEnded' }
   | { type: 'backupProgress'; done: number; total: number }
   | { type: 'move'; state: OutgoingMove | null }
   | { type: 'arrival'; state: Arrival | null }
@@ -550,6 +566,18 @@ export interface Backend {
   showSaved(token: string): Promise<void>;
   /** Address for `<img>` of a stored picture, or of a picked one by its token. */
   pictureUrl(id: string): string;
+
+  /** Whether voice messages can be made here. They can be heard everywhere. */
+  canRecord(): Promise<boolean>;
+  /** Returns once the microphone works. */
+  startRecording(): Promise<void>;
+  /** Returns the file, which then waits to be sent like a pasted one. */
+  finishRecording(name: string): Promise<PickedFile>;
+  cancelRecording(): Promise<void>;
+  /** A stored voice message by its hash, or a picked one by its token. Nothing if it is none. */
+  voice(id: string): Promise<Voice | null>;
+  /** Its sound in Ogg, or `plain`, as a WAV file. */
+  voiceSound(id: string, plain: boolean): Promise<Uint8Array<ArrayBuffer>>;
 
   invites(): Promise<Invite[]>;
   createInvite(kind: InviteKind): Promise<Invite>;

@@ -10,6 +10,8 @@ use super::{
     screen::{Action, Actions, CallScreen, Party, View},
 };
 
+use crate::voice::microphone::Open;
+
 type Support = Box<dyn Fn() -> CallSupport + Send + Sync>;
 type Show = Arc<dyn Fn(i64, Party) + Send + Sync>;
 
@@ -27,6 +29,7 @@ pub(crate) struct ScreenDevices {
     show: Show,
     messenger: Mutex<Option<Messenger>>,
     shown: Arc<Mutex<Option<Shown>>>,
+    microphone: Option<Open>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -53,20 +56,26 @@ impl ScreenDevices {
             show: Arc::new(show),
             messenger: Mutex::default(),
             shown: Arc::default(),
+            microphone: None,
         }
     }
 
     #[cfg(target_os = "android")]
     pub(crate) fn of_phone(phone: crate::phone::Phone) -> Self {
+        let microphone = Some(crate::voice::phone::open(phone.clone()));
         let support = move || {
             // If the phone does not answer, it still has a microphone.
             let abilities = phone.video_abilities().unwrap_or_default();
             support_of(&abilities.codecs, abilities.lines, abilities.per_second)
         };
-        Self::new(support, move |id, party| {
+        let show = move |id, party| {
             let Party { name, video } = party;
             crate::errands::ask(crate::errands::Errand::Call { id, name, video });
-        })
+        };
+        Self {
+            microphone,
+            ..Self::new(support, show)
+        }
     }
 
     /// Does something with the screen of this call, and opens one for a new call.
@@ -171,6 +180,10 @@ impl Devices for ScreenDevices {
 
     fn have_screen(&self) -> bool {
         true
+    }
+
+    fn microphone(&self) -> Option<Open> {
+        self.microphone.clone()
     }
 
     fn attach(&self, messenger: &Messenger) {

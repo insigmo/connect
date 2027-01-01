@@ -1,5 +1,6 @@
 // Runs two real apps with two new profiles on this computer and does what two
-// people would do: invite, approve, talk, be away, send a file twice, call.
+// people would do: invite, approve, talk, be away, send a file twice, send a voice
+// message, call.
 //
 //   npm run e2e [-- --keep]
 //
@@ -9,13 +10,14 @@
 //   cargo build -p connect-app --features tauri/custom-protocol,imitated-calls
 //   cargo build -p connect-app --example local_relay
 //
-// The calls have neither camera nor sound: the program imitates them, and says so.
+// The calls have neither camera nor sound: the program imitates them, and says so. In place
+// of the microphone it has a tone, and the webviews are muted, so nothing is heard either.
 //
 // The profiles are in new folders and use a relay on this computer. The keys go
 // to entries of the system's key storage that are named after these profiles;
 // they are deleted at the end. No other profile is touched.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Computer, exited, fail, program, start, startRelay, stopAll, until } from './people.mjs';
@@ -160,6 +162,59 @@ async function run() {
     await ira.button('Переслать').click();
     await until('the picture that was passed on', () => isShown(oleg.page.locator('.row:not(.me)').last().locator('.picture img')));
     step('a picture is pasted, sent and passed on');
+
+    await oleg.button('Записать голосовое сообщение').click();
+    await oleg.page.locator('.recording time', { hasText: '0:03' }).waitFor();
+    await oleg.picture('voice-recording');
+    await oleg.button('Отправить').click();
+    const voice = (person) => person.page.locator('.row', { has: person.page.locator('.voice') }).last();
+    const length = voice(ira).locator('.voice-time');
+    await length.filter({ hasText: /^0:0[3-9]$/ }).waitFor();
+    // The made-up voice becomes louder and louder, so the picture is not flat.
+    const bars = await voice(ira).locator('.wave path').first().getAttribute('d');
+    if (new Set(bars.match(/v[\d.]+/g)).size < 5) fail(`the picture of the voice message is ${bars}`);
+    await ira.button('Слушать').click();
+    await length.filter({ hasText: /^0:01 \/ / }).waitFor();
+    await ira.button('Пауза').click();
+    await ira.button('Скорость 1x').click();
+    await ira.button('Скорость 1,5x').click();
+    await voice(ira).getByRole('slider').click({ position: { x: 5, y: 20 } });
+    await length.filter({ hasText: /^0:00 \/ / }).waitFor();
+    await ira.button('Пауза').click();
+    await ira.picture('voice');
+    await ira.button('Слушать').click();
+    // At its end the speed is no longer offered.
+    await ira.button('Скорость 2x').waitFor({ state: 'hidden' });
+    step('a voice message is recorded, sent and heard at other speeds');
+
+    await voice(ira).hover();
+    await voice(ira).getByRole('button', { name: 'Действия с сообщением' }).click();
+    await ira.button('Сохранить как файл').click();
+    await ira.page.getByText('Файл сохранён.').waitFor();
+    const [saved] = readdirSync(ira.saved).filter((name) => /^voice-\d{8}-\d{6}\.ogg$/.test(name));
+    const sound = readFileSync(join(ira.saved, saved));
+    if (sound.toString('latin1', 0, 4) !== 'OggS' || !sound.includes('OpusHead')) fail('the saved voice message is no sound');
+    // What an older webview of Apple gets instead.
+    const plain = await ira.page.evaluate(async (bytes) => {
+      const { invoke } = window.__TAURI_INTERNALS__;
+      const digest = async (data) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].join();
+      const overview = await invoke('overview');
+      const messages = await invoke('messages', { contact: overview.people[0].id, start: { from: 'newest' }, limit: 9 });
+      const { hash } = messages.flatMap(({ files }) => files).findLast(({ name }) => name.endsWith('.ogg'));
+      const isSame = (await digest(await invoke('voice_sound', { id: hash, plain: false }))) === (await digest(new Uint8Array(bytes)));
+      const url = URL.createObjectURL(new Blob([await invoke('voice_sound', { id: hash, plain: true })], { type: 'audio/wav' }));
+      const audio = new Audio(url);
+      await new Promise((done, stop) => Object.assign(audio, { onloadedmetadata: done, onerror: () => stop(audio.error) }));
+      return { isSame, seconds: audio.duration };
+    }, [...sound]);
+    if (!plain.isSame || !(plain.seconds > 3 && plain.seconds < 20)) fail(`the sound differs: ${JSON.stringify(plain)}`);
+    await voice(ira).hover();
+    await voice(ira).getByRole('button', { name: 'Действия с сообщением' }).click();
+    await ira.button('Переслать').click();
+    await ira.page.getByRole('checkbox').first().check();
+    await ira.button('Переслать').click();
+    await until('the voice message that was passed on', () => oleg.page.locator('.row:not(.me) .voice').isVisible());
+    step('it is saved as a file, can be heard without its codec and is passed on');
 
     await ira.message('Как дела?').hover();
     await ira.message('Как дела?').getByRole('button', { name: 'Действия с сообщением' }).click();

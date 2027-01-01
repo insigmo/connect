@@ -47,7 +47,7 @@ export function useHold(onHold: (at: Point) => void, { onSwipe, onDoubleTap }: T
       const [touch] = event.touches;
       const isOn = (what: string) => event.target instanceof Element && event.target.closest(what) !== null;
       pull(event.currentTarget, null);
-      isTap.current = event.touches.length === 1 && !isOn('button');
+      isTap.current = event.touches.length === 1 && !isOn('button, [role="slider"]');
       if (!touch) return;
       start.current = { x: touch.clientX, y: touch.clientY };
       if (!needsHold() || event.touches.length > 1 || isOn('.link-in-text')) return;

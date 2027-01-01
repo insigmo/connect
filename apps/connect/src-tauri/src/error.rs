@@ -48,6 +48,12 @@ pub(crate) enum Code {
     NoCalls,
     InCall,
     UnknownCall,
+    NoMicrophone,
+    /// Another program does not share it.
+    MicrophoneBusy,
+    MicrophoneDenied,
+    /// The user has just answered the question of the system, and can begin now.
+    MicrophoneAllowed,
     /// The user has no recovery phrase yet.
     NoPhrase,
     /// The text has not as many words as a phrase.
@@ -215,6 +221,7 @@ mod tests {
     fn codes_are_the_words_that_the_interface_knows() {
         let json = |code: Code| serde_json::to_value(code).unwrap();
         assert_eq!(json(Code::NoRelay), "noRelay");
+        assert_eq!(json(Code::NoMicrophone), "noMicrophone");
         assert_eq!(
             json(Failure::KeyStorageUnavailable.into()),
             "keyStorageUnavailable"

@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- To scan the QR code of an invite and for video calls. Asked for when it is first needed. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- For calls. The microphone is asked for at the first one, the others are granted by themselves. -->
+    <!-- For calls and voice messages. The microphone is asked for at the first one, the others are granted by themselves. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

@@ -8,6 +8,7 @@ pub(crate) mod groups;
 pub(crate) mod moving;
 pub(crate) mod notice;
 pub(crate) mod shelf;
+pub(crate) mod voice;
 
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
@@ -68,6 +69,12 @@ macro_rules! handler {
             crate::commands::shelf::shelf,
             crate::commands::shelf::save_shelf,
             crate::commands::shelf::tell_typing,
+            crate::commands::voice::can_record,
+            crate::commands::voice::start_recording,
+            crate::commands::voice::finish_recording,
+            crate::commands::voice::cancel_recording,
+            crate::commands::voice::voice,
+            crate::commands::voice::voice_sound,
             crate::commands::forget_files,
             crate::commands::request_file,
             crate::commands::save_file,

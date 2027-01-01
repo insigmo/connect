@@ -39,6 +39,8 @@
 	<string>Камера нужна, чтобы прочитать QR-код с приглашением. Изображение не покидает устройство.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Так сообщения и файлы идут напрямую к собеседнику в той же сети Wi-Fi, а не через интернет.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Микрофон нужен, чтобы записывать голосовые сообщения. Запись идёт, только пока вы её видите на экране.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Доступ нужен, чтобы сохранить полученную картинку в «Фото». Ваши снимки приложение не видит.</string>
 	<key>UILaunchScreen</key>

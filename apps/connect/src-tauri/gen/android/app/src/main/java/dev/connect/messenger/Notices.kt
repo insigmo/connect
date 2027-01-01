@@ -71,6 +71,7 @@ internal object Notices {
     notice.isRequest -> context.getString(if (notice.isGroup) R.string.notice_invites else R.string.notice_asks)
     notice.isMissedCall -> context.getString(R.string.call_missed)
     !notice.text.isNullOrBlank() -> notice.text
+    notice.file != null && VOICE.matches(notice.file) -> context.getString(R.string.notice_voice)
     notice.file != null -> context.getString(R.string.notice_file, notice.file)
     else -> count(context, notice.unread)
   }

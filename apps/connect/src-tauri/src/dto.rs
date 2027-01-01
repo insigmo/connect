@@ -191,6 +191,14 @@ pub(crate) enum AppEvent {
     Call {
         call: CallDto,
     },
+    /// A voice message is being recorded.
+    Recording {
+        millis: u64,
+        /// How loud it is now, from 0 to 100.
+        level: u8,
+    },
+    /// The recording has ended without the user. What was said can still be had.
+    RecordingEnded,
     /// Bytes written or read.
     BackupProgress {
         done: u64,
@@ -962,6 +970,11 @@ mod tests {
         assert_eq!(event(AppEvent::Typing { contact }), expected);
         let expected = json!({ "type": "filesOver", "on": true });
         assert_eq!(event(AppEvent::FilesOver { on: true }), expected);
+        let (millis, level) = (1_240, 50);
+        let expected = json!({ "type": "recording", "millis": 1240, "level": 50 });
+        assert_eq!(event(AppEvent::Recording { millis, level }), expected);
+        let expected = json!({ "type": "recordingEnded" });
+        assert_eq!(event(AppEvent::RecordingEnded), expected);
         let status = Status::New;
         let expected = json!({ "type": "status", "status": { "phase": "new" } });
         assert_eq!(event(AppEvent::Status { status }), expected);

@@ -5,6 +5,7 @@ mod backup;
 mod groups;
 mod moving;
 mod shelf;
+mod voice;
 
 use std::{fs, net::Ipv4Addr, path::Path};
 

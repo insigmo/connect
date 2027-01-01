@@ -7,7 +7,7 @@ The working name and the identifier are in `src-tauri/tauri.conf.json`, all text
 
 ## Start
 
-Needs Node 24, the Rust toolchain of the repository and, on Windows, a C compiler. On Linux see the packages in
+Needs Node 24, CMake, the Rust toolchain of the repository and, on Windows, a C compiler. On Linux see the packages in
 `.github/workflows/ci.yml`. Run in `apps/connect`:
 
 ```
@@ -64,7 +64,7 @@ everything around a call without any device, build it with imitated ones, which 
 cargo build -p connect-app --features tauri/custom-protocol,imitated-calls
 ```
 
-`e2e` needs such a program. Real devices are added in `src-tauri/src/calls.rs`.
+`e2e` needs such a program. It also has a tone in place of the microphone for voice messages. Real devices are added in `src-tauri/src/calls.rs`.
 
 On Windows `test-devices` in place of `imitated-calls` puts a test picture and a tone in place of camera, microphone and
 loudspeaker, with the real codecs, network and video window. `npm run e2e:computer-call` lets two such programs call each
@@ -150,6 +150,9 @@ one of the steps; their names are in `e2e/phone-call.mjs`.
 | Microphone, loudspeaker, headsets | `CallSound.kt`, `SoundRoutes.kt` |
 | The screen | `CallActivity.kt`, `res/layout/activity_call.xml` |
 
+Voice messages are in `src-tauri/src/voice.rs` and the folder beside it, `src/voice.ts` and `src/screens/voice.tsx`. The
+microphone of Android is in `VoiceSound.kt`, that of Windows is the one of calls.
+
 The unit tests of the Kotlin side run in `src-tauri/gen/android` with `gradlew :app:testDebugUnitTest`, after a build.
 
 ### What is in `src-tauri/gen/android`
@@ -168,7 +171,7 @@ paths of one computer (`local.properties`) and keys for signing.
 - **Files.** Android names a picked file by an address that is valid only for a while. The app copies the file to its cache
   until the message is sent. It needs no permission for storage.
 - **Permissions.** Internet, the state of the network, the camera at the first scan or video call, and the microphone at the
-  first call. Without the microphone a call goes on, and the user only listens.
+  first call or voice message. Without the microphone a call goes on, and the user only listens.
 - **`targetSdk` is 36.** From 37 on, Android blocks connections in the local network until the user allows them. That
   question needs a text of its own in the interface.
 - **Back.** The button or gesture closes a dialog, then the page, then returns to the list of people, then leaves the app
@@ -187,7 +190,7 @@ paths of one computer (`local.properties`) and keys for signing.
 
 ## iPhone
 
-A development build for iOS 16.4 or later. Needs a Mac with Xcode and its component "iOS", Node 24 and Rust. A Mac with an
+A development build for iOS 16.4 or later. Needs a Mac with Xcode and its component "iOS", Node 24, CMake and Rust. A Mac with an
 Intel processor takes Xcode 26.6 in the variant "Universal", because Xcode 27 is only made for Apple silicon. The Command Line
 Tools alone are not enough: they have neither the SDK of iOS nor the simulator. Xcode does not even build for a phone before
 its component is there, which needs no account:
@@ -250,12 +253,12 @@ signing off for the simulator: without a signature there is no Keychain.
   **To be looked at on a real iPhone:** in the simulator of iOS 26.5 on a slow Mac this sheet appears as a narrow column in a
   corner, whatever way it is asked to be shown. It works there, and in the Photos app of Apple it looks right.
 - **Upright only.** On its side a phone has too little height for the list of people next to a conversation.
-- **Permissions.** The camera at the first scan, the local network at the first connection to someone in it, and adding to
+- **Permissions.** The camera at the first scan, the microphone at the first voice message, the local network at the first connection to someone in it, and adding to
   Photos when a picture is saved there.
 - **Keyboard.** iOS lays it over the page. `src/keyboard.ts` makes the page smaller by as much.
 - **In the background** iOS stops the app after a few seconds and may close its connections. It connects again when it is
   back on the screen.
-- **Calls** are not possible yet, and the app says so.
+- **Calls** are not possible yet, and the app says so. Voice messages are, but nobody has tried the microphone yet.
 
 ### Rust tests in the simulator
 

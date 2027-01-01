@@ -1,12 +1,14 @@
 // The files of a message.
 
 import { useState } from 'preact/hooks';
-import type { Message, MessageFile } from '../backend/types';
+import type { Message, MessageFile, MessageRef } from '../backend/types';
 import { fileSize, plain } from '../format';
 import { t } from '../i18n';
 import { progressKey, useStore, useValue } from '../store';
 import type { Talk } from '../talk';
 import { Icon, IconButton } from '../ui';
+import { isVoice } from '../voice';
+import { VoiceBar } from './voice';
 
 /** Formats that every webview shows without running anything. The Rust side checks the content. */
 export const isPicture = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name);
@@ -25,6 +27,9 @@ export function useSaveFile() {
     );
   };
 }
+
+/** Names a sound that belongs to a message. */
+export const soundOf = ({ mine, id }: MessageRef, { hash }: MessageFile) => ({ key: `${mine ? 'm' : 't'}${id}:${hash}`, id: hash });
 
 interface FilesProps {
   message: Message;
@@ -63,9 +68,15 @@ export function Files({ message, talk, onOpen }: FilesProps) {
       )}
       {message.files
         .filter((file) => !isShown(file))
-        .map((file) => (
-          <FileRow key={file.hash} file={file} message={message} talk={talk} />
-        ))}
+        .map((file) => {
+          const row = <FileRow key={file.hash} file={file} message={message} talk={talk} />;
+          if (file.state !== 'present' || !isVoice(file.name)) return row;
+          return (
+            <VoiceBar key={file.hash} sound={soundOf(message, file)}>
+              {row}
+            </VoiceBar>
+          );
+        })}
     </>
   );
 }
@@ -101,7 +112,7 @@ function FileRow({ file, message, talk }: { file: MessageFile; message: Message;
       )}
       <div>
         <p class="file-name">
-          <bdi>{name}</bdi>
+          <bdi>{isVoice(file.name) ? t.voice.title : name}</bdi>
         </p>
         <p class="file-note">
           {fileSize(file.size)}

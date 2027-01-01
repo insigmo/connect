@@ -70,6 +70,14 @@ export const backend: Backend = {
   showSaved: (token) => call('show_saved', { token }),
   pictureUrl: (id) => convertFileSrc(id, 'picture'),
 
+  canRecord: () => call('can_record'),
+  startRecording: () => call('start_recording'),
+  finishRecording: (name) => call('finish_recording', { name }),
+  cancelRecording: () => call('cancel_recording'),
+  voice: (id) => call('voice', { id }),
+  // The webview of Apple gets numbers instead of bytes.
+  voiceSound: async (id, plain) => new Uint8Array(await call<ArrayBuffer | number[]>('voice_sound', { id, plain })),
+
   invites: () => call('invites'),
   createInvite: (kind) => call('create_invite', { kind }),
   revokeInvite: (link) => call('revoke_invite', { link }),

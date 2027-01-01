@@ -6,10 +6,11 @@ pub(crate) mod groups;
 pub(crate) mod moving;
 pub(crate) mod notice;
 pub(crate) mod shelf;
+pub(crate) mod voice;
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, atomic::AtomicBool},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -36,6 +37,7 @@ use crate::{
     options::Options,
     profile::{Folder, NAME, Profile},
     secrets::SecretStorage,
+    voice::{Recording, microphone::Open},
 };
 
 /// How long a relay may take before the user hears that something is in the way.
@@ -83,6 +85,9 @@ pub(crate) struct App {
     storage: Arc<dyn SecretStorage>,
     /// Nothing if this app cannot make calls.
     devices: Option<Arc<dyn Devices>>,
+    /// Where the devices have none for voice messages.
+    microphone: OnceLock<Open>,
+    recording: Mutex<Option<Recording>>,
     report: Report,
     paths: Paths,
     state: Mutex<State>,
@@ -122,6 +127,8 @@ impl App {
             folder,
             storage,
             devices,
+            microphone: OnceLock::new(),
+            recording: Mutex::default(),
             report: Box::new(report),
             paths: Paths::default(),
             state: Mutex::new(state),
@@ -239,6 +246,7 @@ impl App {
     }
 
     async fn close_messenger(&self) {
+        self.cancel_recording();
         let running = self.state().running.take();
         if let Some(Running { messenger, tasks }) = running {
             self.saw_everyone(&messenger).await;
@@ -326,6 +334,7 @@ impl App {
                     contact: id(contact),
                 },
                 Event::Call(state) => {
+                    self.make_room_for(&state);
                     self.serve_call(&messenger, &state);
                     AppEvent::Call { call: state.into() }
                 }
@@ -767,10 +776,7 @@ impl App {
 
     /// A stored picture by its hash, or one that the user picked by its token.
     pub(crate) async fn picture(&self, id: &str) -> Option<(&'static str, Vec<u8>)> {
-        let path = match parse_hash(id) {
-            Ok(hash) => self.stored(hash).await.ok()?,
-            Err(_) => self.paths.get(id).ok()?,
-        };
+        let path = self.file_of(id).await.ok()?;
         let read = spawn_blocking(move || files::read_picture(&path));
         read.await.ok()?.ok()?
     }

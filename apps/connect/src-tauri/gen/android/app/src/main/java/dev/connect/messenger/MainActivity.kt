@@ -1,6 +1,7 @@
 package dev.connect.messenger
 
 import android.Manifest.permission.POST_NOTIFICATIONS
+import android.Manifest.permission.RECORD_AUDIO
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
@@ -13,6 +14,7 @@ import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -24,6 +26,11 @@ import java.io.File
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
   private var isChat = false
+  private var onMicrophone: ((Boolean) -> Unit)? = null
+  private val microphoneQuestion = registerForActivityResult(RequestPermission()) { isAllowed ->
+    onMicrophone?.invoke(isAllowed)
+    onMicrophone = null
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -68,6 +75,12 @@ class MainActivity : TauriActivity() {
   /** Android asks at most twice and then remembers the answer. */
   fun askForNotices() {
     if (Build.VERSION.SDK_INT >= 33) ActivityCompat.requestPermissions(this, arrayOf(POST_NOTIFICATIONS), 1)
+  }
+
+  /** The answer comes at once if the user has refused for good. */
+  fun askForMicrophone(answer: (Boolean) -> Unit) {
+    onMicrophone = answer
+    microphoneQuestion.launch(RECORD_AUDIO)
   }
 
   override fun onStart() {

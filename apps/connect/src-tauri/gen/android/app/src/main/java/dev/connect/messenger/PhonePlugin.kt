@@ -1,9 +1,11 @@
 package dev.connect.messenger
 
+import android.Manifest.permission.RECORD_AUDIO
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -15,6 +17,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -55,6 +58,12 @@ class ThemeArgs {
   lateinit var look: String
   /** The heading of a conversation is on the screen. */
   var chat: Boolean = false
+}
+
+@InvokeArg
+class VoiceArgs {
+  /** The number of the recording. */
+  var id: Long = 0
 }
 
 @InvokeArg
@@ -192,6 +201,24 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       put("lines", lines)
       put("perSecond", perSecond)
     }
+  }
+
+  /** `granted` since before, `allowed` only now, or `refused`. */
+  @Command
+  fun askForMicrophone(invoke: Invoke) {
+    val answer = { access: String -> invoke.resolve(JSObject().apply { put("access", access) }) }
+    val page = current
+    when {
+      ContextCompat.checkSelfPermission(activity, RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> answer("granted")
+      page == null -> answer("refused")
+      else -> page.askForMicrophone { isAllowed -> answer(if (isAllowed) "allowed" else "refused") }
+    }
+  }
+
+  @Command
+  fun recordVoice(invoke: Invoke) {
+    VoiceSound.record(activity.applicationContext, invoke.parseArgs(VoiceArgs::class.java).id)
+    invoke.resolve()
   }
 
   /** Tells the channel when the phone has another network or other addresses. */

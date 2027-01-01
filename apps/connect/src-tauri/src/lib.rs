@@ -32,6 +32,7 @@ mod options;
 mod phone;
 mod profile;
 mod secrets;
+mod voice;
 
 use std::{
     path::PathBuf,
@@ -142,6 +143,8 @@ pub fn run() {
             let events = handle.clone();
             let report = move |event| report(&events, event);
             let app = App::new(options, folder, storage, devices, report);
+            #[cfg(target_os = "ios")]
+            app.use_microphone(voice::apple::open());
             setup.manage(app.clone());
             setup.manage(Closing::default());
             open_window(&handle, webview_data)?;
@@ -351,7 +354,11 @@ fn on_window_event(handle: &AppHandle, event: &WindowEvent) {
             async_runtime::spawn(async move { app.came_to_front().await });
         }
         #[cfg(mobile)]
-        WindowEvent::Suspended | WindowEvent::Destroyed => app.set_visible(false),
+        WindowEvent::Suspended | WindowEvent::Destroyed => {
+            app.set_visible(false);
+            // A phone gives an app no microphone in the background.
+            app.interrupt_recording();
+        }
         #[cfg(mobile)]
         WindowEvent::Resumed => {
             app.set_visible(true);
@@ -473,6 +480,8 @@ mod tests {
             );
             assert!(!sources.contains("https:"), "{sources}");
         }
+        // Sound comes only from bytes that the page has got from a command.
+        assert_eq!(policy["media-src"], "blob:");
         let capability = include_str!("../capabilities/main.json");
         let capability: serde_json::Value = serde_json::from_str(capability).unwrap();
         let allowed = ["core:event:allow-listen", "core:event:allow-unlisten"];
@@ -498,6 +507,8 @@ mod tests {
             ),
             format!("MARKETING_VERSION: {}", package["version"]),
             format!("NSCameraUsageDescription: {camera}"),
+            // Without a reason iOS ends an app that opens the microphone.
+            "NSMicrophoneUsageDescription: ".into(),
         ] {
             assert!(project.contains(&line), "{line}");
         }

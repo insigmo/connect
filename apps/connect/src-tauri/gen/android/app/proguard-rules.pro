@@ -27,3 +27,6 @@
 -keepclasseswithmembers class dev.connect.messenger.AppCore {
     native <methods>;
 }
+-keepclasseswithmembers class dev.connect.messenger.VoiceSound {
+    native <methods>;
+}

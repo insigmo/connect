@@ -20,27 +20,50 @@ const PART: usize = SAMPLES / 2;
 /// The loudspeaker is listened to if something came within this time.
 const FRESH: Duration = Duration::from_millis(200);
 
+fn processing(echo_canceller: Option<EchoCanceller>) -> AudioProcessing {
+    let format = StreamConfig::new(48_000, 1);
+    let config = Config {
+        pipeline: Pipeline {
+            maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz,
+            ..Pipeline::default()
+        },
+        high_pass_filter: Some(HighPassFilter::default()),
+        echo_canceller,
+        noise_suppression: Some(NoiseSuppression::default()),
+        ..Config::default()
+    };
+    AudioProcessing::builder()
+        .config(config)
+        .capture_config(format)
+        .render_config(format)
+        .build()
+}
+
+fn capture(processing: &mut AudioProcessing, part: &mut [i16]) {
+    let recorded: [i16; PART] = std::array::from_fn(|index| part[index]);
+    let _ = processing.process_capture_i16(&recorded, part);
+}
+
+/// Removes only noise, for a voice message, while nobody is heard from the loudspeaker.
+pub(super) struct Cleaner(AudioProcessing);
+
+impl Cleaner {
+    pub(super) fn new() -> Self {
+        Self(processing(None))
+    }
+
+    pub(super) fn clean(&mut self, samples: &mut [i16; SAMPLES]) {
+        for part in samples.chunks_exact_mut(PART) {
+            capture(&mut self.0, part);
+        }
+    }
+}
+
 pub(super) struct Echo(AudioProcessing);
 
 impl Echo {
     pub(super) fn new() -> Self {
-        let format = StreamConfig::new(48_000, 1);
-        let config = Config {
-            pipeline: Pipeline {
-                maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz,
-                ..Pipeline::default()
-            },
-            high_pass_filter: Some(HighPassFilter::default()),
-            echo_canceller: Some(EchoCanceller::default()),
-            noise_suppression: Some(NoiseSuppression::default()),
-            ..Config::default()
-        };
-        let processing = AudioProcessing::builder()
-            .config(config)
-            .capture_config(format)
-            .render_config(format)
-            .build();
-        Self(processing)
+        Self(processing(Some(EchoCanceller::default())))
     }
 
     /// The loudspeaker is about to play this.
@@ -60,8 +83,7 @@ impl Echo {
         for part in samples.chunks_exact_mut(PART) {
             // A delay beyond its limit is cut, and it searches for the right one anyway.
             let _ = self.0.set_stream_delay_ms(delay);
-            let recorded: [i16; PART] = std::array::from_fn(|index| part[index]);
-            let _ = self.0.process_capture_i16(&recorded, part);
+            capture(&mut self.0, part);
         }
     }
 }
@@ -213,6 +235,39 @@ mod tests {
             println!("{delay} samples, told {told} ms: {less:.0} dB less");
             assert!(less > 25.0, "{less:.0} dB");
         }
+    }
+
+    #[test]
+    fn a_voice_message_keeps_the_voice_and_loses_the_noise() {
+        let (mut cleaner, mut voice) = (Cleaner::new(), Voice::new(7, 11_000));
+        let mut random = 3_u32;
+        let mut hiss = || {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(random >> 16) / 65_536.0 * 200.0 - 100.0
+        };
+        let (mut spoken, mut kept, mut noise, mut left) = (0.0, 0.0, 0.0, 0.0);
+        for number in 0..500 {
+            // The person begins at once and is silent from the middle on.
+            let own = if number < 250 {
+                voice.frame()
+            } else {
+                [0.0; SAMPLES]
+            };
+            let mut samples = own.map(|sample| (sample + hiss()) as i16);
+            let before = power(&samples);
+            cleaner.clean(&mut samples);
+            if number < 250 {
+                spoken += before;
+                kept += power(&samples);
+            } else if number >= 300 {
+                noise += before;
+                left += power(&samples);
+            }
+        }
+        let (change, less) = (decibels(kept, spoken), decibels(noise, left));
+        println!("the voice changes by {change:.1} dB, the noise is {less:.1} dB less");
+        assert!(change.abs() < 3.0, "{change:.1} dB");
+        assert!(less > 6.0, "{less:.1} dB");
     }
 
     #[test]

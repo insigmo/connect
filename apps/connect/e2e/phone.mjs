@@ -5,7 +5,7 @@
 //
 // Windows only, like two-profiles.mjs, and it needs the same programs. The phone
 // must be unlocked and have a development build of the app. The run uses the
-// app's own data on the phone, for the calls its camera and microphone, and nothing
+// app's own data on the phone, for calls and a voice message its camera and microphone, and nothing
 // else:
 //
 // - It stops if the app has a profile there, unless `--clear` allows to delete it.
@@ -425,6 +425,41 @@ async function run() {
     await phone.page.locator('dialog[open]').waitFor({ state: 'detached' });
     await phone.page.getByRole('textbox', { name: 'Сообщение' }).waitFor();
     step('the back button closes a dialog and leaves the page open');
+
+    // A finger on the page itself, because `adb` cannot hold one and look at the same time.
+    const finger = await phone.page.context().newCDPSession(phone.page);
+    const touch = (type, ...touchPoints) => finger.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const { x, y, width, height } = await phone.button('Записать голосовое сообщение').boundingBox();
+    const at = { x: x + width / 2, y: y + height / 2 };
+    const spoken = phone.page.locator('.recording time');
+    await touch('touchStart', at);
+    await spoken.filter({ hasText: '0:02' }).waitFor();
+    await touch('touchMove', { x: at.x - 150, y: at.y });
+    await spoken.waitFor({ state: 'detached' });
+    await touch('touchEnd');
+    await touch('touchStart', at);
+    await spoken.filter({ hasText: '0:03' }).waitFor();
+    await touch('touchMove', { x: at.x, y: at.y - 90 });
+    await touch('touchEnd');
+    await spoken.filter({ hasText: '0:04' }).waitFor();
+    await phone.button('Отправить').click();
+    const voice = (person) => person.page.locator('.row:not(.me) .voice');
+    const hear = async (person) => {
+      await person.button('Слушать').last().click();
+      await person.button('Скорость 1x').waitFor();
+      await person.page.locator('.voice-time', { hasText: /^0:02 \// }).waitFor();
+      await person.button('Скорость 1x').waitFor({ state: 'detached' });
+    };
+    await voice(computer).waitFor();
+    if ((await phone.page.locator('.voice').count()) !== 1) fail('the voice message that was cancelled is there');
+    await phone.picture('voice');
+    await hear(computer);
+    await computer.button('Записать голосовое сообщение').click();
+    await computer.page.locator('.recording time', { hasText: '0:03' }).waitFor();
+    await computer.button('Отправить').click();
+    await voice(phone).waitFor();
+    await hear(phone);
+    step('a voice message is cancelled, recorded without holding, and heard on the other side, both ways');
 
     const screen = computer.page.locator('.call-screen');
     await phone.button('Видеозвонок').click();

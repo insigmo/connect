@@ -69,6 +69,7 @@ export function standIn(overview: Partial<Overview>, messages: Message[] = [], c
     call: async () => null,
     callQuality: async () => ({ height: 720, delay: 126 }),
     callHistory: async () => [],
+    canRecord: async () => false,
     isPhone: () => false,
     backup: async () => ({ available: true, hasPhrase: false, folder: null, last: null }),
     outgoingMove: async () => null,

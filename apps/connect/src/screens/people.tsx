@@ -257,7 +257,8 @@ export function Preview({ talk, unread, children }: { talk: string; unread: numb
   const draft = useValue((state) => state.compositions[talk]);
   const isTyping = useValue((state) => state.typing.includes(talk));
   if (isTyping) return <p class="last typing">{t.people.typing}</p>;
-  const text = draft && !draft.editing ? draft.text.trim() : '';
+  const [file] = draft?.files ?? [];
+  const text = draft && !draft.editing ? draft.text.trim() || (file ? t.people.file(file.name) : '') : '';
   if (text) {
     return (
       <p class="last">

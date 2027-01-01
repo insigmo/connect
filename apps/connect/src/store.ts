@@ -21,11 +21,13 @@ import type {
   Shelf,
   Status,
   Theme,
+  Voice,
 } from './backend/types';
 import { errorText, t } from './i18n';
 import { plain } from './format';
 import { emptyShelf, keyOfPage, toggle, withEmoji, without } from './shelf';
 import { groupKey } from './talk';
+import { Player, type Playing, voiceName } from './voice';
 
 export type Tab = 'people' | 'calls' | 'me';
 
@@ -51,6 +53,19 @@ export interface Composition {
   replyTo: Quote | null;
   /** Set while a sent message is being changed. */
   editing: MessageRef | null;
+}
+
+/** A voice message while somebody speaks. */
+export interface Recording {
+  /** The conversation for which it is. */
+  talk: string;
+  /** Before that the microphone is still being opened. */
+  isOpen: boolean;
+  /** A finger holds the button, and lifting it sends the message. */
+  isHeld: boolean;
+  millis: number;
+  /** How loud it was, the latest last, from 0 to 100. */
+  levels: number[];
 }
 
 export interface Toast {
@@ -94,6 +109,11 @@ export interface State {
   call: Call | null;
   /** The user looks at something else during the call. */
   isCallHidden: boolean;
+  /** Whether voice messages can be made on this device. */
+  canRecord: boolean;
+  recording: Recording | null;
+  /** The voice message that is being heard. */
+  playing: Playing | null;
   isBackingUp: boolean;
   /** Bytes of the backup that is being written or restored. */
   backupProgress: { done: number; total: number } | null;
@@ -110,6 +130,8 @@ const TYPING_PAUSE = 3000;
 const TYPING_SHOWN = 6000;
 /** After a change, before the arrangement is stored. */
 const SHELF_PAUSE = 800;
+/** More of the last levels of a recording than anybody sees. */
+const LEVELS = 100;
 
 const THEME_KEY = 'theme';
 const LOOK_KEY = 'look';
@@ -149,6 +171,9 @@ export class Store {
     calls: 'unavailable',
     call: null,
     isCallHidden: false,
+    canRecord: false,
+    recording: null,
+    playing: null,
     isBackingUp: false,
     backupProgress: null,
     move: null,
@@ -167,11 +192,19 @@ export class Store {
   #isShelfRead = false;
   #overviewWanted = false;
   #overviewRunning = false;
+  /** What was read of voice messages. The content behind a hash never changes. */
+  readonly #voices = new Map<string, Promise<Voice | null>>();
 
   readonly backend: Backend;
+  readonly player: Player;
 
   constructor(backend: Backend) {
     this.backend = backend;
+    this.player = new Player(
+      backend,
+      (playing) => this.set({ playing }),
+      (error) => this.toast(errorText(error)),
+    );
   }
 
   /**
@@ -215,16 +248,17 @@ export class Store {
 
   async setStatus(status: Status) {
     if (status.phase === 'ready') {
-      const [settings, network, calls, call, move] = await Promise.all([
+      const [settings, network, calls, call, move, canRecord] = await Promise.all([
         this.backend.settings(),
         this.backend.network(),
         this.backend.calls(),
         this.backend.call(),
         this.backend.outgoingMove(),
+        this.backend.canRecord(),
       ]);
       await this.#readShelf();
       await this.refresh();
-      this.set({ settings, network, calls, move, arrival: null });
+      this.set({ settings, network, calls, move, canRecord, arrival: null });
       if (call) this.#showCall(call);
       if (status.locked) this.notify('locked', t.notice.locked);
     } else if (status.phase === 'new') {
@@ -297,6 +331,16 @@ export class Store {
       case 'call':
         this.#showCall(event.call);
         break;
+      case 'recording': {
+        const { recording } = this.state;
+        if (!recording) break;
+        const levels = [...recording.levels, event.level].slice(-LEVELS);
+        this.set({ recording: { ...recording, isOpen: true, millis: event.millis, levels } });
+        break;
+      }
+      case 'recordingEnded':
+        void this.keepRecording();
+        break;
       case 'backupProgress':
         this.set({ backupProgress: { done: event.done, total: event.total } });
         break;
@@ -334,6 +378,7 @@ export class Store {
   }
 
   #showCall(call: Call) {
+    if (call.phase !== 'ended') this.player.pause();
     const isNew = call.id !== this.state.call?.id;
     if (call.phase === 'ended') {
       // Whoever ended it knows why.
@@ -350,6 +395,63 @@ export class Store {
   async startCall(contact: string, video: boolean) {
     if (this.state.calls === 'unavailable') this.toast(t.calls.unavailable);
     else await this.attempt(this.backend.startCall(contact, video));
+  }
+
+  /** Begins a voice message. `isHeld`: for as long as a finger stays on the button. */
+  async startRecording(talk: string, isHeld: boolean) {
+    if (this.state.recording) return;
+    this.player.pause();
+    this.set({ recording: { talk, isOpen: false, isHeld, millis: 0, levels: [] } });
+    try {
+      await this.backend.startRecording();
+    } catch (error) {
+      // Whoever has cancelled it meanwhile needs no explanation.
+      if (!this.state.recording) return;
+      this.set({ recording: null });
+      this.toast(errorText(error));
+    }
+  }
+
+  /** The finger has left the button, and the recording goes on. */
+  letGo() {
+    const { recording } = this.state;
+    if (recording) this.set({ recording: { ...recording, isHeld: false } });
+  }
+
+  cancelRecording() {
+    this.set({ recording: null });
+    void this.backend.cancelRecording().catch(() => {});
+  }
+
+  /** Ends the recording. Returns the file, which waits to be sent, or nothing if that failed. */
+  async finishRecording(): Promise<PickedFile | null> {
+    this.set({ recording: null });
+    let file: PickedFile | null = null;
+    await this.attempt(this.backend.finishRecording(voiceName(new Date())).then((finished) => (file = finished)));
+    return file;
+  }
+
+  /** Something has interrupted the user. What they have said waits with the other files. */
+  async keepRecording() {
+    const { recording } = this.state;
+    if (!recording) return;
+    if (!recording.isOpen) return this.cancelRecording();
+    const file = await this.finishRecording();
+    if (file) this.addFiles(recording.talk, [file]);
+  }
+
+  /** What is known about a voice message, read once. */
+  voice(id: string): Promise<Voice | null> {
+    let voice = this.#voices.get(id);
+    if (!voice) {
+      voice = this.backend.voice(id).catch(() => {
+        // It is asked again the next time.
+        this.#voices.delete(id);
+        return null;
+      });
+      this.#voices.set(id, voice);
+    }
+    return voice;
   }
 
   /** It goes on while the user looks at something else. */

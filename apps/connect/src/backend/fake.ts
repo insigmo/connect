@@ -47,6 +47,8 @@ const OLEG = id('f');
 
 let listener: (event: AppEvent) => void = () => {};
 const emit = (event: AppEvent) => setTimeout(() => listener(event), 0);
+// What only the Rust side can begin.
+Object.assign(window, { connectFake: { emit } });
 
 let nextPosition = 1;
 const message = (mine: boolean, text: string, at: number, more: Partial<Message> = {}): Message => {
@@ -87,6 +89,8 @@ const file = (name: string, size: number, state: Message['files'][number]['state
   state,
 });
 
+const voiceFile = (time: string, hash: string) => file(`voice-20261231-${time}.ogg`, 48_213, 'present', hash);
+
 const long = Array.from({ length: 620 }, (_, index) =>
   message(index % 3 === 0, `Сообщение номер ${index + 1}`, now - 86_400 * 3 + index * 60),
 );
@@ -110,7 +114,10 @@ const conversations: Record<string, Message[]> = {
     message(true, 'Билеты у меня, встретимся у входа', today(18, 40), { delivery: 'waiting' }),
   ],
   [TIMUR]: [...long, message(false, 'Дошёл до дома, набери как сможешь', today(18, 41))],
-  [GRANDPA]: [pastCall(true, now - 86_400 * 2, { video: false, outcome: 'failed', duration: null }), message(false, '', today(15, 2), { files: [file('Дача.jpg', 3_145_728, 'wanted')] })],
+  [GRANDPA]: [pastCall(true, now - 86_400 * 2, { video: false, outcome: 'failed', duration: null }), message(false, '', today(15, 2), { files: [file('Дача.jpg', 3_145_728, 'wanted')] }),
+    message(false, '', today(15, 4), { files: [voiceFile('150400', 'voice-7')] }),
+    message(true, '', today(15, 6), { files: [voiceFile('150600', 'voice-42')] }),
+    message(false, 'А это про огород', today(15, 9), { files: [voiceFile('150900', 'voice-318')] })],
   [LENA]: [],
   [BLOCKED]: [message(false, 'Вы выиграли приз', now - 86_400 * 9)],
 };
@@ -358,6 +365,30 @@ const find = (contact: string) => {
 };
 const conversation = (contact: string) => (conversations[contact] ??= []);
 const changed = (contact: string) => emit({ type: 'conversation', contact });
+
+// A voice message that lasts as many seconds as its name says. Nobody speaks, it hums.
+const HUM = 8000;
+const secondsOf = (voice: string) => Number(/^voice-(\d{1,3})$/.exec(voice)?.[1] ?? 5);
+const loudnessAt = (part: number) => Math.abs(Math.sin(part * 31) * Math.cos(part * 9)) * (0.5 + 0.5 * Math.sin(part * 4));
+const hum = (seconds: number) => {
+  const bytes = new Uint8Array(44 + seconds * HUM);
+  const view = new DataView(bytes.buffer);
+  const text = (at: number, letters: string) => [...letters].forEach((letter, index) => view.setUint8(at + index, letter.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, bytes.length - 8, true);
+  text(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true);
+  [1, 1].forEach((value, index) => view.setUint16(20 + index * 2, value, true));
+  [HUM, HUM].forEach((value, index) => view.setUint32(24 + index * 4, value, true));
+  [1, 8].forEach((value, index) => view.setUint16(32 + index * 2, value, true));
+  text(36, 'data');
+  view.setUint32(40, seconds * HUM, true);
+  for (let at = 0; at < seconds * HUM; at += 1) {
+    bytes[44 + at] = 128 + 40 * loudnessAt(at / (seconds * HUM)) * Math.sin((at / HUM) * 2 * Math.PI * 180);
+  }
+  return bytes;
+};
+let recording: ReturnType<typeof setInterval> | undefined;
 
 const picture = () => {
   const canvas = document.createElement('canvas');
@@ -650,6 +681,26 @@ export const backend: Backend = {
   saveFile: async () => ({ token: 'saved' }),
   showSaved: async () => {},
   pictureUrl: () => picture(),
+
+  canRecord: async () => scene !== 'no-calls',
+  async startRecording() {
+    clearInterval(recording);
+    let millis = 0;
+    recording = setInterval(() => {
+      millis += 60;
+      emit({ type: 'recording', millis, level: Math.round(loudnessAt(millis / 5000) * 100) });
+    }, 60);
+  },
+  async finishRecording(name) {
+    clearInterval(recording);
+    return { token: name, name, size: 48_213 };
+  },
+  cancelRecording: async () => clearInterval(recording),
+  voice: async (voice) => ({
+    millis: secondsOf(voice) * 1000,
+    wave: Array.from({ length: 64 }, (_, index) => Math.round(loudnessAt(index / 64) * 31)),
+  }),
+  voiceSound: async (voice) => hum(secondsOf(voice)),
 
   invites: async () => structuredClone(invites),
   async createInvite(kind) {

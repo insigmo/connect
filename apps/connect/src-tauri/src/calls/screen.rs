@@ -38,6 +38,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[cfg(target_os = "android")]
+pub(crate) use bridge::samples as samples_of;
+
 use super::{
     picture,
     sound::{SoundDecoder, SoundEncoder},

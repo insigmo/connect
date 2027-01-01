@@ -39,6 +39,7 @@ targets:
             CFBundleURLSchemes: [connect]
         # The first one is also in `../../Info.plist`.
         NSCameraUsageDescription: Камера нужна, чтобы прочитать QR-код с приглашением. Изображение не покидает устройство.
+        NSMicrophoneUsageDescription: Микрофон нужен, чтобы записывать голосовые сообщения. Запись идёт, только пока вы её видите на экране.
         NSLocalNetworkUsageDescription: Так сообщения и файлы идут напрямую к собеседнику в той же сети Wi-Fi, а не через интернет.
         NSPhotoLibraryAddUsageDescription: Доступ нужен, чтобы сохранить полученную картинку в «Фото». Ваши снимки приложение не видит.
     settings:
@@ -56,6 +57,8 @@ targets:
         LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(SDKROOT)/usr/lib/swift
         OTHER_LDFLAGS: $(inherited) -lapp -lresolv
     dependencies:
+      - sdk: AVFAudio.framework
+      - sdk: AudioToolbox.framework
       - sdk: Foundation.framework
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework

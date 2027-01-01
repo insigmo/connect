@@ -88,6 +88,17 @@ pub(crate) struct VideoAbilities {
     pub(crate) per_second: u32,
 }
 
+/// Whether the user lets the app record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum MicrophoneAccess {
+    /// Since before.
+    Granted,
+    /// Only now.
+    Allowed,
+    Refused,
+}
+
 /// The plugin answers with an empty object if there is nothing to say.
 #[derive(Deserialize)]
 struct Done {}
@@ -153,6 +164,28 @@ impl Phone {
     pub(crate) fn video_abilities(&self) -> Result<VideoAbilities, Code> {
         let abilities = self.0.run_mobile_plugin("videoAbilities", ());
         abilities.map_err(|_| Failure::Internal.into())
+    }
+
+    /// Lets the system ask the user if they have not decided yet. Blocks the thread until
+    /// they have answered.
+    pub(crate) fn ask_for_microphone(&self) -> Result<MicrophoneAccess, Code> {
+        #[derive(Deserialize)]
+        struct Answer {
+            access: MicrophoneAccess,
+        }
+        let answer = self.0.run_mobile_plugin("askForMicrophone", ());
+        let answer = answer.map(|Answer { access }| access);
+        answer.map_err(|_| Failure::Internal.into())
+    }
+
+    /// Begins to bring sound for the recording `id`, see `voice/phone.rs`.
+    pub(crate) fn record_voice(&self, id: i64) -> Result<(), Code> {
+        #[derive(Serialize)]
+        struct Voice {
+            id: i64,
+        }
+        let begun = (self.0).run_mobile_plugin::<Option<Done>>("recordVoice", Voice { id });
+        begun.map(drop).map_err(|_| Failure::Internal.into())
     }
 
     async fn tell(&self, command: &str, text: &str) -> Result<(), Code> {
