@@ -9,6 +9,7 @@ pub(crate) mod moving;
 pub(crate) mod notice;
 pub(crate) mod shelf;
 pub(crate) mod stickers;
+pub(crate) mod tray;
 pub(crate) mod voice;
 
 #[cfg(not(target_os = "android"))]
@@ -116,6 +117,7 @@ macro_rules! handler {
             crate::commands::set_panic_password,
             crate::commands::safety_number,
             crate::commands::set_theme,
+            crate::commands::tray::tray,
             crate::commands::notice::set_notices,
             crate::commands::notice::take_opened_talk,
             crate::commands::notice::notice_access,
@@ -199,7 +201,7 @@ pub(crate) fn behind_the_password<R: Runtime>(
 fn is_open_to_all(command: &str) -> bool {
     matches!(
         command,
-        "status" | "unlock" | "lock" | "network" | "set_theme"
+        "status" | "unlock" | "lock" | "network" | "set_theme" | "tray"
     )
 }
 

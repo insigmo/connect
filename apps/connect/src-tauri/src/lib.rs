@@ -33,6 +33,8 @@ mod password;
 mod phone;
 mod profile;
 mod secrets;
+#[cfg(desktop)]
+mod tray;
 mod voice;
 
 use std::{
@@ -151,6 +153,8 @@ pub fn run() {
             app.use_microphone(voice::apple::open());
             setup.manage(app.clone());
             setup.manage(Closing::default());
+            #[cfg(desktop)]
+            setup.manage(tray::Tray::default());
             open_window(&handle, webview_data)?;
             forget_copies(&handle);
             #[cfg(target_os = "android")]
@@ -347,6 +351,13 @@ fn show_window(handle: &AppHandle) {
     }
 }
 
+#[cfg(desktop)]
+fn hide_window(handle: &AppHandle) {
+    if let Some(window) = handle.get_webview_window(WINDOW) {
+        let _ = window.hide();
+    }
+}
+
 /// Whether the app has begun to close.
 #[derive(Default)]
 struct Closing(AtomicBool);
@@ -370,9 +381,15 @@ fn close(handle: &AppHandle) {
 fn on_window_event(handle: &AppHandle, event: &WindowEvent) {
     let app = handle.state::<Arc<App>>().inner().clone();
     match event {
-        WindowEvent::CloseRequested { api, .. } if cfg!(desktop) => {
+        #[cfg(desktop)]
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            close(handle);
+            if handle.state::<tray::Tray>().keeps_running() {
+                hide_window(handle);
+                app.set_visible(false);
+            } else {
+                close(handle);
+            }
         }
         #[cfg(desktop)]
         WindowEvent::Focused(false) => app.set_visible(false),
@@ -425,6 +442,9 @@ fn on_run_event(handle: &AppHandle, event: RunEvent) {
         RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
+        // A press on the icon in the Dock brings a hidden window back.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_window(handle),
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
         RunEvent::Opened { urls } => {
             let app = handle.state::<Arc<App>>().inner().clone();

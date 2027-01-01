@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { watchIdle } from './autolock';
 import { t } from './i18n';
 import { useKeys } from './keys';
-import { conversations, keyOf } from './shelf';
+import { unreadTotal } from './shelf';
 import { useStore, useValue, type Page, type Tab } from './store';
 import { Icon, IconButton, Unread, type IconName } from './ui';
 import { Chat } from './screens/chat';
@@ -167,12 +167,7 @@ const tabs: { tab: Tab; icon: IconName }[] = [
 
 function Tabs({ current }: { current: Tab }) {
   const store = useStore();
-  // Muted conversations do not call for attention here either.
-  const unread = useValue(({ overview, shelf }) =>
-    conversations(overview, shelf.pinned)
-      .filter((entry) => !shelf.muted.includes(keyOf(entry)))
-      .reduce((sum, entry) => sum + entry.unread, 0),
-  );
+  const unread = useValue(({ overview, shelf }) => unreadTotal(overview, shelf));
   return (
     <nav class="tabs" aria-label={t.tabs.label}>
       {tabs.map(({ tab, icon }) => (

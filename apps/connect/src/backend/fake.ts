@@ -913,6 +913,7 @@ export const backend: Backend = {
     settings.downloadLimit = bytes;
   },
   setTheme: async () => {},
+  tray: async () => {},
   setNotices: async () => {},
   noticeAccess: async () => ({ allowed: true, awake: !matchMedia('(max-width: 819px)').matches }),
   askNoticeAccess: async () => {},

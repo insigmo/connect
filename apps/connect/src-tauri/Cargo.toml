@@ -62,6 +62,7 @@ keyring-core = "1.1.0"
 opener = { version = "0.8.5", features = ["reveal"] }
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-single-instance = "2.5.5"
+tauri = { version = "2.12.7", features = ["tray-icon"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 connect-windows = { path = "../../../crates/windows" }

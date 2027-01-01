@@ -112,6 +112,8 @@ export interface State {
   /** A colour of one's own in place of that of the look. */
   accent: string | null;
   denseList: boolean;
+  /** Closing the window leaves the app running, with its icon beside the clock. */
+  closeToTray: boolean;
   calls: Calls;
   /** It stays for a moment after its end, so that the user learns the reason. */
   call: Call | null;
@@ -145,6 +147,7 @@ const THEME_KEY = 'theme';
 const LOOK_KEY = 'look';
 const ACCENT_KEY = 'accent';
 const DENSE_KEY = 'denseList';
+const TRAY_KEY = 'closeToTray';
 
 function savedAccent(): string | null {
   const saved = localStorage.getItem(ACCENT_KEY);
@@ -185,6 +188,7 @@ export class Store {
     look: savedLook(),
     accent: savedAccent(),
     denseList: localStorage.getItem(DENSE_KEY) === '1',
+    closeToTray: localStorage.getItem(TRAY_KEY) === '1',
     calls: 'unavailable',
     call: null,
     isCallHidden: false,
@@ -818,6 +822,12 @@ export class Store {
     else localStorage.removeItem(DENSE_KEY);
     this.set({ denseList });
     this.applyTheme();
+  }
+
+  setCloseToTray(closeToTray: boolean) {
+    if (closeToTray) localStorage.setItem(TRAY_KEY, '1');
+    else localStorage.removeItem(TRAY_KEY);
+    this.set({ closeToTray });
   }
 
   applyTheme() {

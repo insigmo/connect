@@ -4,6 +4,7 @@ import { App } from './app';
 import { stayAboveKeyboard } from './keyboard';
 import { lookNative } from './platform';
 import { Store, setStore } from './store';
+import { keepTray } from './tray';
 
 declare const __DEMO__: boolean;
 
@@ -13,8 +14,10 @@ async function chooseBackend(): Promise<Backend> {
   return (await import('./backend/tauri')).backend;
 }
 
-const store = new Store(await chooseBackend());
+const backend = await chooseBackend();
+const store = new Store(backend);
 setStore(store);
+if (!backend.isPhone()) keepTray(store, backend);
 // Android asks this at every press of its back button or the gesture for it.
 Object.assign(window, { connectBack: () => store.closeLast() });
 lookNative();

@@ -194,8 +194,8 @@ export class Computer extends Person {
       stdio: ['ignore', 'inherit', 'inherit'],
       env: {
         ...process.env,
-        // Nobody at this computer wants to hear the test.
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio`,
+        // Nobody at this computer wants to hear the test. It reads the Russian texts.
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio --lang=ru`,
         CONNECT_TEST_PICK: picked,
         CONNECT_TEST_SAVE: this.saved,
       },

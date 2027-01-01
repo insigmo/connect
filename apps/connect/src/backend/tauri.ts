@@ -148,6 +148,7 @@ export const backend: Backend = {
   setPanicPassword: (current, panic) => call('set_panic_password', { current, panic }),
   safetyNumber: (id) => call('safety_number', { id }),
   setTheme: (theme, look, chat) => call('set_theme', { theme, look, chat }),
+  tray: (state) => call('tray', { state }),
   setNotices: (notices) => call('set_notices', { notices }),
   noticeAccess: () => call('notice_access'),
   askNoticeAccess: (wanted) => call('ask_notice_access', { wanted }),

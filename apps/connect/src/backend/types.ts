@@ -515,6 +515,16 @@ export interface Folder {
   talks: string[];
 }
 
+export interface TrayState {
+  /** Closing the window leaves the app running. */
+  closeToTray: boolean;
+  unread: number;
+  tooltip: string;
+  /** The entries of the menu, in the language of the interface. */
+  open: string;
+  quit: string;
+}
+
 export interface Shelf {
   /** Above all others, in this order. */
   pinned: string[];
@@ -743,6 +753,8 @@ export interface Backend {
   safetyNumber(id: string): Promise<string | null>;
   /** `chat` says that the heading of a conversation is below the clock of a phone. */
   setTheme(theme: Theme, look: Look, chat: boolean): Promise<void>;
+  /** The icon beside the clock of a computer. */
+  tray(state: TrayState): Promise<void>;
   setNotices(notices: Notices): Promise<void>;
   noticeAccess(): Promise<NoticeAccess>;
   /** Opens the page of the system where the user decides. */

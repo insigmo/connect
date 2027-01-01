@@ -801,6 +801,14 @@ export const en: Texts = {
     },
   },
 
+  /** The icon beside the clock of a computer. */
+  tray: {
+    open: 'Open',
+    quit: 'Quit',
+    keep: 'Keep running when the window is closed',
+    keepText: 'The window hides, and messages and calls still arrive. Open it again or quit through the icon beside the clock.',
+  },
+
   me: {
     title: 'Settings',
     photo: 'Profile picture',

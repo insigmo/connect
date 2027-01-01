@@ -101,6 +101,7 @@ function NoticesSection({ settings }: { settings: Settings }) {
   const store = useStore();
   const { backend } = store;
   const { notices } = settings;
+  const closeToTray = useValue((state) => state.closeToTray);
   const [access, setAccess] = useState<NoticeAccess | null>(null);
   // Again when the user comes back from the page of the system.
   useEffect(() => {
@@ -137,6 +138,15 @@ function NoticesSection({ settings }: { settings: Settings }) {
         <p class="hint">{t.notices.texts[notices]}</p>
         {backend.isPhone() && notices !== 'off' && <p class="hint">{t.notices.phone}</p>}
       </section>
+      {!backend.isPhone() && (
+        <section class="box">
+          <label class="toggle">
+            <span>{t.tray.keep}</span>
+            <input type="checkbox" checked={closeToTray} onChange={(event) => store.setCloseToTray(event.currentTarget.checked)} />
+          </label>
+          <p class="hint">{t.tray.keepText}</p>
+        </section>
+      )}
       {notices !== 'off' && access && !access.awake && (
         <section class="box">
           <p>{t.notices.asleep}</p>

@@ -40,6 +40,12 @@ export function conversations(overview: Overview | null, pinned: string[]): Entr
   return inOrder([...people, ...groups], pinned);
 }
 
+/** The unread messages that call for attention: those of muted conversations do not. */
+export const unreadTotal = (overview: Overview | null, shelf: Shelf) =>
+  conversations(overview, shelf.pinned)
+    .filter((entry) => !shelf.muted.includes(keyOf(entry)))
+    .reduce((sum, entry) => sum + entry.unread, 0);
+
 /** What the list of conversations is narrowed down to: a folder has its name after the colon. */
 export type View = 'all' | 'online' | `folder:${string}`;
 
