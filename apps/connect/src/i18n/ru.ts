@@ -835,6 +835,8 @@ export const ru = {
     looks: { poster: 'Плакат', marshmallow: 'Зефир' },
     theme: 'Светлая или тёмная тема',
     themes: { system: 'Как в системе', light: 'Светлая', dark: 'Тёмная' },
+    language: 'Язык',
+    languages: { system: 'Как в системе', ru: 'Русский', en: 'English' },
     limit: 'Скачивать файлы без вопроса',
     limitText: 'Файлы больше этого размера ждут вашего нажатия.',
     limitUpTo: (size: string) => `до ${size}`,

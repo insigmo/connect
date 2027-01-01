@@ -303,6 +303,19 @@ const screens = [
     await open('Показать фразу')(page);
     await open('Фраза записана')(page);
   }],
+  // Longer words than the Russian ones must fit too. The names start with `en-`.
+  ['en-start-empty', 'new'],
+  ['en-people', 'people'],
+  ['en-chat', 'people', open('Марина')],
+  ['en-me', 'people', tab('Settings')],
+  ['en-me-look', 'people', async (page) => {
+    await tab('Settings')(page);
+    await page.getByRole('button', { name: /^Appearance/ }).click();
+  }],
+  ['en-me-privacy', 'people', async (page) => {
+    await tab('Settings')(page);
+    await page.getByRole('button', { name: /^Privacy/ }).click();
+  }],
 ];
 
 // The width of small phones of both kinds.
@@ -333,11 +346,12 @@ const planned = jobs.length;
 
 /** Pages of one context share what they have loaded, which saves most of the time. */
 const contexts = new Map();
-const contextOf = (device, { look, colorScheme }) => {
-  const key = [device, look, colorScheme].join();
+const contextOf = (device, { look, colorScheme }, english) => {
+  const key = [device, look, colorScheme, english].join();
   const open = async () => {
     const context = await browser.newContext({ ...devices[device], colorScheme, reducedMotion: 'reduce', locale: 'ru' });
     await context.addInitScript((value) => localStorage.setItem('look', value), look);
+    if (english) await context.addInitScript(() => localStorage.setItem('language', 'en'));
     return context;
   };
   if (!contexts.has(key)) contexts.set(key, open());
@@ -346,7 +360,7 @@ const contextOf = (device, { look, colorScheme }) => {
 
 async function take({ device, variant, screen: [name, scene, go] }) {
   const file = `${name}-${device}-${variant.look}-${variant.colorScheme}`;
-  const page = await (await contextOf(device, variant)).newPage();
+  const page = await (await contextOf(device, variant, name.startsWith('en-'))).newPage();
   page.on('pageerror', (error) => problems.push(`${file}: ${error.message}`));
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(`${file}: ${message.text()}`);

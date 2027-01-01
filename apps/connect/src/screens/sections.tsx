@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Look, NoticeAccess, Notices, Privacy, Settings, Theme } from '../backend/types';
 import { PasswordBoxes } from './password';
 import { fileSize, fingerprint, plain } from '../format';
-import { t } from '../i18n';
+import { chooseLanguage, chosenLanguage, type Language, t } from '../i18n';
 import { shrunk } from '../photo';
 import { type Section, useStore, useValue } from '../store';
 import { Choice, Face, PageHead } from '../ui';
@@ -183,26 +183,37 @@ function Looks() {
   const theme = useValue((state) => state.theme);
   const look = useValue((state) => state.look);
   return (
-    <section class="box">
-      <h2 class="vh">{t.me.look}</h2>
-      <div class="looks" role="group" aria-label={t.me.look}>
-        {(['poster', 'marshmallow'] as Look[]).map((value) => (
-          <button key={value} type="button" aria-pressed={value === look} onClick={() => store.setLook(value)}>
-            <span class={`sample ${value}`} aria-hidden="true">
-              <i />
-              <i />
-            </span>
-            {t.me.looks[value]}
-          </button>
-        ))}
-      </div>
-      <Choice
-        label={t.me.theme}
-        value={theme}
-        onChange={(value) => store.setTheme(value)}
-        options={(['system', 'light', 'dark'] as Theme[]).map((value) => ({ value, label: t.me.themes[value] }))}
-      />
-    </section>
+    <>
+      <section class="box">
+        <h2 class="vh">{t.me.look}</h2>
+        <div class="looks" role="group" aria-label={t.me.look}>
+          {(['poster', 'marshmallow'] as Look[]).map((value) => (
+            <button key={value} type="button" aria-pressed={value === look} onClick={() => store.setLook(value)}>
+              <span class={`sample ${value}`} aria-hidden="true">
+                <i />
+                <i />
+              </span>
+              {t.me.looks[value]}
+            </button>
+          ))}
+        </div>
+        <Choice
+          label={t.me.theme}
+          value={theme}
+          onChange={(value) => store.setTheme(value)}
+          options={(['system', 'light', 'dark'] as Theme[]).map((value) => ({ value, label: t.me.themes[value] }))}
+        />
+      </section>
+      <section class="box">
+        <h2>{t.me.language}</h2>
+        <Choice
+          label={t.me.language}
+          value={chosenLanguage()}
+          onChange={(value) => chooseLanguage(value)}
+          options={(['system', 'ru', 'en'] as Language[]).map((value) => ({ value, label: t.me.languages[value] }))}
+        />
+      </section>
+    </>
   );
 }
 
