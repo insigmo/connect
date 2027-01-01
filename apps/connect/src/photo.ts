@@ -18,7 +18,9 @@ export const isJpeg = (name: string) => /\.jpe?g$/i.test(name);
  * tell where it was taken. A GIF or WebP may move, and a copy would not.
  */
 export const isShrinkable = ({ name, size }: { name: string; size: number }) =>
-  isJpeg(name) || (/\.png$/i.test(name) && size > WORTH_IT);
+  // A sticker stays what it is.
+  !name.startsWith('sticker-') &&
+  (isJpeg(name) || (/\.png$/i.test(name) && size > WORTH_IT));
 
 /** A JPEG of a picture that is no longer than `LONGEST`. Nothing if it cannot be read. */
 export async function lighter(content: Blob): Promise<Uint8Array<ArrayBuffer> | null> {

@@ -145,6 +145,25 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
     onSent();
   };
 
+  /** A sticker goes at once, and alone. What is being written stays. */
+  const sendSticker = async (sticker: string) => {
+    setEmoji(false);
+    const answered = replyTo && { mine: replyTo.mine, id: replyTo.id };
+    const isDone = await store.attempt(
+      backend.pickSticker(sticker).then(async (file) => {
+        try {
+          await talk.send({ text: '', files: [file.token], replyTo: answered });
+        } catch (error) {
+          void backend.forgetFiles([file.token]).catch(() => {});
+          throw error;
+        }
+      }),
+    );
+    if (!isDone) return;
+    store.compose(key, { replyTo: null });
+    onSent();
+  };
+
   const attach = async () => {
     await store.attempt(backend.pickFiles().then((picked) => picked.length > 0 && store.addFiles(key, picked)));
     input.current?.focus();
@@ -206,7 +225,7 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
           void send();
         }}
       >
-        {hasEmoji && <EmojiPanel onChoose={insert} onClose={() => setEmoji(false)} />}
+        {hasEmoji && <EmojiPanel stickersOnly={backend.isPhone()} onChoose={insert} onSticker={(name) => void sendSticker(name)} onClose={() => setEmoji(false)} />}
         {editing && (
           <div class="about">
             <Icon name="edit" />
@@ -283,16 +302,14 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
                 onInput={(event) => store.typed(key, event.currentTarget.value)}
                 onKeyDown={onKeyDown}
               />
-              {/* A phone has them on its keyboard. */}
-              {!backend.isPhone() && (
-                <IconButton
-                  icon="smile"
-                  class="plain smile"
-                  label={t.emoji.title}
-                  aria-expanded={hasEmoji}
-                  onClick={() => setEmoji(!hasEmoji)}
-                />
-              )}
+              {/* A phone has emoji on its keyboard, but not the stickers. */}
+              <IconButton
+                icon="smile"
+                class="plain smile"
+                label={backend.isPhone() ? t.stickers.title : t.emoji.title}
+                aria-expanded={hasEmoji}
+                onClick={() => setEmoji(!hasEmoji)}
+              />
             </>
           )}
           {isRecording || (canRecord && isEmpty && !editing) ? (

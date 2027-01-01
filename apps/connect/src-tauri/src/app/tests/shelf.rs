@@ -146,3 +146,41 @@ async fn a_pasted_picture_is_shown_sent_and_passed_on() {
     let unknown = guest.app.pick_stored(&"0".repeat(64), "x").await;
     assert!(unknown.is_err());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sticker_is_kept_sent_and_taken_away() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (_, guest_id) = introduce(&host, &guest).await;
+    let source = host.dir.path().join("кот.bin");
+    std::fs::write(&source, b"GIF89a and more").unwrap();
+    let picked = host.app.pick(vec![source.clone()]).await.unwrap().remove(0);
+    host.app.add_sticker(&picked.token).await.unwrap();
+    std::fs::write(&source, b"no picture").unwrap();
+    assert_eq!(
+        host.app.add_sticker(&picked.token).await,
+        Err(Code::NotSticker)
+    );
+
+    let names = host.app.stickers().await.unwrap();
+    assert_eq!(names.len(), 1);
+    let address = format!("sticker-{}", names[0]);
+    let shown = host.app.picture(&address, None).await.unwrap();
+    assert_eq!(shown.kind, "image/gif");
+
+    let sticker = host.app.pick_sticker(&names[0]).unwrap();
+    assert_eq!(sticker.name, address);
+    let mut message = draft("");
+    message.files = vec![sticker.token];
+    host.app.send(&guest_id, message).await.unwrap();
+
+    host.app.remove_sticker(&names[0]).unwrap();
+    assert!(host.app.stickers().await.unwrap().is_empty());
+    assert_eq!(
+        host.app.remove_sticker("../messages.db"),
+        Err(Code::FileUnavailable)
+    );
+}

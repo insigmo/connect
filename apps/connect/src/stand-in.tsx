@@ -69,6 +69,7 @@ export function standIn(overview: Partial<Overview>, messages: Message[] = [], c
     shelf: async () => ({ pinned: [], muted: [], drafts: {}, emoji: [], verified: [], folders: [] }),
     calls: async () => 'available',
     scheduled: async () => [],
+    stickers: async () => [],
     call: async () => null,
     callQuality: async () => ({ height: 720, delay: 126 }),
     callHistory: async () => [],

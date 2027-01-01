@@ -574,6 +574,9 @@ mark { padding: 0 1px; border-radius: 3px; background: var(--ink); color: var(--
 .album .picture:first-child:nth-last-child(odd) img { height: 200px; }
 /* Without a text the time stands on the picture. */
 .m.bare { position: relative; }
+.m.sticker { background: none; box-shadow: none; border-color: transparent; }
+.m.sticker .pictures { margin-inline: 0; }
+.m.sticker .picture img { width: 160px; min-width: 0; min-height: 0; height: auto; object-fit: contain; background: none; }
 .m.bare .pictures { margin-bottom: -3px; }
 .m.bare .st { position: absolute; right: 12px; bottom: 11px; margin: 0; padding: 2px 8px; border-radius: 10px; background: rgb(0 0 0 / .68); color: #FFFFFF; }
 
@@ -654,8 +657,15 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .picked img { width: 44px; height: 44px; flex: none; border-radius: 10px; object-fit: cover; background: var(--raised); }
 .picked li > .i { margin: 0 10px; color: var(--muted); }
 .emoji { position: absolute; right: 8px; bottom: calc(100% - 2px); z-index: 5; width: 340px; max-width: calc(100% - 16px) !important; height: min(360px, 50vh); margin: 0 !important; padding: 0 8px 8px; overflow-y: auto; overscroll-behavior: contain; border: var(--border); border-radius: var(--round); background: var(--surface); box-shadow: var(--lift), 0 8px 28px rgb(0 0 0 / .18); }
+.emoji.only { height: auto; max-height: min(360px, 50vh); }
 .emoji h3 { position: sticky; top: 0; padding: 10px 6px 4px; background: var(--surface); font-size: .8125rem; color: var(--muted); }
 .emoji section > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+.emoji .stickers > div { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 4px; }
+.emoji .stickers > div button { height: 72px; padding: 4px; }
+.emoji .stickers img { width: 100%; height: 100%; object-fit: contain; }
+.emoji .stickers .tidied { outline: 2px dashed var(--muted); outline-offset: -2px; }
+.emoji .stickers p { display: flex; flex-wrap: wrap; justify-content: space-between; margin: 0; padding: 0 6px; }
+.emoji .stickers p button { height: var(--tap); font-size: .875rem; }
 .emoji button { height: 44px; border-radius: 10px; font-size: 1.5rem; line-height: 1; }
 .emoji button:active { background: var(--pressed); }
 .smile[aria-expanded="true"] { background: var(--raised); }

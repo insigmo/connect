@@ -149,6 +149,11 @@ const screens = [
     await page.getByRole('button', { name: 'Приложить файлы' }).click();
     await page.locator('.toggle.shrink').waitFor();
   }],
+  ['chat-stickers', 'people', async (page) => {
+    await open('Марина')(page);
+    await page.locator('.smile').click();
+    await page.locator('.stickers img').first().waitFor();
+  }],
   ['shelf', 'shelf', (page) => page.locator('.card .typing').waitFor()],
   ['chat-remove', 'people', async (page) => {
     await open('Марина')(page);

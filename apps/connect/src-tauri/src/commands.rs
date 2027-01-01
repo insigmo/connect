@@ -8,6 +8,7 @@ pub(crate) mod groups;
 pub(crate) mod moving;
 pub(crate) mod notice;
 pub(crate) mod shelf;
+pub(crate) mod stickers;
 pub(crate) mod voice;
 
 #[cfg(not(target_os = "android"))]
@@ -64,6 +65,10 @@ macro_rules! handler {
             crate::commands::remove_contact,
             crate::commands::clear_chat,
             crate::commands::waiting,
+            crate::commands::stickers::stickers,
+            crate::commands::stickers::add_sticker,
+            crate::commands::stickers::remove_sticker,
+            crate::commands::stickers::pick_sticker,
             crate::commands::picture_content,
             crate::commands::read_text,
             crate::commands::scheduled,

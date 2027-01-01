@@ -10,7 +10,7 @@ import { emptyComposition, type Store, useStore } from '../store';
 import { authorName, type Talk } from '../talk';
 import { Confirm, DeliveryMark, Dialog, Face, Icon, IconButton, Name } from '../ui';
 import { isVoice } from '../voice';
-import { Files, isPicture, useSaveFile } from './file';
+import { Files, isPicture, useSaveFile, isSticker } from './file';
 import { canForward } from './forward';
 
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -69,7 +69,8 @@ export function MessageRow(props: MessageRowProps) {
   // The time then stands on the picture.
   const isBare = !text && files.length > 0 && files.every((file) => file.state === 'present' && isPicture(file.name));
   const classes = ['row', mine && 'me', talk.isGroup && !mine && 'by', follows && 'follows', isHighlighted && 'found'];
-  const bubble = ['m', isWaiting && 'wait', isBare && 'bare'];
+  const isAlone = isBare && files.length === 1 && isSticker(files[0]!.name);
+  const bubble = ['m', isWaiting && 'wait', isBare && 'bare', isAlone && 'sticker'];
   return (
     <div class={classes.filter(Boolean).join(' ')} {...place} onContextMenu={(event) => openMenu(event, onMenu)}>
       {face}
@@ -311,6 +312,7 @@ export function MessageMenu(props: MessageMenuProps) {
   const isLocked = store.state.status.phase === 'ready' && store.state.status.locked;
   const own = message.reactions.find((entry) => entry.mine)?.reaction;
   const save = useSaveFile();
+  const pictured = message.files.find((file) => file.state === 'present' && isPicture(file.name));
   // Other files have a button of their own.
   const voice = message.files.find((file) => file.state === 'present' && isVoice(file.name));
   const then = (run: () => void) => () => {
@@ -348,6 +350,14 @@ export function MessageMenu(props: MessageMenuProps) {
         {message.text && (
           <MenuItem icon="copy" onClick={then(() => void store.copy(message.text))}>
             {t.chat.copyText}
+          </MenuItem>
+        )}
+        {pictured && (
+          <MenuItem
+            icon="smile"
+            onClick={then(() => void store.attempt(store.backend.addSticker(pictured.hash).then(() => store.toast(t.stickers.saved))))}
+          >
+            {t.stickers.save}
           </MenuItem>
         )}
         {voice && (

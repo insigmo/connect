@@ -11,6 +11,9 @@ import { isVoice } from '../voice';
 import { VoiceBar } from './voice';
 
 /** Formats that every webview shows without running anything. The Rust side checks the content. */
+/** Names a picture that is shown as a sticker: larger than life and without a bubble. */
+export const isSticker = (name: string) => /^sticker-[0-9a-f]{16}\.(png|jpg|gif|webp)$/.test(name);
+
 export const isPicture = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name);
 
 export function useSaveFile() {

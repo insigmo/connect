@@ -237,7 +237,7 @@ impl Folder {
         ] {
             remove_file(&self.path.join(name))?;
         }
-        for name in ["files", "downloads", COMPLETE] {
+        for name in ["files", "downloads", crate::app::stickers::FOLDER, COMPLETE] {
             remove_folder(&self.path.join(name))?;
         }
         Ok(remove_file(&marker)?)

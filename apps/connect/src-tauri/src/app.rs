@@ -9,6 +9,7 @@ pub(crate) mod notice;
 pub(crate) mod password;
 pub(crate) mod scheduled;
 pub(crate) mod shelf;
+pub(crate) mod stickers;
 pub(crate) mod voice;
 
 use std::{
@@ -844,6 +845,9 @@ impl App {
     ) -> Option<files::Served> {
         if self.status() == Status::Password {
             return None;
+        }
+        if let Some(name) = id.strip_prefix("sticker-") {
+            return self.shown_sticker(name).await;
         }
         if let Some(name) = id.strip_prefix("photo-") {
             return self.photo_of(name.split('-').next()?).await;

@@ -83,6 +83,11 @@ impl Folder {
         }
     }
 
+    /// Where everything of the profile is.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     fn database(&self) -> PathBuf {
         self.path.join("messages.db")
     }

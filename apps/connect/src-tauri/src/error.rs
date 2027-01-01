@@ -83,6 +83,9 @@ pub(crate) enum Code {
     NoMove,
     /// The list of messages that wait for their time is full.
     TooManyScheduled,
+    /// A sticker is a picture of at most 2 MiB.
+    NotSticker,
+    TooManyStickers,
     BadMove,
     UnknownGroup,
     /// The user does not belong to the group, or has not agreed to.

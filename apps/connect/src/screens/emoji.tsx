@@ -1,16 +1,73 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { EMOJI, type EmojiGroup } from '../emoji';
 import { t } from '../i18n';
+import { isPicture } from './file';
 import { useCloser } from '../menu';
 import { useStore } from '../store';
 
 interface EmojiPanelProps {
+  stickersOnly: boolean;
   onChoose: (emoji: string) => void;
+  onSticker: (name: string) => void;
   onClose: () => void;
 }
 
+/** One's own stickers. A press sends one, or takes it away while they are tidied. */
+function Stickers({ onSticker }: { onSticker: (name: string) => void }) {
+  const store = useStore();
+  const { backend } = store;
+  const [names, setNames] = useState<string[]>([]);
+  const [isTidying, setTidying] = useState(false);
+  const readThem = () => store.attempt(backend.stickers().then(setNames));
+  useEffect(() => void readThem(), []);
+  const addFiles = async () => {
+    await store.attempt(
+      backend.pickFiles().then(async (picked) => {
+        try {
+          for (const file of picked.filter((file) => isPicture(file.name))) await backend.addSticker(file.token);
+        } finally {
+          await backend.forgetFiles(picked.map((file) => file.token));
+        }
+      }),
+    );
+    await readThem();
+  };
+  const remove = async (name: string) => {
+    await store.attempt(backend.removeSticker(name));
+    await readThem();
+  };
+  return (
+    <section class="stickers">
+      <h3>{t.stickers.title}</h3>
+      <div>
+        {names.map((name, index) => (
+          <button
+            key={name}
+            type="button"
+            class={isTidying ? 'tidied' : undefined}
+            aria-label={(isTidying ? t.stickers.remove : t.stickers.send)(index + 1)}
+            onClick={() => (isTidying ? void remove(name) : onSticker(name))}
+          >
+            <img src={backend.pictureUrl(`sticker-${name}`)} alt="" loading="lazy" />
+          </button>
+        ))}
+      </div>
+      <p>
+        <button type="button" class="link" onClick={() => void addFiles()}>
+          {t.stickers.add}
+        </button>
+        {names.length > 0 && (
+          <button type="button" class="link" aria-pressed={isTidying} onClick={() => setTidying(!isTidying)}>
+            {isTidying ? t.stickers.done : t.stickers.tidy}
+          </button>
+        )}
+      </p>
+    </section>
+  );
+}
+
 /** Stays open, because several often follow each other. */
-export function EmojiPanel({ onChoose, onClose }: EmojiPanelProps) {
+export function EmojiPanel({ stickersOnly, onChoose, onSticker, onClose }: EmojiPanelProps) {
   const store = useStore();
   const element = useRef<HTMLDivElement>(null);
   // The order does not change under the pointer.
@@ -45,9 +102,10 @@ export function EmojiPanel({ onChoose, onClose }: EmojiPanelProps) {
     </section>
   );
   return (
-    <div class="emoji" ref={element} role="group" aria-label={t.emoji.title}>
-      {recent.length > 0 && section(t.emoji.recent, recent)}
-      {(Object.keys(EMOJI) as EmojiGroup[]).map((group) => section(t.emoji.groups[group], EMOJI[group]))}
+    <div class={stickersOnly ? 'emoji only' : 'emoji'} ref={element} role="group" aria-label={stickersOnly ? t.stickers.title : t.emoji.title}>
+      <Stickers onSticker={onSticker} />
+      {!stickersOnly && recent.length > 0 && section(t.emoji.recent, recent)}
+      {!stickersOnly && (Object.keys(EMOJI) as EmojiGroup[]).map((group) => section(t.emoji.groups[group], EMOJI[group]))}
     </div>
   );
 }

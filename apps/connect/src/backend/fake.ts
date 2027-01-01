@@ -405,6 +405,8 @@ const hum = (seconds: number) => {
 };
 let recording: ReturnType<typeof setInterval> | undefined;
 
+const ownStickers = ['00000000000000a1.png', '00000000000000b2.png'];
+
 const picture = () => {
   const canvas = document.createElement('canvas');
   canvas.width = 640;
@@ -509,6 +511,19 @@ export const backend: Backend = {
   },
   async unschedule(which) {
     later.splice(0, later.length, ...later.filter((entry) => entry.id !== which));
+  },
+  async stickers() {
+    return [...ownStickers];
+  },
+  async addSticker(id) {
+    const name = `${[...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 0xffffffff, 7).toString(16).padStart(16, '0')}.png`;
+    if (!ownStickers.includes(name)) ownStickers.unshift(name);
+  },
+  async removeSticker(name) {
+    ownStickers.splice(ownStickers.indexOf(name), 1);
+  },
+  async pickSticker(name) {
+    return { token: `sticker-${name}`, name: `sticker-${name}`, size: 48_213 };
   },
   async pictureContent() {
     return new Uint8Array();
