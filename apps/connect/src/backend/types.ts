@@ -17,12 +17,18 @@ export type Status =
   | { phase: 'starting' }
   | { phase: 'new' }
   | { phase: 'ready'; locked: boolean }
+  /** Nothing of the profile is shown before the password. */
+  | { phase: 'password' }
   | { phase: 'failed'; code: FailureCode };
 
 /** Codes with which a command can fail. */
 export type ErrorCode =
   | FailureCode
   | 'locked'
+  | 'passwordNeeded'
+  | 'wrongPassword'
+  | 'weakPassword'
+  | 'samePassword'
   | 'stopped'
   | 'invalidName'
   | 'noRelay'
@@ -364,11 +370,19 @@ export interface Privacy {
   typing: boolean;
 }
 
+/** Which passwords are set. */
+export interface Protection {
+  password: boolean;
+  /** One that wipes the profile. */
+  panic: boolean;
+}
+
 export interface Settings {
   id: string;
   name: string;
   downloadLimit: number;
   privacy: Privacy;
+  protection: Protection;
   notices: Notices;
   version: string;
   publicRelays: boolean;
@@ -661,6 +675,13 @@ export interface Backend {
   setName(name: string): Promise<void>;
   setDownloadLimit(bytes: number): Promise<void>;
   setPrivacy(privacy: Privacy): Promise<void>;
+  /** Opens what the password closes. The panic password wipes it instead. */
+  unlock(password: string): Promise<void>;
+  /** Hides everything behind the password, if there is one. */
+  lock(): Promise<void>;
+  /** Sets, changes or removes the password. `current` is needed if there is one. */
+  setPassword(current: string | null, next: string | null): Promise<void>;
+  setPanicPassword(current: string, panic: string | null): Promise<void>;
   /** The number to compare with a contact. Null until they have proven their second key. */
   safetyNumber(id: string): Promise<string | null>;
   /** `chat` says that the heading of a conversation is below the clock of a phone. */

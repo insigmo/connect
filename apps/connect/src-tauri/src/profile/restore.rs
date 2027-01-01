@@ -12,13 +12,12 @@ use connect_messenger::{
     BackupProgress, Destination, FoundBackup, LostFiles, Restored, storage::BackupSecret,
 };
 use connect_net::{DeviceKey, InviteKey};
-use connect_store::DatabaseKey;
-use zeroize::Zeroizing;
+use connect_store::{DatabaseKey, Store};
 
 use super::{Folder, Profile, RECORD, new_id};
 use crate::{
     error::{Code, Failure},
-    secrets::{Keys, SecretStorage, Unavailable},
+    secrets::{Keys, SecretStorage},
 };
 
 const UNFINISHED: &str = "restoring";
@@ -35,54 +34,49 @@ const PARTS: [&str; 5] = [
 
 const SECRET_VERSION: u8 = 1;
 
-/// The entry in the key storage next to that of the keys.
+/// Under which the database keeps the secret of the backup. There it is as safe
+/// as the conversations, behind the password too.
+pub(crate) const BACKUP_SECRET: &str = "backup-secret";
+
+/// The secret as the database keeps it.
+pub(crate) fn secret_to_keep(secret: &BackupSecret) -> Vec<u8> {
+    [&[SECRET_VERSION][..], secret.as_bytes()].concat()
+}
+
+pub(crate) fn kept_secret(kept: &[u8]) -> Result<BackupSecret, Failure> {
+    let [SECRET_VERSION, secret @ ..] = kept else {
+        return Err(Failure::KeysDamaged);
+    };
+    let secret = secret.try_into().map_err(|_| Failure::KeysDamaged)?;
+    Ok(BackupSecret::from_bytes(secret))
+}
+
+/// The entry in the key storage next to that of the keys, where earlier versions
+/// kept the secret.
 pub(super) fn secret_name(id: &str) -> String {
     format!("{id}.backup")
 }
 
-fn save_secret(
-    storage: &dyn SecretStorage,
-    id: &str,
-    secret: &BackupSecret,
-) -> Result<(), Failure> {
-    let mut bytes = Zeroizing::new(Vec::with_capacity(33));
-    bytes.push(SECRET_VERSION);
-    bytes.extend_from_slice(secret.as_bytes());
-    storage
-        .save(&secret_name(id), &bytes)
-        .map_err(|Unavailable| Failure::KeyStorageUnavailable)
-}
-
 impl Folder {
-    /// The secret of this profile's backup, if the user has a phrase.
-    pub(crate) fn backup_secret(
+    /// Moves the secret of an earlier version into the database. What the key
+    /// storage refuses is tried again the next time.
+    pub(super) fn take_in_backup_secret(
         &self,
         storage: &dyn SecretStorage,
-    ) -> Result<Option<BackupSecret>, Failure> {
-        let Some(id) = self.id()? else {
-            return Ok(None);
-        };
-        let saved = storage
-            .load(&secret_name(&id))
-            .map_err(|Unavailable| Failure::KeyStorageUnavailable)?;
-        let Some(saved) = saved else {
-            return Ok(None);
-        };
-        let [SECRET_VERSION, secret @ ..] = saved.as_slice() else {
-            return Err(Failure::KeysDamaged);
-        };
-        let secret = secret.try_into().map_err(|_| Failure::KeysDamaged)?;
-        Ok(Some(BackupSecret::from_bytes(secret)))
-    }
-
-    /// Keeps the secret, but not the phrase that it comes from.
-    pub(crate) fn save_backup_secret(
-        &self,
-        storage: &dyn SecretStorage,
-        secret: &BackupSecret,
+        store: &mut Store,
     ) -> Result<(), Failure> {
-        let id = self.id()?.ok_or(Failure::KeysMissing)?;
-        save_secret(storage, &id, secret)
+        let Some(id) = self.id()? else {
+            return Ok(());
+        };
+        let name = secret_name(&id);
+        let Ok(Some(saved)) = storage.load(&name) else {
+            return Ok(());
+        };
+        if store.setting(BACKUP_SECRET)?.is_none() {
+            store.set_setting(BACKUP_SECRET, &saved)?;
+        }
+        let _ = storage.forget(&name);
+        Ok(())
     }
 
     /// Creates the profile of a backup on this device, with new keys for everything
@@ -145,8 +139,9 @@ impl Folder {
         } = restored;
         let record = found.issue_record(keys.device.node_id());
         let record = record.map_err(|_| Failure::Internal)?.encode();
+        let kept = secret_to_keep(secret);
         let settings = settings.iter().map(|(name, value)| (*name, value));
-        for (name, value) in settings.chain([(RECORD, &record)]) {
+        for (name, value) in settings.chain([(RECORD, &record), (BACKUP_SECRET, &kept)]) {
             store.set_setting(name, value).map_err(Failure::from)?;
         }
         drop(store);
@@ -155,7 +150,6 @@ impl Folder {
         let id = new_id()?;
         fs::write(unfinished.join("id"), &id).map_err(Failure::from)?;
         keys.save(storage, &id)?;
-        save_secret(storage, &id, secret)?;
         let complete = self.path.join(COMPLETE);
         retry_while_busy(|| fs::rename(&unfinished, &complete)).map_err(Failure::from)?;
         Ok(lost_files)

@@ -195,7 +195,8 @@ impl App {
                 }
                 if notices != NoticesDto::Off && !self.is_visible.load(Ordering::Relaxed) {
                     for notice in new {
-                        let is_plain = notices == NoticesDto::Plain;
+                        // Behind the password nobody reads who wrote or what.
+                        let is_plain = notices == NoticesDto::Plain || self.state().is_covered;
                         let notice = if is_plain { notice.plain() } else { notice };
                         (self.report)(AppEvent::Notice { notice });
                     }

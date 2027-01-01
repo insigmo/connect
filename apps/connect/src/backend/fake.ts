@@ -260,6 +260,7 @@ const settings: Settings = {
   id: id('7'),
   name: 'Ира',
   downloadLimit: 100 * 1024 * 1024, notices: 'full', privacy: { readReceipts: true, typing: true },
+  protection: { password: scene === 'protected', panic: scene === 'protected' },
   version: '0.1.0',
   publicRelays: true,
 };
@@ -314,6 +315,7 @@ let status: Status = { phase: 'ready', locked: scene === 'locked' };
 const problems: Network[] = ['unreachable', 'intercepted', 'wrongClock'];
 let network: Network = problems.find((problem) => problem === scene) ?? 'reachable';
 if (scene === 'starting') status = { phase: 'starting' };
+if (scene === 'password') status = { phase: 'password' };
 if (scene === 'failed') {
   status = { phase: 'failed', code: (query.get('code') as FailureCode) ?? 'keyStorageUnavailable' };
 }
@@ -820,6 +822,23 @@ export const backend: Backend = {
   async safetyNumber(id) {
     const known = people.find((entry) => entry.id === id);
     return known?.quantumSafe ? '30417 22985 61304 88210 04795 51267 93021 47768 10593 66402 29871 75130' : null;
+  },
+  // The password of the scenes is "connect".
+  async unlock(password) {
+    if (password !== 'connect') throw new BackendError('wrongPassword');
+    status = { phase: 'ready', locked: false };
+    emit({ type: 'status', status });
+  },
+  async lock() {
+    if (!settings.protection.password) return;
+    status = { phase: 'password' };
+    emit({ type: 'status', status });
+  },
+  async setPassword(_current, next) {
+    settings.protection = { password: next !== null, panic: next !== null && settings.protection.panic };
+  },
+  async setPanicPassword(_current, panic) {
+    settings.protection = { ...settings.protection, panic: panic !== null };
   },
   async setPrivacy(privacy) {
     settings.privacy = privacy;

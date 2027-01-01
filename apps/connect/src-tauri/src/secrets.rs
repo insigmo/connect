@@ -11,7 +11,7 @@ use connect_net::{DeviceKey, InviteKey};
 use connect_store::DatabaseKey;
 use zeroize::Zeroizing;
 
-use crate::error::Failure;
+use crate::{error::Failure, password};
 
 const VERSION: u8 = 1;
 const KEY_LEN: usize = 32;
@@ -67,16 +67,7 @@ impl Keys {
         bytes.extend_from_slice(self.invite.secret_bytes().as_slice());
         bytes.extend_from_slice(self.database.as_bytes());
 
-        // The profile is lost without the keys, so make sure that they are there.
-        let is_saved = storage.save(name, &bytes).is_ok()
-            && storage
-                .load(name)
-                .is_ok_and(|saved| saved.as_ref() == Some(&bytes));
-        if is_saved {
-            Ok(())
-        } else {
-            Err(Failure::KeyStorageUnavailable)
-        }
+        save(storage, name, &bytes)
     }
 
     pub(crate) fn load(storage: &dyn SecretStorage, name: &str) -> Result<Option<Self>, Failure> {
@@ -86,7 +77,11 @@ impl Keys {
         saved.map(|bytes| Self::decode(&bytes)).transpose()
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self, Failure> {
+    /// Reads keys that are not sealed.
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, Failure> {
+        if bytes.first() == Some(&password::SEALED) {
+            return Err(Failure::PasswordNeeded);
+        }
         let [VERSION, keys @ ..] = bytes else {
             return Err(Failure::KeysDamaged);
         };
@@ -99,6 +94,20 @@ impl Keys {
             invite: InviteKey::from_secret_bytes(invite),
             database: DatabaseKey::from_bytes(database),
         })
+    }
+}
+
+/// Stores the keys of a profile, sealed or not. The profile is lost without them,
+/// so it makes sure that they are there.
+pub(crate) fn save(storage: &dyn SecretStorage, name: &str, keys: &[u8]) -> Result<(), Failure> {
+    let is_saved = storage.save(name, keys).is_ok()
+        && storage
+            .load(name)
+            .is_ok_and(|saved| saved.is_some_and(|saved| saved.as_slice() == keys));
+    if is_saved {
+        Ok(())
+    } else {
+        Err(Failure::KeyStorageUnavailable)
     }
 }
 
@@ -294,7 +303,7 @@ pub(crate) mod tests {
         Keys::generate().unwrap().save(&storage, "a").unwrap();
         let good = storage.entries.lock().unwrap()["a"].clone();
         let mut other_version = good.clone();
-        other_version[0] = 2;
+        other_version[0] = 3;
         for bad in [
             vec![],
             good[..LEN - 1].to_vec(),

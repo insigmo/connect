@@ -227,6 +227,8 @@ const screens = [
   ['me-profile', 'people', section('Имя и отпечаток|Ваше имя')],
   ['me-notices', 'people', section('Уведомления')],
   ['me-privacy', 'people', section('Приватность')],
+  ['me-protected', 'protected', section('Приватность')],
+  ['password', 'password'],
   ['me-look', 'people', section('Оформление')],
   ['me-files', 'people', section('Загрузка файлов')],
   ['me-keys', 'people', section('Горячие клавиши'), 'wide'],

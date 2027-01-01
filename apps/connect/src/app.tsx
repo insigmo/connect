@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
+import { watchIdle } from './autolock';
 import { t } from './i18n';
 import { useKeys } from './keys';
 import { conversations, keyOf } from './shelf';
@@ -10,6 +11,7 @@ import { GroupChat, GroupPage, NewGroupPage } from './screens/groups';
 import { CallsPage, CallView } from './screens/call';
 import { MePage } from './screens/me';
 import { MovePage } from './screens/move';
+import { PasswordScreen } from './screens/password';
 import { PeoplePage } from './screens/people';
 import { PersonPage } from './screens/person';
 import { NewChatPage } from './screens/new-chat';
@@ -25,6 +27,7 @@ export function App() {
       {status.phase === 'starting' && <Starting />}
       {status.phase === 'new' && <FirstLaunch />}
       {status.phase === 'failed' && <Failed code={status.code} />}
+      {status.phase === 'password' && <PasswordScreen />}
       {status.phase === 'ready' && <Main />}
       {status.phase === 'ready' && <CallView />}
       <ToastView />
@@ -38,6 +41,15 @@ function Main() {
   const store = useStore();
   const page = useValue((state) => state.pages.at(-1));
   useKeys();
+  const isProtected = useValue((state) => state.settings?.protection.password ?? false);
+  useEffect(() => {
+    if (!isProtected) return;
+    // A call is used without a touch.
+    return watchIdle(
+      () => store.state.call !== null,
+      () => void store.lock(),
+    );
+  }, [isProtected]);
   // The strip below the clock of a phone has the colour of the heading.
   useEffect(() => store.applyTheme(), [page?.kind]);
   return (

@@ -36,6 +36,10 @@ test-devices = []
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
+# For the password over the keys.
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "zeroize"] }
+blake3 = "1.8.9"
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 connect-call = { path = "../../../crates/call" }
 connect-core = { path = "../../../crates/core" }
 connect-messenger = { path = "../../../crates/messenger" }

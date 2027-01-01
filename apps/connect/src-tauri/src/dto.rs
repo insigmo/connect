@@ -95,8 +95,14 @@ pub(crate) fn parse_hash(text: &str) -> Result<ContentHash, Code> {
 pub(crate) enum Status {
     Starting,
     New,
-    Ready { locked: bool },
-    Failed { code: Failure },
+    /// Nothing of the profile is shown before the password.
+    Password,
+    Ready {
+        locked: bool,
+    },
+    Failed {
+        code: Failure,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -927,6 +933,15 @@ pub(crate) struct ReadInviteDto {
     pub(crate) known_as: Option<String>,
 }
 
+/// Which passwords are set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProtectionDto {
+    pub(crate) password: bool,
+    /// One that wipes the profile.
+    pub(crate) panic: bool,
+}
+
 /// What contacts are told about the owner besides the messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -945,6 +960,7 @@ pub(crate) struct SettingsDto {
     pub(crate) download_limit: u64,
     pub(crate) notices: NoticesDto,
     pub(crate) privacy: PrivacyDto,
+    pub(crate) protection: ProtectionDto,
     pub(crate) version: &'static str,
     pub(crate) public_relays: bool,
 }

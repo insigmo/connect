@@ -2,6 +2,7 @@
 // the user is. The Rust side decides everything; this only keeps copies.
 
 import { useEffect, useState } from 'preact/hooks';
+import { BackendError } from './backend/types';
 import type {
   AppEvent,
   Arrival,
@@ -261,13 +262,11 @@ export class Store {
       this.set({ settings, network, calls, move, canRecord, arrival: null });
       if (call) this.#showCall(call);
       if (status.locked) this.notify('locked', t.notice.locked);
+    } else if (status.phase === 'password') {
+      this.#forget();
     } else if (status.phase === 'new') {
       // Also after the profile was erased.
-      this.closePages();
-      clearTimeout(this.#shelfTimer);
-      this.#shelfTimer = undefined;
-      this.#isShelfRead = false;
-      this.set({ overview: null, settings: null, move: null, notices: [], tab: 'people', compositions: {}, shelf: emptyShelf });
+      this.#forget();
       this.set({ arrival: await this.backend.arrival() });
     }
     this.set({ status });
@@ -275,6 +274,38 @@ export class Store {
       await this.openInvite();
       await this.openTalk();
     }
+  }
+
+  #forget() {
+    this.closePages();
+    clearTimeout(this.#shelfTimer);
+    this.#shelfTimer = undefined;
+    this.#isShelfRead = false;
+    this.player.pause();
+    this.#voices.clear();
+    this.set({
+      overview: null,
+      settings: null,
+      move: null,
+      notices: [],
+      toast: null,
+      recording: null,
+      tab: 'people',
+      query: '',
+      typing: [],
+      compositions: {},
+      shelf: emptyShelf,
+    });
+  }
+
+  /** Hides everything behind the password. */
+  async lock() {
+    // A call would go on unseen, with no button to end it.
+    const { call } = this.state;
+    if (call && call.phase !== 'ended') return this.toast(t.password.inCall);
+    // What was arranged last is stored while the app still takes it.
+    this.saveShelf();
+    await this.attempt(this.backend.lock());
   }
 
   handle(event: AppEvent) {
@@ -488,7 +519,9 @@ export class Store {
         this.set({ overview });
       }
     } catch (error) {
-      this.toast(errorText(error));
+      // Behind the password there is nothing to bring up to date.
+      const isLocked = error instanceof BackendError && error.code === 'passwordNeeded';
+      if (!isLocked) this.toast(errorText(error));
     } finally {
       this.#overviewRunning = false;
     }

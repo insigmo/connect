@@ -3,7 +3,10 @@
 use connect_messenger::storage::Phrase;
 
 use super::*;
-use crate::app::backup::{FindDto, PhraseDto};
+use crate::{
+    app::backup::{FindDto, PhraseDto},
+    secrets::SecretStorage,
+};
 
 /// Makes a phrase, confirms it and chooses a folder.
 async fn prepare(computer: &Computer, disk: &TempDir) -> String {
@@ -103,12 +106,12 @@ async fn a_phrase_counts_only_after_it_was_repeated() {
     let disk = tempfile::tempdir().unwrap();
     let phrase = prepare(&computer, &disk).await;
     app.back_up().await.unwrap();
-    // The phrase is kept nowhere, only what follows from it, and not in the folder.
+    // The phrase is kept nowhere. What follows from it is in the database, which
+    // is encrypted, and not in the key storage or the folder.
     let secret = *Phrase::parse(&phrase).unwrap().secret().as_bytes();
     let entries = computer.storage.entries.lock().unwrap().clone();
     let holds = |content: &[u8], part: &[u8]| content.windows(part.len()).any(|w| w == part);
-    let known = entries.values().filter(|entry| holds(entry, &secret));
-    assert_eq!(known.count(), 1);
+    assert!(entries.values().all(|entry| !holds(entry, &secret)));
     let words: Vec<_> = phrase.split(' ').collect();
     let pair = words[..2].join(" ");
     assert!(entries.values().all(|entry| !holds(entry, pair.as_bytes())));
@@ -209,4 +212,19 @@ async fn an_interrupted_restore_is_finished_or_forgotten() {
     assert_eq!(new.app.status(), Status::Ready { locked: false });
     assert_eq!(new.id().await, id);
     assert!(!waiting.exists() && !folder.join("restoring").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_secret_of_an_earlier_version_leaves_the_key_storage() {
+    let computer = Computer::new("Ира", &Relays::None).await;
+    let id = fs::read_to_string(profile_folder(&computer).join("id")).unwrap();
+    let kept = [[1].as_slice(), &[7; 32]].concat();
+    let name = format!("{id}.backup");
+    computer.storage.save(&name, &kept).unwrap();
+
+    computer.app.stop().await;
+    computer.app.start().await;
+
+    assert!(computer.app.backup().await.unwrap().has_phrase);
+    assert!(computer.storage.load(&name).unwrap().is_none());
 }

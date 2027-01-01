@@ -5,6 +5,7 @@ pub(crate) mod backup;
 pub(crate) mod groups;
 pub(crate) mod moving;
 pub(crate) mod notice;
+pub(crate) mod password;
 pub(crate) mod shelf;
 pub(crate) mod voice;
 
@@ -79,6 +80,10 @@ struct State {
     /// Contacts are not told that the owner is writing. Kept here, because it
     /// is asked at every key.
     hides_typing: bool,
+    /// The keys are sealed with a password.
+    is_protected: bool,
+    /// The app runs, and the password has to be entered again to see it.
+    is_covered: bool,
 }
 
 /// The app without its window.
@@ -125,6 +130,8 @@ impl App {
             backup: backup::Pending::default(),
             receiving: None,
             hides_typing: false,
+            is_protected: false,
+            is_covered: false,
         };
         Arc::new(Self {
             options,
@@ -152,7 +159,12 @@ impl App {
     }
 
     pub(crate) fn status(&self) -> Status {
-        self.state().status
+        let state = self.state();
+        if state.is_covered {
+            Status::Password
+        } else {
+            state.status
+        }
     }
 
     pub(crate) fn network(&self) -> NetworkState {
@@ -172,6 +184,10 @@ impl App {
         let status = match self.open().await {
             Ok(true) => return,
             Ok(false) => Status::New,
+            Err(Failure::PasswordNeeded) => {
+                self.state().is_protected = true;
+                Status::Password
+            }
             Err(code) => Status::Failed { code },
         };
         if status == Status::New {
@@ -189,12 +205,15 @@ impl App {
                 Some(folder) => folder,
                 None => Arc::new(Folder::open(path)?),
             };
-            let profile = folder.load(storage.as_ref())?;
+            let profile = folder.load(storage.as_ref());
             Ok::<_, Failure>((folder, profile))
         });
         let (folder, profile) = opened.await.map_err(|_| Failure::Internal)??;
-        self.state().folder = Some(folder);
-        match profile {
+        // The folder stays taken while the password is asked for.
+        if matches!(profile, Ok(_) | Err(Failure::PasswordNeeded)) {
+            self.state().folder = Some(folder);
+        }
+        match profile? {
             Some(profile) => self.run(profile).await.map(|()| true),
             None => Ok(false),
         }
@@ -788,6 +807,9 @@ impl App {
 
     /// A stored picture by its hash, or one that the user picked by its token.
     pub(crate) async fn picture(&self, id: &str) -> Option<(&'static str, Vec<u8>)> {
+        if self.status() == Status::Password {
+            return None;
+        }
         let path = self.file_of(id).await.ok()?;
         let read = spawn_blocking(move || files::read_picture(&path));
         read.await.ok()?.ok()?
@@ -843,6 +865,7 @@ impl App {
             download_limit,
             notices,
             privacy: self.privacy().await?,
+            protection: self.protection().await?,
             version: env!("CARGO_PKG_VERSION"),
             public_relays: self.options.relays == Relays::PublicForDevelopment,
         })

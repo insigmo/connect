@@ -243,20 +243,7 @@ impl App {
             // The only copy may be here.
             return Err(Failure::Internal.into());
         }
-        self.close_messenger().await;
-        let (folder, storage) = (self.profile_folder()?, self.storage.clone());
-        let erased = spawn_blocking(move || folder.erase(storage.as_ref())).await;
-        match erased.map_err(|_| Failure::Internal)? {
-            Ok(()) => {
-                self.set_status(Status::New);
-                Ok(())
-            }
-            Err(code) => {
-                // The next start goes on with it.
-                self.set_status(Status::Failed { code });
-                Err(code.into())
-            }
-        }
+        self.wipe(self.profile_folder()?).await
     }
 }
 

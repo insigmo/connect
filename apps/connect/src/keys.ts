@@ -34,6 +34,10 @@ function press(store: Store, event: KeyboardEvent): boolean {
     return true;
   }
   if (!isCommand || altKey) return false;
+  if (event.code === 'KeyL' && store.state.settings?.protection.password) {
+    void store.lock();
+    return true;
+  }
   if (key === 'Tab' || key === 'PageDown' || key === 'PageUp') {
     step(store, key === 'PageUp' || shiftKey ? -1 : 1);
     return true;

@@ -4,6 +4,7 @@
 mod backup;
 mod groups;
 mod moving;
+mod password;
 mod shelf;
 mod voice;
 

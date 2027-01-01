@@ -14,13 +14,12 @@ pub(crate) mod voice;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-#[cfg(mobile)]
-use tauri::Manager;
 #[cfg(desktop)]
 use tauri::Theme;
-use tauri::{AppHandle, State, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, Runtime, State, Url, WebviewWindow, ipc::Invoke};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tokio::sync::oneshot;
+use zeroize::Zeroizing;
 
 use crate::{
     app::App,
@@ -89,6 +88,10 @@ macro_rules! handler {
             crate::commands::set_name,
             crate::commands::set_download_limit,
             crate::commands::set_privacy,
+            crate::commands::unlock,
+            crate::commands::lock,
+            crate::commands::set_password,
+            crate::commands::set_panic_password,
             crate::commands::safety_number,
             crate::commands::set_theme,
             crate::commands::notice::set_notices,
@@ -154,6 +157,59 @@ macro_rules! handler {
     };
 }
 pub(crate) use handler;
+
+/// Refuses every command but those of the password screen while the password has
+/// not been entered. In one place, so that a new command is closed from the
+/// start.
+pub(crate) fn behind_the_password<R: Runtime>(
+    handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let status = invoke.message.webview_ref().state::<Arc<App>>().status();
+        if status == Status::Password && !is_open_to_all(invoke.message.command()) {
+            invoke.resolver.reject(Code::from(Failure::PasswordNeeded));
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
+fn is_open_to_all(command: &str) -> bool {
+    matches!(
+        command,
+        "status" | "unlock" | "lock" | "network" | "set_theme"
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn unlock(app: Shared<'_>, password: String) -> Result<(), Code> {
+    app.unlock(Zeroizing::new(password)).await
+}
+
+#[tauri::command]
+pub(crate) fn lock(app: Shared<'_>) {
+    app.lock();
+}
+
+#[tauri::command]
+pub(crate) async fn set_password(
+    app: Shared<'_>,
+    current: Option<String>,
+    next: Option<String>,
+) -> Result<(), Code> {
+    app.set_password(current.map(Zeroizing::new), next.map(Zeroizing::new))
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn set_panic_password(
+    app: Shared<'_>,
+    current: String,
+    panic: Option<String>,
+) -> Result<(), Code> {
+    app.set_panic_password(Zeroizing::new(current), panic.map(Zeroizing::new))
+        .await
+}
 
 #[tauri::command]
 pub(crate) fn status(app: Shared<'_>) -> Status {
@@ -736,6 +792,23 @@ mod tests {
             "",
         ] {
             assert_eq!(web_address(bad).err(), Some(Code::BadLink), "{bad}");
+        }
+    }
+
+    #[test]
+    fn nothing_of_the_profile_is_open_before_the_password() {
+        assert!(is_open_to_all("unlock"));
+        for command in [
+            "overview",
+            "messages",
+            "search",
+            "send",
+            "settings",
+            "set_password",
+            "back_up",
+            "start_move",
+        ] {
+            assert!(!is_open_to_all(command), "{command}");
         }
     }
 }

@@ -27,6 +27,7 @@ mod errands;
 mod error;
 mod files;
 mod options;
+mod password;
 #[cfg(mobile)]
 #[cfg_attr(target_os = "ios", path = "iphone.rs")]
 mod phone;
@@ -109,7 +110,7 @@ pub fn run() {
                 responder.respond(picture_response(app.picture(&id).await));
             });
         })
-        .invoke_handler(commands::handler!())
+        .invoke_handler(commands::behind_the_password(commands::handler!()))
         .on_window_event(|window, event| on_window_event(window.app_handle(), event))
         .setup(move |setup| {
             let handle = setup.handle().clone();

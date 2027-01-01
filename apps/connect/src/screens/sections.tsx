@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'preact/hooks';
 import type { Look, NoticeAccess, Notices, Privacy, Settings, Theme } from '../backend/types';
+import { PasswordBoxes } from './password';
 import { fileSize, fingerprint, plain } from '../format';
 import { t } from '../i18n';
 import { type Section, useStore, useValue } from '../store';
@@ -129,12 +130,15 @@ function PrivacySection({ settings }: { settings: Settings }) {
     </label>
   );
   return (
-    <section class="box">
-      <h2 class="vh">{t.me.sections.privacy}</h2>
-      {toggle('readReceipts')}
-      {toggle('typing')}
-      <p class="hint">{t.privacy.text}</p>
-    </section>
+    <>
+      <section class="box">
+        <h2 class="vh">{t.me.sections.privacy}</h2>
+        {toggle('readReceipts')}
+        {toggle('typing')}
+        <p class="hint">{t.privacy.text}</p>
+      </section>
+      <PasswordBoxes settings={settings} />
+    </>
   );
 }
 

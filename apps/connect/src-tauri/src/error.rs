@@ -20,6 +20,9 @@ pub(crate) enum Failure {
     BadConfiguration,
     Network,
     Internal,
+    /// The keys are sealed with a password, which has not been entered. Nothing
+    /// is wrong with the profile.
+    PasswordNeeded,
 }
 
 /// Why a command failed.
@@ -88,6 +91,11 @@ pub(crate) enum Code {
     /// The role in the group does not allow it.
     NotAllowed,
     MoveCodeTooNew,
+    WrongPassword,
+    /// Shorter than a password may be.
+    WeakPassword,
+    /// The password and the panic password must differ.
+    SamePassword,
     /// Written like the others, as one word.
     #[serde(untagged)]
     Failure(Failure),

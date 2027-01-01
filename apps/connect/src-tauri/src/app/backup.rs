@@ -22,13 +22,13 @@ use super::App;
 use crate::{
     dto::{AppEvent, Status},
     error::{Code, Failure},
-    profile::RECORD,
+    profile::{BACKUP_SECRET, RECORD, kept_secret, secret_to_keep},
 };
 
 /// Settings in the database. They belong to this device and not into the backup.
 const FOLDER: &str = "backup-folder";
 const LAST: &str = "backup-last";
-pub(crate) const OF_THIS_DEVICE: &[&str] = &[RECORD, FOLDER, LAST];
+pub(crate) const OF_THIS_DEVICE: &[&str] = &[RECORD, FOLDER, LAST, BACKUP_SECRET];
 
 /// Words that the user has to repeat, to show that the phrase was written down.
 const REPEATED_WORDS: usize = 3;
@@ -107,9 +107,10 @@ impl App {
     }
 
     async fn backup_secret(&self) -> Result<Option<BackupSecret>, Code> {
-        let (folder, storage) = (self.profile_folder()?, self.storage.clone());
-        let load = spawn_blocking(move || folder.backup_secret(storage.as_ref()));
-        Ok(load.await.map_err(|_| Failure::Internal)??)
+        let read = |store: &Store| store.setting(BACKUP_SECRET);
+        let kept = self.messenger()?.read(read).await?;
+        let kept = kept.map(Zeroizing::new);
+        Ok(kept.map(|kept| kept_secret(&kept)).transpose()?)
     }
 
     async fn backup_folder(&self) -> Result<Option<PathBuf>, Code> {
@@ -170,10 +171,8 @@ impl App {
         let messenger = self.messenger()?;
         messenger.save_setting(FOLDER, Vec::new()).await?;
         messenger.save_setting(LAST, Vec::new()).await?;
-        let (folder, storage) = (self.profile_folder()?, self.storage.clone());
-        let save = move || folder.save_backup_secret(storage.as_ref(), &secret);
-        let saved = spawn_blocking(save).await;
-        saved.map_err(|_| Failure::Internal)??;
+        let kept = secret_to_keep(&secret);
+        messenger.save_setting(BACKUP_SECRET, kept).await?;
         self.forget_phrase();
         Ok(())
     }

@@ -17,6 +17,8 @@
 mod arrival;
 mod restore;
 
+pub(crate) use restore::{BACKUP_SECRET, kept_secret, secret_to_keep};
+
 use std::{
     fs::{self, File, TryLockError},
     io,
@@ -29,12 +31,13 @@ use connect_core::{
 };
 use connect_messenger::{CallSupport, Config};
 use connect_store::{Store, StoreError};
+use zeroize::Zeroizing;
 
 use crate::{
     app::backup::OF_THIS_DEVICE,
     dto::{from_hex, hex, now},
     error::{Code, Failure},
-    secrets::{Keys, SecretStorage},
+    secrets::{Keys, SecretStorage, Unavailable},
 };
 
 /// Settings in the database.
@@ -101,9 +104,32 @@ impl Folder {
             None => Err(Failure::KeysMissing),
             Some(keys) => {
                 let store = Store::open(&self.database(), &keys.database, keys.profile.public())?;
-                self.complete(keys, store)
+                self.complete(storage, keys, store)
             }
         }
+    }
+
+    /// The name of the profile's keys in the key storage, and what is stored there.
+    pub(crate) fn stored_keys(
+        &self,
+        storage: &dyn SecretStorage,
+    ) -> Result<(String, Zeroizing<Vec<u8>>), Failure> {
+        let id = self.id()?.ok_or(Failure::KeysMissing)?;
+        let saved = storage
+            .load(&id)
+            .map_err(|Unavailable| Failure::KeyStorageUnavailable)?;
+        Ok((id, saved.ok_or(Failure::KeysMissing)?))
+    }
+
+    /// Opens the profile with keys that a password has unsealed.
+    pub(crate) fn open_with(
+        &self,
+        storage: &dyn SecretStorage,
+        keys: &[u8],
+    ) -> Result<Option<Profile>, Failure> {
+        let keys = Keys::decode(keys)?;
+        let store = Store::open(&self.database(), &keys.database, keys.profile.public())?;
+        self.complete(storage, keys, store)
     }
 
     /// Creates the profile, or finishes what an interrupted attempt began.
@@ -143,13 +169,20 @@ impl Folder {
         // Last, because the profile counts as created once it has a name.
         let stored = store.set_setting(NAME, name.as_bytes());
         stored.map_err(Failure::from)?;
-        Ok(self.complete(keys, store)?.ok_or(Failure::Internal)?)
+        let profile = self.complete(storage, keys, store)?;
+        Ok(profile.ok_or(Failure::Internal)?)
     }
 
-    fn complete(&self, keys: Keys, store: Store) -> Result<Option<Profile>, Failure> {
+    fn complete(
+        &self,
+        storage: &dyn SecretStorage,
+        keys: Keys,
+        mut store: Store,
+    ) -> Result<Option<Profile>, Failure> {
         let (Some(name), Some(record)) = (store.setting(NAME)?, store.setting(RECORD)?) else {
             return Ok(None);
         };
+        self.take_in_backup_secret(storage, &mut store)?;
         Ok(Some(Profile {
             name: String::from_utf8(name).map_err(|_| Failure::DataDamaged)?,
             record: DeviceRecord::decode(&record).map_err(|_| Failure::DataDamaged)?,
