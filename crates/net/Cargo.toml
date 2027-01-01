@@ -25,7 +25,7 @@ postcard = { version = "1.2.0", default-features = false, features = ["use-std"]
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.24"
-tokio = { workspace = true, features = ["net", "sync", "time"] }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 # To find out who answers in the place of a relay. Same version as in iroh.
 tokio-rustls = { version = "0.26", default-features = false }
 zeroize = "1.9.2"

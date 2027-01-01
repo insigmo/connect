@@ -507,16 +507,20 @@ struct Credentials {
 /// followed by a proof of the second key.
 async fn exchange_records(
     conn: &iroh::endpoint::Connection,
-    own: &Credentials,
+    own: &Arc<Credentials>,
     end: End,
 ) -> Result<(DeviceRecord, Option<QuantumId>), ConnectError> {
     let binding = (conn.alpn() == PROVEN_ALPN)
         .then(|| channel_binding(conn))
         .transpose()?;
-    let proof = binding
-        .map(|binding| own.quantum.prove(own.profile, end, &binding))
-        .map(|proof| postcard::to_stdvec(&proof).map_err(|_| ConnectError::BadProof))
-        .transpose()?;
+    let proof = match binding {
+        Some(binding) => {
+            let own = own.clone();
+            let proof = aside(move || own.quantum.prove(own.profile, end, &binding)).await?;
+            Some(postcard::to_stdvec(&proof).map_err(|_| ConnectError::BadProof)?)
+        }
+        None => None,
+    };
     match end {
         End::Dialer => {
             let (mut send, mut recv) = conn.open_bi().await?;
@@ -530,6 +534,17 @@ async fn exchange_records(
             Ok(peer)
         }
     }
+}
+
+/// Does a piece of work on a thread of its own. A signature of the second key
+/// takes long enough to hold up the packets of every other connection, and with
+/// them the search for a direct path.
+async fn aside<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ConnectError> {
+    let done = tokio::task::spawn_blocking(work).await;
+    // It ends early only when the runtime shuts down.
+    done.map_err(|_| ConnectError::BadProof)
 }
 
 /// A secret that only the two ends of this connection have.
@@ -569,8 +584,9 @@ async fn read_credentials(
     let record = check_record(conn, &read_part(recv, MAX_RECORD_LEN).await?)?;
     let bytes = read_frame(recv, MAX_PROOF_LEN).await?;
     let proof: QuantumProof = postcard::from_bytes(&bytes).map_err(|_| ConnectError::BadProof)?;
-    let proven = proof
-        .verify(record.profile(), peer, &binding)
+    let profile = record.profile();
+    let proven = aside(move || proof.verify(profile, peer, &binding))
+        .await?
         .ok_or(ConnectError::BadProof)?;
     Ok((record, Some(proven)))
 }
