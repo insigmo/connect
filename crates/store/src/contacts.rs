@@ -4,6 +4,7 @@ use std::fmt;
 
 use connect_core::{
     contact_request::ContactRequests,
+    content_store::ContentHash,
     identity::{DeviceRecord, ProfileId, RecordDecision},
     invite::InviteBook,
     quantum::QuantumId,
@@ -68,6 +69,19 @@ pub struct Contact {
     /// Their key that a quantum computer cannot forge, once they have proven to
     /// hold it. From then on nobody passes for them without it.
     pub quantum: Option<QuantumId>,
+    /// Tells the picture that they show of themselves from any other, if they
+    /// show one. See [`Store::contact_photo`].
+    pub photo: Option<[u8; 8]>,
+}
+
+/// The first bytes of the hash of a picture, which name it. Nothing for no picture.
+#[must_use]
+pub fn photo_mark(photo: &[u8]) -> Option<[u8; 8]> {
+    if photo.is_empty() {
+        return None;
+    }
+    let hash = ContentHash::of_reader(photo).ok()?;
+    hash.as_bytes().first_chunk().copied()
 }
 
 impl fmt::Debug for Contact {
@@ -79,6 +93,7 @@ impl fmt::Debug for Contact {
             .field("device", &self.device)
             .field("added_at", &self.added_at)
             .field("quantum", &self.quantum)
+            .field("photo", &self.photo.is_some())
             .finish()
     }
 }
@@ -214,6 +229,44 @@ impl Store {
             params![profile.as_bytes(), name],
         )?;
         require_contact(changed)
+    }
+
+    /// Keeps the picture that a contact shows of themselves, or forgets it if
+    /// `photo` is empty. Returns whether that changed anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if it cannot be stored.
+    pub fn set_contact_photo(
+        &mut self,
+        profile: &ProfileId,
+        photo: &[u8],
+    ) -> Result<bool, StoreError> {
+        let mark = photo_mark(photo);
+        let photo = mark.is_some().then_some(photo);
+        let changed = self.conn.execute(
+            "UPDATE contacts SET photo = ?2, photo_mark = ?3
+             WHERE profile = ?1 AND photo_mark IS NOT ?3",
+            params![profile.as_bytes(), photo, mark],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// The picture that a contact shows of themselves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the database cannot be read.
+    pub fn contact_photo(&self, profile: &ProfileId) -> Result<Option<Vec<u8>>, StoreError> {
+        let photo = self
+            .conn
+            .query_row(
+                "SELECT photo FROM contacts WHERE profile = ?1",
+                [profile.as_bytes()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(photo.flatten())
     }
 
     /// Removes a contact with the whole conversation and everything still
@@ -405,7 +458,9 @@ fn update_record(
 }
 
 fn select(rest: &str) -> String {
-    format!("SELECT profile, name, state, device_record, added_at, quantum FROM contacts {rest}")
+    format!(
+        "SELECT profile, name, state, device_record, added_at, quantum, photo_mark FROM contacts {rest}"
+    )
 }
 
 fn read_contact(row: &Row<'_>) -> Result<Contact, StoreError> {
@@ -417,6 +472,12 @@ fn read_contact(row: &Row<'_>) -> Result<Contact, StoreError> {
         .map_err(rusqlite::Error::from)?
         .map(array_from_db)
         .transpose()?;
+    let photo = row
+        .get_ref(6)?
+        .as_blob_or_null()
+        .map_err(rusqlite::Error::from)?
+        .map(array_from_db)
+        .transpose()?;
     Ok(Contact {
         profile: ProfileId::from_bytes(profile).map_err(|_| StoreError::Damaged)?,
         name: row.get(1)?,
@@ -424,6 +485,7 @@ fn read_contact(row: &Row<'_>) -> Result<Contact, StoreError> {
         device: DeviceRecord::decode(device).map_err(|_| StoreError::Damaged)?,
         added_at: time_from_db(row.get(4)?)?,
         quantum: quantum.map(QuantumId::from_bytes),
+        photo,
     })
 }
 

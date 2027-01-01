@@ -510,6 +510,32 @@ async fn a_file_arrives_once_and_can_be_saved() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_profile_picture_is_seen_by_contacts() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, _) = introduce(&host, &guest).await;
+    let refused = host.app.set_photo(b"not a picture".to_vec()).await;
+    assert_eq!(refused, Err(Code::InvalidPhoto));
+    let photo = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+    host.app.set_photo(photo.clone()).await.unwrap();
+
+    let own = host.app.settings().await.unwrap().photo.unwrap();
+    assert_eq!(host.app.picture(&own, None).await.unwrap().content, photo);
+    let seen = async || {
+        let overview = guest.app.overview().await.unwrap();
+        let host = overview.people.into_iter().find(|one| one.id == host_id);
+        host.and_then(|host| host.photo)
+    };
+    until("the picture", async || seen().await.is_some()).await;
+    let theirs = seen().await.unwrap();
+    let shown = guest.app.picture(&theirs, None).await.unwrap();
+    assert_eq!((shown.kind, shown.content), ("image/jpeg", photo));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_people_see_the_same_safety_number() {
     let (relays, _server) = relay().await;
     let (host, guest) = tokio::join!(

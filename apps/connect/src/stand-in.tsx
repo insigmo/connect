@@ -16,6 +16,7 @@ export const person: Person = {
   seenAt: null,
   unread: 0,
   addedAt: 1,
+  photo: null,
   last: null,
 };
 export const message: Message = {
@@ -54,7 +55,7 @@ export function standIn(overview: Partial<Overview>, messages: Message[] = [], c
   const known: Partial<Backend> = {
     listen: async (given) => void (handler = given),
     status: async () => ({ phase: 'ready', locked: false }),
-    settings: async () => ({ id: 'cd'.repeat(32), name: 'Ира', downloadLimit: 0, notices: 'full', privacy: { readReceipts: true, typing: true }, protection: { password: false, panic: false }, version: '1', publicRelays: true }),
+    settings: async () => ({ id: 'cd'.repeat(32), name: 'Ира', downloadLimit: 0, notices: 'full', privacy: { readReceipts: true, typing: true }, protection: { password: false, panic: false }, version: '1', publicRelays: true, photo: null }),
     network: async () => 'reachable',
     overview: async () => ({ people: [], requests: [], followed: [], groups: [], ...overview }),
     messages: async () => messages,

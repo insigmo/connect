@@ -242,6 +242,18 @@ pub(crate) fn read_media(
     }))
 }
 
+/// A picture that somebody shows of themselves.
+pub(crate) fn shown_photo(content: Vec<u8>) -> Option<Served> {
+    let kind = picture_type(&content)?;
+    let total = content.len() as u64;
+    Some(Served {
+        kind,
+        content,
+        start: 0,
+        total,
+    })
+}
+
 /// The content of a file that is shown as plain text. Bytes that are no UTF-8
 /// become signs that say so.
 pub(crate) fn read_text(path: &Path) -> Result<String, Code> {

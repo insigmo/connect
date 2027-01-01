@@ -41,6 +41,23 @@ pub(crate) async fn pick_stored(
     app.pick_stored(&hash, &name).await
 }
 
+/// The bytes that a command got as the body of its request.
+fn body(request: &Request<'_>) -> Result<Vec<u8>, Code> {
+    match request.body() {
+        InvokeBody::Raw(content) => Ok(content.clone()),
+        // The webview of Android cannot pass on bytes, so they come as numbers.
+        InvokeBody::Json(content) => {
+            Ok(serde_json::from_value(content.clone()).map_err(|_| Failure::Internal)?)
+        }
+    }
+}
+
+/// The picture of the owner, as the webview has made it from a file.
+#[tauri::command]
+pub(crate) async fn set_photo(app: Shared<'_>, request: Request<'_>) -> Result<(), Code> {
+    app.set_photo(body(&request)?).await
+}
+
 /// The content of the clipboard. It is the body of the request, because as JSON it would
 /// be several times as long.
 #[tauri::command]
@@ -55,13 +72,7 @@ pub(crate) async fn paste_file(
         .and_then(bytes_from_hex)
         .and_then(|name| String::from_utf8(name).ok())
         .ok_or(Code::BadFileName)?;
-    let content = match request.body() {
-        InvokeBody::Raw(content) => content.clone(),
-        // The webview of Android cannot pass on bytes, so they come as numbers.
-        InvokeBody::Json(content) => {
-            serde_json::from_value(content.clone()).map_err(|_| Failure::Internal)?
-        }
-    };
+    let content = body(&request)?;
     let folder = crate::copies_folder(&handle).ok_or(Failure::Internal)?;
     app.paste(folder, name, content).await
 }

@@ -34,6 +34,7 @@ export const backend: Backend = {
   clearChat: (id) => call('clear_chat', { id }),
   waiting: () => call('waiting'),
   readText: (hash) => call('read_text', { hash }),
+  setPhoto: (jpeg) => call('set_photo', jpeg),
   schedule: (talk, text, at) => call('schedule', { talk, text, at }),
   scheduled: () => call('scheduled'),
   unschedule: (id) => call('unschedule', { id }),

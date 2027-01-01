@@ -33,7 +33,7 @@ use crate::{
         AppEvent, CallDevicesDto, CallDto, CallQualityDto, CallsDto, DeviceKindDto, DraftDto,
         FoundDto, InviteDto, InviteKindDto, MessageDto, NetworkState, Overview, PageStartDto,
         PickedFile, PrivacyDto, ReadInviteDto, ReferenceDto, SettingsDto, Status, hex, now,
-        parse_call, parse_hash, parse_message, parse_profile,
+        parse_call, parse_hash, parse_message, parse_profile, photo_id,
     },
     error::{Code, Failure},
     files::{self, Paths},
@@ -845,6 +845,9 @@ impl App {
         if self.status() == Status::Password {
             return None;
         }
+        if let Some(name) = id.strip_prefix("photo-") {
+            return self.photo_of(name.split('-').next()?).await;
+        }
         let path = self.file_of(id).await.ok()?;
         let read = spawn_blocking(move || files::read_media(&path, range));
         read.await.ok()?.ok()?
@@ -910,6 +913,7 @@ impl App {
             protection: self.protection().await?,
             version: env!("CARGO_PKG_VERSION"),
             public_relays: self.options.relays == Relays::PublicForDevelopment,
+            photo: connect_store::photo_mark(&messenger.photo()).map(|mark| photo_id("me", mark)),
         })
     }
 
@@ -921,6 +925,28 @@ impl App {
         // Checks the name before it is stored.
         messenger.set_name(name.clone())?;
         Ok(messenger.save_setting(NAME, name.into_bytes()).await?)
+    }
+
+    /// Shows this picture to the contacts from now on, or none if it is empty.
+    pub(crate) async fn set_photo(&self, jpeg: Vec<u8>) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        if messenger.is_locked() {
+            return Err(Error::Locked.into());
+        }
+        Ok(messenger.set_photo(jpeg).await?)
+    }
+
+    /// The picture that the owner or a contact shows of themselves.
+    async fn photo_of(&self, owner: &str) -> Option<files::Served> {
+        let messenger = self.messenger().ok()?;
+        let content = if owner == "me" {
+            messenger.photo()
+        } else {
+            let contact = parse_profile(owner).ok()?;
+            let read = move |store: &Store| store.contact_photo(&contact);
+            messenger.read(read).await.ok()??
+        };
+        files::shown_photo(content)
     }
 
     pub(crate) async fn set_download_limit(&self, bytes: u64) -> Result<(), Code> {

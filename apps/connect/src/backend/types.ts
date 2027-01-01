@@ -31,6 +31,7 @@ export type ErrorCode =
   | 'samePassword'
   | 'stopped'
   | 'invalidName'
+  | 'invalidPhoto'
   | 'noRelay'
   | 'badInvite'
   | 'inviteTooNew'
@@ -184,6 +185,8 @@ export interface Person {
   unread: number;
   addedAt: number;
   last: LastMessage | null;
+  /** Names their picture for `pictureUrl`, if they show one. */
+  photo: string | null;
 }
 
 export interface ContactRequest {
@@ -387,6 +390,8 @@ export interface Settings {
   notices: Notices;
   version: string;
   publicRelays: boolean;
+  /** Names one's own picture for `pictureUrl`, if there is one. */
+  photo: string | null;
 }
 
 export interface LastBackup {
@@ -580,6 +585,8 @@ export interface Backend {
   exportChat(id: string, name: string, password: string | null): Promise<boolean>;
   /** Opens a file that was saved under a password, and saves what is in it. */
   openExport(password: string): Promise<boolean>;
+  /** Shows this JPEG to the contacts as one's picture, or none if it is empty. */
+  setPhoto(jpeg: Uint8Array): Promise<void>;
   /** A stored file as plain text, if it is not too long for that. */
   readText(hash: string): Promise<string>;
   /** Sends the text at this time, if the app runs then. */

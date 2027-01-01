@@ -404,3 +404,25 @@ async fn hear_acknowledgement(conn: &Connection, event: &ConversationChange) {
 async fn until_closed(conn: &Connection) {
     timeout(LIMIT, conn.closed()).await.expect("still open");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_is_shown_to_contacts() {
+    let (relay, _server) = relay().await;
+    let (mut alice, bob) = alice_and_bob(&relay).await;
+    let refused = alice.messenger.set_photo(b"GIF89a".to_vec()).await;
+    assert!(matches!(refused, Err(crate::Error::InvalidPhoto)));
+
+    let photo = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+    alice.messenger.set_photo(photo.clone()).await.unwrap();
+    let from = alice.messenger.profile();
+    let seen = async || {
+        let read = move |store: &Store| store.contact_photo(&from);
+        bob.messenger.read(read).await.unwrap()
+    };
+    until("the picture", async || seen().await == Some(photo.clone())).await;
+
+    alice.restart().await;
+    assert_eq!(alice.messenger.photo(), photo);
+    alice.messenger.set_photo(Vec::new()).await.unwrap();
+    until("no picture", async || seen().await.is_none()).await;
+}

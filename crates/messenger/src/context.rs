@@ -35,6 +35,9 @@ pub(crate) struct Context {
     pub(crate) profile: ProfileKey,
     /// It may change while the messenger runs.
     pub(crate) name: RwLock<String>,
+    /// The picture of the owner, empty once they have taken it away, and nothing
+    /// if they never had one.
+    pub(crate) photo: watch::Sender<Option<Vec<u8>>>,
     pub(crate) record: DeviceRecord,
     /// The owner's word that the invite address of this device is theirs.
     pub(crate) invite_proof: InviteAddressProof,

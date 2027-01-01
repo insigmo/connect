@@ -316,6 +316,7 @@ mod tests {
             unread,
             added_at: 0,
             last: Some(LastMessageDto::for_test(text)),
+            photo: None,
         }
     }
 

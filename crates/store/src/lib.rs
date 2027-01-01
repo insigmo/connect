@@ -87,7 +87,7 @@ mod search;
 mod settings;
 
 pub use calls::{CallOutcome, CallRecord, OpenCall};
-pub use contacts::{AddContactOutcome, Contact, ContactState, MAX_CONTACT_NAME_LEN};
+pub use contacts::{AddContactOutcome, Contact, ContactState, MAX_CONTACT_NAME_LEN, photo_mark};
 pub use database::{DatabaseKey, Store};
 pub use error::{DatabaseError, StoreError};
 pub use event::{

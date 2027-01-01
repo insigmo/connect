@@ -84,6 +84,22 @@ const ACCEPT: u16 = 0x0302;
 const END: u16 = 0x0303;
 const SOURCES: u16 = 0x0304;
 const TYPING: u16 = 0x0500;
+const PHOTO: u16 = 0x0600;
+
+/// The largest picture of oneself that is sent or kept.
+const MAX_PHOTO_LEN: usize = 48 * 1024;
+
+/// What the sender shows as their picture.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Photo {
+    /// A JPEG, or nothing if they no longer show one.
+    pub jpeg: Vec<u8>,
+}
+
+/// Whether this may be somebody's picture, or the absence of one.
+pub(crate) fn is_photo(bytes: &[u8]) -> bool {
+    bytes.is_empty() || bytes.len() <= MAX_PHOTO_LEN && bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+}
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Hello {
@@ -142,6 +158,7 @@ pub(crate) enum Message {
     FileRequest(FileRequest),
     FilePart(FilePart),
     FileUnavailable(FileUnavailable),
+    Photo(Photo),
     Group(GroupWire),
 }
 
@@ -261,6 +278,7 @@ impl Message {
             Self::FileRequest(body) => frame(FILE_REQUEST, body),
             Self::FilePart(body) => frame(FILE_PART, body),
             Self::FileUnavailable(body) => frame(FILE_UNAVAILABLE, body),
+            Self::Photo(body) => frame(PHOTO, body),
             Self::Group(message) => message.encode(),
         }
     }
@@ -288,6 +306,14 @@ impl Message {
                 Self::FilePart(part)
             }
             FILE_UNAVAILABLE => Self::FileUnavailable(read(body)?),
+            PHOTO => {
+                let photo: Photo = read(body)?;
+                // Another kind of picture may be what a newer version sends.
+                if !is_photo(&photo.jpeg) {
+                    return Ok(None);
+                }
+                Self::Photo(photo)
+            }
             kind => return Ok(GroupWire::decode(kind, body)?.map(Self::Group)),
         }))
     }

@@ -35,9 +35,12 @@ use crate::{
     moving::{Moves, Outgoing},
     network,
     peers::Peers,
-    protocol::{FIRST_WITH_CALLS, Signal},
+    protocol::{FIRST_WITH_CALLS, Signal, is_photo},
     worker::Worker,
 };
+
+/// The setting that holds the picture of the owner.
+const PHOTO: &str = "photo";
 
 /// Everything a [`Messenger`] needs.
 #[derive(Debug)]
@@ -200,7 +203,9 @@ impl Messenger {
         if is_locked {
             reporter.report(Event::Locked);
         }
+        let photo = watch::Sender::new(store.setting(PHOTO)?);
         let context = Arc::new(Context {
+            photo,
             profile,
             name: RwLock::new(name),
             record,
@@ -229,6 +234,11 @@ impl Messenger {
         if !is_locked && !is_held {
             context.enter_groups().await?;
         }
+        Ok((Self::supervised(context), events))
+    }
+
+    /// Keeps the connections of `context` up until the messenger is stopped.
+    fn supervised(context: Arc<Context>) -> Self {
         let (stop, stop_signal) = watch::channel(false);
         let (finished_signal, finished) = watch::channel(false);
         tokio::spawn(network::supervise(
@@ -236,12 +246,11 @@ impl Messenger {
             stop_signal,
             finished_signal,
         ));
-        let messenger = Self {
+        Self {
             context,
             stop: Arc::new(stop),
             finished,
-        };
-        Ok((messenger, events))
+        }
     }
 
     /// Closes all connections, the database and the content store. When it
@@ -330,6 +339,30 @@ impl Messenger {
         let known = &self.context.name;
         *known.write().unwrap_or_else(PoisonError::into_inner) = name;
         Ok(())
+    }
+
+    /// Shows `jpeg` to the contacts as the picture of the owner from now on, or
+    /// none if it is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidPhoto`] if it is not a JPEG of at most 48 KiB, or
+    /// another [`Error`] if it cannot be stored.
+    pub async fn set_photo(&self, jpeg: Vec<u8>) -> Result<(), Error> {
+        if !is_photo(&jpeg) {
+            return Err(Error::InvalidPhoto);
+        }
+        self.save_setting(PHOTO, jpeg.clone()).await?;
+        self.context.photo.send_replace(Some(jpeg));
+        // Those who are not connected get it now, not with the next message.
+        self.context.greet(self.read(approved_contacts).await?);
+        Ok(())
+    }
+
+    /// The picture of the owner, empty if they show none.
+    #[must_use]
+    pub fn photo(&self) -> Vec<u8> {
+        self.context.photo.borrow().clone().unwrap_or_default()
     }
 
     /// Stores a value of the application with [`Store::set_setting`].

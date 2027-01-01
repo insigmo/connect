@@ -1,12 +1,13 @@
 // The pages behind the rows of the settings.
 
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Look, NoticeAccess, Notices, Privacy, Settings, Theme } from '../backend/types';
 import { PasswordBoxes } from './password';
 import { fileSize, fingerprint, plain } from '../format';
 import { t } from '../i18n';
+import { shrunk } from '../photo';
 import { type Section, useStore, useValue } from '../store';
-import { Choice, PageHead } from '../ui';
+import { Choice, Face, PageHead } from '../ui';
 import { BackupBox } from './backup';
 import { FileDialog } from './export';
 import { NameField } from './person';
@@ -43,6 +44,11 @@ export function SectionPage({ section }: { section: Section }) {
 function Profile({ settings }: { settings: Settings }) {
   const store = useStore();
   const { backend } = store;
+  const picker = useRef<HTMLInputElement>(null);
+  const showPhoto = async (jpeg: Promise<Uint8Array>) => {
+    if (!(await store.attempt(jpeg.then((bytes) => backend.setPhoto(bytes))))) return;
+    await store.attempt(backend.settings().then((fresh) => store.set({ settings: fresh })));
+  };
   const rename = async (name: string) => {
     if (!(await store.attempt(backend.setName(name)))) return;
     store.set({ settings: { ...settings, name } });
@@ -53,6 +59,34 @@ function Profile({ settings }: { settings: Settings }) {
       <section class="box">
         <NameField label={t.me.name} name={settings.name} onSave={rename} />
         <p class="hint">{t.me.nameText}</p>
+      </section>
+      <section class="box">
+        <div class="who">
+          <Face id={settings.id} name={plain(settings.name)} />
+          <h2>{t.me.photo}</h2>
+        </div>
+        <button type="button" class="big quiet" onClick={() => picker.current?.click()}>
+          {t.me.choosePhoto}
+        </button>
+        <input
+          ref={picker}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(event) => {
+            const input = event.currentTarget;
+            const file = input.files?.[0];
+            // The same file can be chosen again.
+            input.value = '';
+            if (file) void showPhoto(shrunk(file));
+          }}
+        />
+        {settings.photo && (
+          <button type="button" class="link" onClick={() => void showPhoto(Promise.resolve(new Uint8Array()))}>
+            {t.me.removePhoto}
+          </button>
+        )}
+        <p class="hint">{t.me.photoText}</p>
       </section>
       <section class="box">
         <h2>{t.me.fingerprint}</h2>

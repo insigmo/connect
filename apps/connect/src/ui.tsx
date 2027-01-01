@@ -6,7 +6,7 @@ import { t } from './i18n';
 import { initial, plain } from './format';
 import type { Delivery } from './backend/types';
 import { qrCode } from './qr';
-import { useStore } from './store';
+import { useStore, useValue } from './store';
 
 /** Outlines in a square of 24, drawn for this app. */
 const icons = {
@@ -77,12 +77,18 @@ export const IconButton = ({ icon, label, class: extra = 'plain', ...rest }: But
 
 const FACES = 6;
 
-/** The picture of a person: their initial on a colour that depends on who they are. */
-export const Face = ({ id, name }: { id: string; name: string }) => (
-  <div class={`face face-${(Number.parseInt(id.slice(0, 6), 16) || 0) % FACES}`} aria-hidden="true">
-    {initial(name)}
-  </div>
-);
+/** The picture that somebody shows, or else their initial on a colour that depends on who they are. */
+export function Face({ id, name }: { id: string; name: string }) {
+  const store = useStore();
+  const photo = useValue((state) =>
+    state.settings?.id === id ? state.settings.photo : state.overview?.people.find((entry) => entry.id === id)?.photo,
+  );
+  return (
+    <div class={`face face-${(Number.parseInt(id.slice(0, 6), 16) || 0) % FACES}`} aria-hidden="true">
+      {photo ? <img src={store.backend.pictureUrl(photo)} alt="" draggable={false} /> : initial(name)}
+    </div>
+  );
+}
 
 /** The number of new messages. A quiet one is not worth a look at once. */
 export const Unread = ({ count, isQuiet = false }: { count: number; isQuiet?: boolean }) =>

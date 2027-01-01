@@ -553,6 +553,14 @@ pub(crate) struct PersonDto {
     pub(crate) unread: u64,
     pub(crate) added_at: u64,
     pub(crate) last: Option<LastMessageDto>,
+    /// Names their picture for the webview, if they show one.
+    pub(crate) photo: Option<String>,
+}
+
+/// Names the picture of `owner`, a contact or `me`, in an address for the webview.
+/// The mark makes another picture another address.
+pub(crate) fn photo_id(owner: &str, mark: [u8; 8]) -> String {
+    format!("photo-{owner}-{:016x}", u64::from_be_bytes(mark))
 }
 
 impl PersonDto {
@@ -570,7 +578,9 @@ impl PersonDto {
             call: message.call.map(Into::into),
             at: message.stored_at,
         });
+        let photo = contact.photo;
         Ok(Self {
+            photo: photo.map(|mark| photo_id(&contact.profile.to_string(), mark)),
             id: contact.profile.to_string(),
             name: contact.name,
             blocked: contact.state == ContactState::Blocked,
@@ -963,6 +973,8 @@ pub(crate) struct SettingsDto {
     pub(crate) protection: ProtectionDto,
     pub(crate) version: &'static str,
     pub(crate) public_relays: bool,
+    /// Names the picture of the owner for the webview, if they show one.
+    pub(crate) photo: Option<String>,
 }
 
 #[cfg(test)]

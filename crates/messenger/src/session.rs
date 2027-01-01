@@ -37,7 +37,7 @@ use crate::{
     peers::{Dial, Session},
     protocol::{
         Acknowledgement, ConversationEvent, FIRST_WITH_GROUPS, Hello, MAX_FILE_REQUESTS,
-        MAX_UNACKNOWLEDGED, Message, Outdated, Signal, VERSION, Violation,
+        MAX_UNACKNOWLEDGED, Message, Outdated, Photo, Signal, VERSION, Violation,
     },
     transfer::{self, Answer},
 };
@@ -381,6 +381,7 @@ async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: imp
         group_inbox,
     };
     let is_greeted_too = is_greeted.clone();
+    let is_greeted_for_photo = is_greeted.clone();
     let result = select! {
         () = session.is_outdated.notified() => Err(End::Outdated),
         result = write(&session.conn, urgent_queue, part_queue) => result,
@@ -388,6 +389,7 @@ async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: imp
         result = read_signals(context, session, is_greeted) => result,
         result = reader.run(establish) => result,
         result = send_events(context, session, &outbound) => result,
+        result = show_photo(context, &outbound, is_greeted_for_photo) => result,
         result = transfer::serve(context, session, &outbound, request_queue) => result,
         result = transfer::fetch(context, session, &outbound, answer_queue) => result,
         result = talk_about_groups(context, session, &outbound, is_greeted_too, group_queues) => {
@@ -478,6 +480,28 @@ async fn talk_about_groups(
     }
 }
 
+/// Shows the contact the picture of the owner, and again whenever it changes.
+async fn show_photo(
+    context: &Context,
+    outbound: &Outbound,
+    mut is_greeted: watch::Receiver<bool>,
+) -> Endless {
+    // Nothing goes ahead of the greeting.
+    if is_greeted.wait_for(|greeted| *greeted).await.is_ok() {
+        let mut photo = context.photo.subscribe();
+        loop {
+            let shown = photo.borrow_and_update().clone();
+            if let Some(jpeg) = shown {
+                outbound.reply(&Message::Photo(Photo { jpeg }))?;
+            }
+            if photo.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+    std::future::pending().await
+}
+
 /// Sends the queue in order whenever this is the connection in use.
 async fn send_events(context: &Arc<Context>, session: &Session, outbound: &Outbound) -> Endless {
     let contact = session.contact;
@@ -543,8 +567,23 @@ impl Reader<'_> {
                     queue(&self.answers, Answer::Unavailable(answer.hash))?;
                 }
                 Message::Group(message) => self.group_inbox.put(message)?,
+                Message::Photo(photo) => self.photo(photo.jpeg).await?,
             }
         }
+    }
+
+    /// Keeps the picture that the contact shows of themselves.
+    async fn photo(&self, jpeg: Vec<u8>) -> Result<(), End> {
+        let contact = self.session.contact;
+        let is_new = self
+            .context
+            .db
+            .run(move |store| store.set_contact_photo(&contact, &jpeg))
+            .await??;
+        if is_new {
+            self.context.reporter.report(Event::ContactsChanged);
+        }
+        Ok(())
     }
 
     async fn greeting(&self) -> Result<Hello, End> {

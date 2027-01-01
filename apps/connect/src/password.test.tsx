@@ -16,6 +16,7 @@ const PROTECTED: Settings = {
   protection: { password: true, panic: false },
   version: '1',
   publicRelays: true,
+  photo: null,
 };
 
 afterEach(() => {

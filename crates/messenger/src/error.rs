@@ -25,6 +25,9 @@ pub enum Error {
     /// The owner's name is empty, too long or has control characters.
     #[error("the name is not acceptable")]
     InvalidName,
+    /// A picture of the owner is not a JPEG of the allowed size.
+    #[error("the picture is not acceptable")]
+    InvalidPhoto,
     /// Invites need a relay and none is configured.
     #[error("invites need a relay")]
     NoRelay,
