@@ -35,6 +35,15 @@ pub(crate) struct ShelfDto {
     pub(crate) emoji: Vec<String>,
     /// Contacts whose safety number the user has compared.
     pub(crate) verified: Vec<String>,
+    /// Lists of conversations that the user has put together.
+    pub(crate) folders: Vec<FolderDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct FolderDto {
+    pub(crate) name: String,
+    pub(crate) talks: Vec<String>,
 }
 
 /// When each contact was last connected, in Unix seconds, by profile.
@@ -139,7 +148,7 @@ mod tests {
     fn a_shelf_has_the_shape_that_the_interface_expects() {
         let shelf = json!({
             "pinned": ["a"], "muted": ["group:b"], "drafts": { "a": "text" }, "emoji": ["+"],
-            "verified": ["c"],
+            "verified": ["c"], "folders": [{ "name": "d", "talks": ["a"] }],
         });
         let read: ShelfDto = from_value(shelf.clone()).unwrap();
         assert_eq!(to_value(&read).unwrap(), shelf);

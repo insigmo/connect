@@ -58,14 +58,14 @@ describe('the list of conversations', () => {
     expect(names()).toEqual(['Марина', 'Олег', 'Поход']);
     expect(place.textContent).toContain(t.people.isPinned);
     await act(async () => store.saveShelf());
-    expect(sent('saveShelf').at(-1)).toEqual([{ pinned: [person.id], muted: [], drafts: {}, emoji: [], verified: [] }]);
+    expect(sent('saveShelf').at(-1)).toEqual([{ pinned: [person.id], muted: [], drafts: {}, emoji: [], verified: [], folders: [] }]);
     // Nothing has changed since.
     store.saveShelf();
     expect(sent('saveShelf')).toHaveLength(1);
   });
 
   it('does not count muted conversations as news', async () => {
-    const shelf = async () => ({ pinned: [], muted: [person.id], drafts: {}, emoji: [], verified: [] });
+    const shelf = async () => ({ pinned: [], muted: [person.id], drafts: {}, emoji: [], verified: [], folders: [] });
     const { backend } = standIn({ people: [{ ...person, unread: 3 }, { ...OLEG, unread: 2 }] }, [], { shelf });
     await show(backend);
     expect(document.querySelector('.tabs .unread')!.textContent).toContain('2');
@@ -73,7 +73,7 @@ describe('the list of conversations', () => {
   });
 
   it('brings the drafts of the last start back and stores new ones', async () => {
-    const shelf = async () => ({ pinned: [], muted: [], drafts: { [person.id]: 'Почти' }, emoji: [], verified: [] });
+    const shelf = async () => ({ pinned: [], muted: [], drafts: { [person.id]: 'Почти' }, emoji: [], verified: [], folders: [] });
     const { store, sent } = await open([message], { shelf });
     expect(document.querySelector('textarea')!.value).toBe('Почти');
     await write('.compose textarea', 'Почти всё');

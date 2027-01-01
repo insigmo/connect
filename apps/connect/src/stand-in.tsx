@@ -65,7 +65,7 @@ export function standIn(overview: Partial<Overview>, messages: Message[] = [], c
     takeOpenedTalk: async () => null,
     noticeAccess: async () => ({ allowed: true, awake: true }),
     pictureUrl: (id) => `picture:${id}`,
-    shelf: async () => ({ pinned: [], muted: [], drafts: {}, emoji: [], verified: [] }),
+    shelf: async () => ({ pinned: [], muted: [], drafts: {}, emoji: [], verified: [], folders: [] }),
     calls: async () => 'available',
     call: async () => null,
     callQuality: async () => ({ height: 720, delay: 126 }),
@@ -107,8 +107,9 @@ export async function show(backend: Backend) {
 }
 
 afterEach(() => {
-  render(null, place);
-  place.remove();
+  // A test of a plain function has drawn nothing.
+  if (place) render(null, place);
+  place?.remove();
   localStorage.clear();
 });
 

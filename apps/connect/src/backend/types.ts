@@ -486,6 +486,11 @@ export type AppEvent =
   | { type: 'talkOpened' };
 
 /** How the user has arranged the conversations, each named by its key. */
+export interface Folder {
+  name: string;
+  talks: string[];
+}
+
 export interface Shelf {
   /** Above all others, in this order. */
   pinned: string[];
@@ -497,6 +502,8 @@ export interface Shelf {
   emoji: string[];
   /** Contacts whose safety number the user has compared. */
   verified: string[];
+  /** Lists of conversations that the user has put together. */
+  folders: Folder[];
 }
 
 /** How much a notice tells to whoever sees the screen. */

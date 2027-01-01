@@ -27,7 +27,7 @@ import type {
 import { errorText, t } from './i18n';
 import { unstyled } from './links';
 import { plain } from './format';
-import { emptyShelf, keyOfPage, toggle, withEmoji, without } from './shelf';
+import { emptyShelf, keyOfPage, toggle, withEmoji, without, withFolder } from './shelf';
 import { groupKey } from './talk';
 import { Player, type Playing, voiceName } from './voice';
 
@@ -573,6 +573,17 @@ export class Store {
   }
 
   /** Marks that the safety number of a contact was compared, or takes the mark back. */
+  toggleInFolder(name: string, talk: string) {
+    this.set({ shelf: { ...this.state.shelf, folders: withFolder(this.state.shelf.folders, name, talk) } });
+    this.#shelfChanged();
+  }
+
+  removeFolder(name: string) {
+    const folders = this.state.shelf.folders.filter((folder) => folder.name !== name);
+    this.set({ shelf: { ...this.state.shelf, folders } });
+    this.#shelfChanged();
+  }
+
   toggleVerified(contact: string) {
     this.set({ shelf: { ...this.state.shelf, verified: toggle(this.state.shelf.verified, contact) } });
     this.#shelfChanged();

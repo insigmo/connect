@@ -252,6 +252,7 @@ let shelf: Shelf = {
   drafts: isArranged ? { [MARINA]: 'Захвати ещё' } : {},
   emoji: ['👍', '😂', '❤️'],
   verified: [],
+  folders: [],
 };
 // Scene `unread` has more new messages than fit into the window.
 if (scene === 'unread') people[0]!.unread = 24;

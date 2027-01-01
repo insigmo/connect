@@ -397,6 +397,9 @@ small { font-size: .8125rem; color: var(--muted); }
 .finder .field::-webkit-search-cancel-button { display: none; }
 .finder > .i { position: absolute; left: 14px; top: calc(var(--tap) / 2 - 11px); width: 22px; height: 22px; color: var(--muted); pointer-events: none; }
 .finder .sq { position: absolute; right: 8px; top: 0; }
+.views { margin: 8px var(--gutter); overflow-x: auto; scrollbar-width: none; flex: none; }
+.views button { flex: 1 0 auto; padding: 0 14px; }
+.views-empty { padding: 24px var(--gutter); text-align: center; }
 .results { padding-bottom: 96px; }
 .results h2 { padding: 14px var(--gutter) 0; font-size: .875rem; color: var(--muted); }
 .results .found-list { margin: 6px 0 0; }

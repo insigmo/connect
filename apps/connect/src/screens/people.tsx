@@ -6,10 +6,11 @@ import { unstyled } from '../links';
 import { dateAndTime, fingerprint, listTime, nowSeconds, plain } from '../format';
 import { useHold } from '../hold';
 import { Menu, MenuItem, type Point, pointOf } from '../menu';
-import { conversations, type Entry, isGroup, pageOf } from '../shelf';
+import { conversations, type Entry, inView, isGroup, pageOf, type View } from '../shelf';
 import { useStore, useValue } from '../store';
 import { type Talk, talkWith } from '../talk';
 import { callText } from './call';
+import { FolderRow, FoldersDialog } from './folders';
 import { GroupCard, groupName, InvitationDialog, InvitationRow } from './groups';
 import { Messages, useSearch } from './search';
 import { DeliveryMark, Dialog, Face, Icon, IconButton, Name, Unread } from '../ui';
@@ -28,7 +29,11 @@ export function PeoplePage() {
   const query = useValue((state) => state.query);
   const pinned = useValue((state) => state.shelf.pinned);
   const [opened, setOpened] = useState<string | null>(null);
+  const folders = useValue((state) => state.shelf.folders);
+  const [chosen, setView] = useState<View>('all');
   if (!overview) return null;
+  // A folder that was removed leaves everything.
+  const view = chosen.startsWith('folder:') && !folders.some((folder) => `folder:${folder.name}` === chosen) ? 'all' : chosen;
   const chats = conversations(overview, pinned);
   const { requests, followed } = overview;
   const invitations = overview.groups.filter((group) => group.standing === 'invited');
@@ -81,16 +86,21 @@ export function PeoplePage() {
         <Results chats={cards(found)} query={query} />
       ) : (
         <>
+          <FolderRow view={view} onView={setView} />
+          {view !== 'all' && inView(chats, view, folders).length === 0 && (
+            <p class="hint views-empty">{view === 'online' ? t.folders.nobody : t.folders.empty}</p>
+          )}
           <ul class="list">
+            {view !== 'all' && cards(inView(chats, view, folders))}
             {/* New requests need an answer, so they are not left below a long list. */}
-            {requests.filter((entry) => !entry.approved).map((entry) => (
+            {view === 'all' && requests.filter((entry) => !entry.approved).map((entry) => (
               <RequestRow key={entry.id} request={entry} onOpen={() => setOpened(entry.id)} />
             ))}
-            {invitations.map((group) => (
+            {view === 'all' && invitations.map((group) => (
               <InvitationRow key={group.id} group={group} onOpen={() => setOpened(group.id)} />
             ))}
-            {cards(chats)}
-            {waiting.length > 0 && (
+            {view === 'all' && cards(chats)}
+            {view === 'all' && waiting.length > 0 && (
               <li>
                 {/* Nothing can be done about them now, so they stay out of the way. */}
                 <details class="waiting-list" open={chats.length === 0}>
@@ -184,6 +194,7 @@ interface RowProps {
 export function ChatRow({ name, isOpen, unread, talk, children, menu }: RowProps) {
   const store = useStore();
   const [menuAt, setMenu] = useState<Point | null>(null);
+  const [isFiling, setFiling] = useState(false);
   const isPinned = useValue((state) => state.shelf.pinned.includes(talk.key));
   const isMuted = useValue((state) => state.shelf.muted.includes(talk.key));
   const hold = useHold(setMenu);
@@ -217,10 +228,14 @@ export function ChatRow({ name, isOpen, unread, talk, children, menu }: RowProps
             <MenuItem icon={isMuted ? 'bell' : 'mute'} onClick={() => store.toggleMuted(talk.key)}>
               {isMuted ? t.people.unmute : t.people.mute}
             </MenuItem>
+            <MenuItem icon="chats" onClick={() => setFiling(true)}>
+              {t.folders.title}
+            </MenuItem>
             {menu}
           </ul>
         </Menu>
       )}
+      {isFiling && <FoldersDialog talk={talk.key} onClose={() => setFiling(false)} />}
     </>
   );
 }

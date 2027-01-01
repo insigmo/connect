@@ -1,10 +1,10 @@
 // The order of the conversations, and what the user has decided about each of them.
 
-import type { Group, Overview, Person, Shelf } from './backend/types';
+import type { Folder, Group, Overview, Person, Shelf } from './backend/types';
 import type { Page } from './store';
 import { groupKey } from './talk';
 
-export const emptyShelf: Shelf = { pinned: [], muted: [], drafts: {}, emoji: [], verified: [] };
+export const emptyShelf: Shelf = { pinned: [], muted: [], drafts: {}, emoji: [], verified: [], folders: [] };
 
 /** How many emoji are remembered. */
 const EMOJI = 24;
@@ -40,6 +40,22 @@ export function conversations(overview: Overview | null, pinned: string[]): Entr
   return inOrder([...people, ...groups], pinned);
 }
 
+/** What the list of conversations is narrowed down to: a folder has its name after the colon. */
+export type View = 'all' | 'online' | `folder:${string}`;
+
+export function inView(entries: Entry[], view: View, folders: Folder[]): Entry[] {
+  if (view === 'all') return entries;
+  if (view === 'online') return entries.filter((entry) => !isGroup(entry) && entry.online);
+  const talks = folders.find((folder) => `folder:${folder.name}` === view)?.talks ?? [];
+  return entries.filter((entry) => talks.includes(keyOf(entry)));
+}
+
+/** A folder that is new begins with the conversation for which it was made. */
+export function withFolder(folders: Folder[], name: string, talk: string): Folder[] {
+  if (!folders.some((folder) => folder.name === name)) return [...folders, { name, talks: [talk] }];
+  return folders.map((folder) => (folder.name === name ? { name, talks: toggle(folder.talks, talk) } : folder));
+}
+
 /** Adds what is missing at the end, or takes it out. */
 export const toggle = (list: string[], entry: string) =>
   list.includes(entry) ? list.filter((other) => other !== entry) : [...list, entry];
@@ -50,5 +66,6 @@ export const withEmoji = (list: string[], emoji: string) =>
 export function without(shelf: Shelf, talk: string): Shelf {
   const { [talk]: _, ...drafts } = shelf.drafts;
   const others = (list: string[]) => list.filter((other) => other !== talk);
-  return { ...shelf, pinned: others(shelf.pinned), muted: others(shelf.muted), drafts, verified: others(shelf.verified) };
+  const folders = shelf.folders.map(({ name, talks }) => ({ name, talks: others(talks) }));
+  return { ...shelf, pinned: others(shelf.pinned), muted: others(shelf.muted), drafts, verified: others(shelf.verified), folders };
 }
