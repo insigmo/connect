@@ -552,6 +552,8 @@ export interface Backend {
   messages(contact: string, start: PageStart, limit: number): Promise<Message[]>;
   /** Newest first. */
   search(query: string, contact: string | null, before: number | null): Promise<Found[]>;
+  /** What has not reached its recipient yet, newest first. */
+  waiting(): Promise<Found[]>;
   send(contact: string, draft: Draft): Promise<void>;
   edit(contact: string, id: string, text: string): Promise<void>;
   remove(contact: string, id: string): Promise<void>;

@@ -228,6 +228,10 @@ const screens = [
   ['me-notices', 'people', section('Уведомления')],
   ['me-privacy', 'people', section('Приватность')],
   ['me-protected', 'protected', section('Приватность')],
+  ['outbox', 'people', async (page) => {
+    await tab('Настройки')(page);
+    await page.getByRole('button', { name: /^Очередь отправки/ }).click();
+  }],
   ['password', 'password'],
   ['me-look', 'people', section('Оформление')],
   ['me-files', 'people', section('Загрузка файлов')],

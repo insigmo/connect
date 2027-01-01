@@ -63,6 +63,19 @@ export function MePage() {
             </span>
             <Icon name="next" />
           </button>
+          <button
+            type="button"
+            class="row-button"
+            aria-current={page?.kind === 'outbox' ? 'true' : undefined}
+            onClick={() => store.open({ kind: 'outbox' })}
+          >
+            <Icon name="send" />
+            <span>
+              <strong>{t.outbox.title}</strong>
+              <small>{t.outbox.row}</small>
+            </span>
+            <Icon name="next" />
+          </button>
         </div>
         <div class="row-list">
           {row('notices', 'bell', t.notices.kinds[settings.notices])}

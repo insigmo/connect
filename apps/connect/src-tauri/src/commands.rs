@@ -56,6 +56,7 @@ macro_rules! handler {
             crate::commands::unblock_contact,
             crate::commands::remove_contact,
             crate::commands::clear_chat,
+            crate::commands::waiting,
             crate::commands::messages,
             crate::commands::search,
             crate::commands::send,
@@ -272,6 +273,11 @@ pub(crate) async fn block_contact(app: Shared<'_>, id: String) -> Result<(), Cod
 #[tauri::command]
 pub(crate) async fn unblock_contact(app: Shared<'_>, id: String) -> Result<(), Code> {
     app.unblock_contact(&id).await
+}
+
+#[tauri::command]
+pub(crate) async fn waiting(app: Shared<'_>) -> Result<Vec<FoundDto>, Code> {
+    app.waiting().await
 }
 
 #[tauri::command]

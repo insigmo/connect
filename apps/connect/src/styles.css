@@ -794,6 +794,9 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 /* ---------- Search ---------- */
 .pad > input[type="search"] { border-radius: var(--round-field); padding-inline: 20px; }
 .found-list { margin: 0 calc(-1 * var(--gutter)); }
+.waiting-messages li { display: flex; align-items: center; gap: 4px; padding-right: 8px; }
+.waiting-messages li > button:first-child { flex: 1; min-width: 0; }
+.waiting-messages li > button.sq { width: var(--tap); flex: none; padding: 0; justify-content: center; }
 .found-list button { width: 100%; display: flex; align-items: center; gap: 14px; padding: 10px var(--gutter); text-align: left; }
 .found-list button:active { background: var(--raised); }
 .found-list button:focus-visible { outline-offset: -3px; }

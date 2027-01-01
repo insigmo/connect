@@ -51,6 +51,8 @@ const RETRY_PAUSE: Duration = Duration::from_secs(15);
 const STOP_PATIENCE: Duration = Duration::from_secs(10);
 /// Messages found at once.
 const FOUND_LEN: usize = 50;
+/// More than anyone reads through.
+const MAX_WAITING_SHOWN: usize = 200;
 /// Calls of the history read at once.
 const CALLS_LEN: usize = 50;
 
@@ -640,6 +642,17 @@ impl App {
             let found = store.search(&query, contact.as_ref(), before, FOUND_LEN)?;
             let found = found.into_iter();
             found
+                .map(|message| FoundDto::read(store, message))
+                .collect()
+        };
+        Ok(self.messenger()?.read(read).await?)
+    }
+
+    /// The messages that wait for their recipients, of all conversations.
+    pub(crate) async fn waiting(&self) -> Result<Vec<FoundDto>, Code> {
+        let read = |store: &Store| {
+            let waiting = store.waiting_messages(MAX_WAITING_SHOWN)?.into_iter();
+            waiting
                 .map(|message| FoundDto::read(store, message))
                 .collect()
         };

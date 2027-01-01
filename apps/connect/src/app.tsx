@@ -11,6 +11,7 @@ import { GroupChat, GroupPage, NewGroupPage } from './screens/groups';
 import { CallsPage, CallView } from './screens/call';
 import { MePage } from './screens/me';
 import { MovePage } from './screens/move';
+import { OutboxPage } from './screens/outbox';
 import { PasswordScreen } from './screens/password';
 import { PeoplePage } from './screens/people';
 import { PersonPage } from './screens/person';
@@ -139,6 +140,8 @@ function PageView({ page }: { page: Page }) {
       return <SectionPage key={page.section} section={page.section} />;
     case 'move':
       return <MovePage />;
+    case 'outbox':
+      return <OutboxPage />;
   }
 }
 

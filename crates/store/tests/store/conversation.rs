@@ -643,6 +643,26 @@ fn damaged_events_never_cause_a_panic_or_an_error() {
 }
 
 #[test]
+fn what_has_not_arrived_is_listed_newest_first() {
+    let (mut alice, mut bob) = alice_and_bob();
+    alice.say(profile(2), 1, "arrives");
+    deliver(&mut alice, &mut bob);
+    alice.say(profile(2), 2, "waits");
+    let taken_back = alice.say(profile(2), 3, "taken back");
+    alice.say(profile(2), 4, "waits too");
+    alice
+        .store
+        .delete_message(&profile(2), taken_back, NOW)
+        .unwrap();
+
+    let waiting = alice.store.waiting_messages(10).unwrap();
+
+    let texts = waiting.into_iter().map(|message| message.content.text);
+    assert_eq!(texts.collect::<Vec<_>>(), ["waits too", "waits"]);
+    assert!(bob.store.waiting_messages(10).unwrap().is_empty());
+}
+
+#[test]
 fn a_cleared_conversation_stays_empty_on_this_device_only() {
     let (mut alice, mut bob) = alice_and_bob();
     let first = alice.say(profile(2), 1, "first");

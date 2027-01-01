@@ -485,6 +485,12 @@ export const backend: Backend = {
     find(personId).blocked = false;
     emit({ type: 'people' });
   },
+  async waiting() {
+    return Object.entries(conversations)
+      .flatMap(([contact, all]) => all.map((message) => ({ contact, message })))
+      .filter(({ message }) => message.mine && message.delivery === 'waiting' && !message.deleted)
+      .sort((one, other) => other.message.position - one.message.position);
+  },
   async clearChat(personId) {
     find(personId);
     conversations[personId] = [];

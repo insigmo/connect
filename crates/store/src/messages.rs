@@ -293,6 +293,21 @@ impl Store {
         Ok(())
     }
 
+    /// Own messages that have not reached their contact yet, the newest first.
+    /// Returns at most `limit`, and never more than [`MAX_PAGE_LEN`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error.
+    pub fn waiting_messages(&self, limit: usize) -> Result<Vec<Message>, StoreError> {
+        self.load_messages(
+            "WHERE messages.outgoing = 1 AND messages.status = 0 AND messages.deleted = 0
+               AND messages.position IS NOT NULL AND messages.call IS NULL
+             ORDER BY messages.position DESC LIMIT ?1",
+            params![page_len(limit)],
+        )
+    }
+
     /// Empties the conversation on this device only: the contact keeps theirs and
     /// is not told. What has not left yet is not sent. The rows stay, empty, so
     /// that nothing which arrives again brings a message back.
