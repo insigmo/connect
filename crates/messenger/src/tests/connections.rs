@@ -1,14 +1,18 @@
 //! Which connections are kept and which devices are believed.
 
+use std::sync::Arc;
+
 use connect_core::identity::DeviceRecord;
+use connect_net::Connection;
 
 use super::{
-    Phone, Rogue, alice_and_bob, befriend, hear_acknowledgement, profile_key, relay, tell,
+    Phone, Rogue, alice_and_bob, befriend, hear, hear_acknowledgement, profile_key, relay, tell,
     tell_event, text_event, until, until_closed,
 };
 use crate::{
-    Draft, Error, Event,
-    protocol::{Message, Outdated},
+    Draft, Error, Event, events,
+    peers::Peers,
+    protocol::{MAX_UNACKNOWLEDGED, Message, Outdated},
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -133,6 +137,83 @@ async fn an_old_phone_is_told_while_it_is_connected() {
         let known = friend.messenger.read(move |store| store.contact(&moved));
         assert_eq!(known.await.unwrap().unwrap().device, new.record());
     }
+}
+
+/// The contact decides about duplicate connections here. The old phone takes the
+/// news so slowly that the new phone is served before the news is on its way.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_phone_that_reads_slowly_is_still_told() {
+    let (relay, _server) = relay().await;
+    let phone = Phone::new(1, "Phone", &relay).await;
+    let is_larger = |seed: &u8| profile_key(*seed).public() > phone.id();
+    let seed = (2..50).find(is_larger).unwrap();
+    let old = Rogue::new(seed, &relay).await;
+    old.befriend(&phone).await;
+    // More messages than a peer takes in without reading them, so that the news
+    // has to wait behind them.
+    for _ in 0..MAX_UNACKNOWLEDGED {
+        phone.say(old.id(), "unread").await;
+    }
+    let old_conn = old.join(&phone).await;
+    // It has begun to send them.
+    assert!(matches!(hear(&old_conn).await, Message::Event(_)));
+
+    let new = Rogue::on_device(seed, 60, 2, &relay).await;
+    let _new_conn = new.join(&phone).await;
+    until("the new device in use", async || {
+        let current = phone.messenger.context.peers.current(&new.id());
+        current.is_some_and(|session| session.conn.node_id() == new.record.node())
+    })
+    .await;
+    // First what was on its way already, then the news.
+    loop {
+        match hear(&old_conn).await {
+            Message::Event(_) => {}
+            Message::Outdated(news) => {
+                assert_eq!(news.record, new.record.encode());
+                break;
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+}
+
+/// A call can move away from the old device while that is still being told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_to_an_old_device_is_no_duplicate() {
+    let (relay, _server) = relay().await;
+    let own = Rogue::new(1, &relay).await;
+    let is_larger = |seed: &u8| profile_key(*seed).public() > own.id();
+    let seed = (2..50).find(is_larger).unwrap();
+    let old = Rogue::new(seed, &relay).await;
+    let new = Rogue::on_device(seed, 60, 2, &relay).await;
+
+    // The far ends have to be kept, or the connections close.
+    let (_old_end, old_conn) = connection(&old, &own).await;
+    let (_new_end, new_conn) = connection(&new, &own).await;
+    let peers = Arc::new(Peers::new(own.id()));
+    let reporter = Arc::new(events::channel().0);
+    let old = peers.register(old_conn, reporter.clone());
+    old.establish();
+    old.session.set_in_call(true);
+    let new = peers.register(new_conn, reporter);
+    new.establish();
+    old.session.set_in_call(false);
+    peers.close_duplicate(&old.session);
+
+    let news = old.session.conn.send_message(b"you are outdated").await;
+    assert!(news.is_ok(), "closed before it was told: {news:?}");
+}
+
+/// Both ends of a new connection from `client` to `server`.
+async fn connection(client: &Rogue, server: &Rogue) -> (Connection, Connection) {
+    let address = server.endpoint.address();
+    let accept = async {
+        let incoming = server.endpoint.accept().await.unwrap();
+        incoming.accept().await.unwrap()
+    };
+    let (far, near) = tokio::join!(client.endpoint.connect(&address), accept);
+    (far.unwrap(), near)
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -8,6 +8,10 @@
 //!
 //! A connection with a call is spared until the call is over: the media cannot move
 //! to another one.
+//!
+//! Only two connections to the same device are duplicates. A connection to a
+//! device that the contact has left is not closed here: its session first tells
+//! that device why, and closing discards what is on its way.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -95,6 +99,10 @@ impl Session {
 
     pub(crate) fn set_in_call(&self, is_in_call: bool) {
         self.is_in_call.send_replace(is_in_call);
+    }
+
+    fn is_to_same_device(&self, other: &Self) -> bool {
+        self.conn.node_id() == other.conn.node_id()
     }
 }
 
@@ -185,9 +193,12 @@ impl Peers {
     /// Closes a duplicate that was spared because of a call.
     pub(crate) fn close_duplicate(&self, session: &Arc<Session>) {
         // Under the lock, so that it is not the one in use a moment later.
-        let _state = self.state();
+        let state = self.state();
         let is_needed = *session.is_current.borrow() || *session.is_in_call.borrow();
-        if self.own < session.contact && !is_needed {
+        let mut sessions = state.sessions.get(&session.contact).into_iter().flatten();
+        let is_duplicate =
+            sessions.any(|used| *used.is_current.borrow() && used.is_to_same_device(session));
+        if self.own < session.contact && is_duplicate && !is_needed {
             session.conn.close();
         }
     }
@@ -234,7 +245,8 @@ impl Entry {
         self.session.is_established.store(true, Ordering::Relaxed);
         for other in sessions.iter().filter(|s| !Arc::ptr_eq(s, &self.session)) {
             other.is_current.send_replace(false);
-            if self.peers.own < contact && !*other.is_in_call.borrow() {
+            let is_duplicate = other.is_to_same_device(&self.session);
+            if self.peers.own < contact && is_duplicate && !*other.is_in_call.borrow() {
                 other.conn.close();
             }
         }
