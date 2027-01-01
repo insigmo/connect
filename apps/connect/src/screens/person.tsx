@@ -169,6 +169,9 @@ export function PersonPage({ contact }: { contact: string }) {
               {isMuted ? t.person.muted : t.person.sound}
             </button>
           </div>
+          <button type="button" class="big quiet" onClick={() => store.push({ kind: 'media', talk: contact })}>
+            {t.media.title}
+          </button>
           <NameField label={t.person.name} name={person.name} onSave={rename} />
           <Keys contact={contact} quantumSafe={person.quantumSafe} />
           {person.blocked ? (

@@ -180,6 +180,12 @@ const screens = [
     await page.locator('.compose button[type=submit]').dispatchEvent('contextmenu');
     await page.locator('dialog[open] input').fill('2099-01-01T09:00');
   }],
+  ...['Фото', 'Файлы', 'Ссылки'].map((tabName, index) => [['media-photos', 'media-files', 'media-links'][index], 'people', async (page) => {
+    await open('Марина')(page);
+    await page.locator('.chead h1 button').click();
+    await open('Фото, файлы и ссылки')(page);
+    await open(tabName)(page);
+  }]),
   ['groups', 'groups'],
   ['group-invitation', 'groups', (page) => page.getByRole('button', { name: /Хор на Пушкинской/ }).click()],
   ['group-new', 'groups', async (page) => {

@@ -10,6 +10,7 @@ import { AddPage } from './screens/add';
 import { GroupChat, GroupPage, NewGroupPage } from './screens/groups';
 import { CallsPage, CallView } from './screens/call';
 import { MePage } from './screens/me';
+import { MediaPage } from './screens/media';
 import { MovePage } from './screens/move';
 import { OutboxPage } from './screens/outbox';
 import { PasswordScreen } from './screens/password';
@@ -142,6 +143,8 @@ function PageView({ page }: { page: Page }) {
       return <MovePage />;
     case 'outbox':
       return <OutboxPage />;
+    case 'media':
+      return <MediaPage key={page.talk} talk={page.talk} />;
   }
 }
 

@@ -45,7 +45,8 @@ export type Page =
   | { kind: 'newChat' }
   | { kind: 'settings'; section: Section }
   | { kind: 'move' }
-  | { kind: 'outbox' };
+  | { kind: 'outbox' }
+  | { kind: 'media'; talk: string };
 
 export type Section = 'profile' | 'notices' | 'privacy' | 'look' | 'files' | 'keys' | 'blocked' | 'backup' | 'about';
 

@@ -362,6 +362,9 @@ export function GroupPage({ group: id }: { group: string }) {
               <p class="meta">{group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
             </div>
           </div>
+          <button type="button" class="big quiet" onClick={() => store.push({ kind: 'media', talk: groupKey(id) })}>
+            {t.media.title}
+          </button>
           {canManage && <NameField label={t.group.name} name={group.name ?? ''} onSave={rename} />}
           <section class="box">
             <h2>{t.group.members}</h2>
