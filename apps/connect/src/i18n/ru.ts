@@ -232,6 +232,7 @@ export const ru = {
     today: 'Сегодня',
     yesterday: 'Вчера',
     placeholder: 'Сообщение',
+    mention: 'Кого назвать',
     placeholderTo: (name: string) => `Сообщение, ${name}`,
     caption: 'Подпись',
     send: 'Отправить',

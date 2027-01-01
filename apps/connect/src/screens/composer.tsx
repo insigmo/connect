@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { useCloser } from '../menu';
 import { hasKeyboard } from '../platform';
 import { emptyComposition, useStore, useValue } from '../store';
-import { authorName, type Talk } from '../talk';
+import { authorName, groupKey, type Talk } from '../talk';
 import { Icon, IconButton } from '../ui';
 import { isVoice } from '../voice';
 import { EmojiPanel } from './emoji';
@@ -32,6 +32,25 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
   const [isSending, setSending] = useState(false);
   const [hasEmoji, setEmoji] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const members = useValue((state) => (talk.isGroup ? state.overview?.groups.find((group) => groupKey(group.id) === key)?.members : undefined));
+  // Read from the field itself: every letter that is typed draws the composer again.
+  const caret = input.current?.selectionStart ?? text.length;
+  const called = /(^|\s)@([^\s@]*)$/u.exec(text.slice(0, caret));
+  const begun = called?.[2]?.toLocaleLowerCase(t.locale);
+  const named =
+    begun === undefined
+      ? []
+      : (members ?? []).flatMap((member) => {
+          const name = member.mine || member.name === null ? '' : plain(member.name);
+          const fits = name.toLocaleLowerCase(t.locale).startsWith(begun) && name.toLocaleLowerCase(t.locale) !== begun;
+          return name && fits ? [{ id: member.id, name }] : [];
+        });
+  const mention = (name: string) => {
+    const field = input.current!;
+    field.focus();
+    field.setRangeText(`@${name} `, caret - begun!.length - 1, caret, 'end');
+    store.typed(key, field.value);
+  };
   const isEmpty = text.trim() === '' && files.length === 0;
   const canSend = !isEmpty && !isSending;
   const canRecord = useValue((state) => state.canRecord);
@@ -137,6 +156,9 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
     } else if (event.key === 'ArrowUp' && !isCommand && !event.altKey && !text && files.length === 0 && !replyTo && !editing) {
       event.preventDefault();
       onEditLast();
+    } else if (event.key === 'Tab' && !event.shiftKey && named[0]) {
+      event.preventDefault();
+      mention(named[0].name);
     } else if (event.key === 'Enter' && !event.shiftKey && hasKeyboard()) {
       // On a touch keyboard it begins a new line, as people expect there.
       event.preventDefault();
@@ -186,6 +208,17 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
                 label={isVoice(file.name) ? t.voice.remove : t.chat.removeFile(plain(file.name))}
                 onClick={() => removeFile(file.token)}
               />
+            </li>
+          ))}
+        </ul>
+      )}
+      {named.length > 0 && (
+        <ul class="mentions" aria-label={t.chat.mention}>
+          {named.map((member) => (
+            <li key={member.id}>
+              <button type="button" onClick={() => mention(member.name)}>
+                @<bdi>{member.name}</bdi>
+              </button>
             </li>
           ))}
         </ul>

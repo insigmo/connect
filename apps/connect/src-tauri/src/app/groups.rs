@@ -368,7 +368,7 @@ fn quote(
     })
 }
 
-fn parse_group(text: &str) -> Result<GroupId, Code> {
+pub(super) fn parse_group(text: &str) -> Result<GroupId, Code> {
     from_hex(text)
         .map(GroupId::from_bytes)
         .ok_or(Code::UnknownGroup)

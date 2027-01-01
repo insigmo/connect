@@ -10,11 +10,15 @@ use std::{
 };
 
 use connect_messenger::Messenger;
-use connect_store::Store;
+use connect_store::{PageStart, Store, StoreError};
 use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 
-use super::{App, groups::StandingDto, shelf::read_shelf};
+use super::{
+    App, NAME,
+    groups::{StandingDto, parse_group},
+    shelf::read_shelf,
+};
 use crate::{
     dto::{AppEvent, Overview},
     error::Code,
@@ -56,6 +60,9 @@ pub(crate) struct NoticeDto {
     pub(crate) missed_call: bool,
     /// Messages that the user has not read.
     pub(crate) unread: u64,
+    /// How many of them have come since the last look.
+    #[serde(skip)]
+    pub(crate) fresh: u64,
 }
 
 impl NoticeDto {
@@ -98,7 +105,8 @@ impl Seen {
         for notice in current {
             let earlier = before.get(&notice.talk).copied().unwrap_or_default();
             if notice.unread > earlier {
-                news.new.push(notice);
+                let fresh = notice.unread - earlier;
+                news.new.push(NoticeDto { fresh, ..notice });
             } else if notice.unread == 0 && earlier > 0 {
                 news.gone.push(notice.talk);
             }
@@ -144,6 +152,7 @@ fn standing(overview: &Overview) -> Vec<NoticeDto> {
             file: last.and_then(|last| last.file_name.clone()),
             missed_call: false,
             unread: if is_invited { 1 } else { group.unread },
+            fresh: 0,
         }
     });
     let requests = overview.requests.iter();
@@ -158,7 +167,42 @@ fn standing(overview: &Overview) -> Vec<NoticeDto> {
     people.chain(groups).chain(requests).collect()
 }
 
-fn read_setting(store: &Store) -> Result<NoticesDto, connect_store::StoreError> {
+/// More new messages than this are not searched for a mention.
+const MENTION_DEPTH: u64 = 50;
+
+/// Whether `text` calls the one with this name: `@` and the whole name, which no
+/// letter or digit touches from outside.
+fn mentions(text: &str, name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    let text = text.to_lowercase();
+    let wanted = format!("@{}", name.to_lowercase());
+    text.match_indices(&wanted).any(|(at, found)| {
+        !text[..at].ends_with(char::is_alphanumeric)
+            && !text[at + found.len()..].starts_with(char::is_alphanumeric)
+    })
+}
+
+/// Whether one of the new messages of a group calls the owner.
+fn is_called(store: &Store, notice: &NoticeDto, name: &str) -> Result<bool, StoreError> {
+    let group = notice
+        .talk
+        .strip_prefix("group:")
+        .and_then(|group| parse_group(group).ok());
+    let Some(group) = group.filter(|_| !notice.request) else {
+        return Ok(false);
+    };
+    let depth = usize::try_from(notice.fresh.min(MENTION_DEPTH)).unwrap_or_default();
+    let newest = store.group_messages(&group, PageStart::Newest, depth)?;
+    let calls = newest.iter().filter(|message| !message.is_blocked);
+    Ok(calls
+        .into_iter()
+        .any(|message| mentions(&message.content.text, name)))
+}
+
+fn read_setting(store: &Store) -> Result<NoticesDto, StoreError> {
     let stored = store.setting(SETTING)?;
     let parse = |stored: Vec<u8>| serde_json::from_slice(&stored).ok();
     Ok(stored.and_then(parse).unwrap_or_default())
@@ -185,11 +229,26 @@ impl App {
             // A failure of the storage is reported where it happens.
             let read = |store: &Store| {
                 let muted = read_shelf(store)?.muted;
-                Ok((Overview::read(store)?, read_setting(store)?, muted))
+                let name = store.setting(NAME)?.unwrap_or_default();
+                Ok((Overview::read(store)?, read_setting(store)?, muted, name))
             };
-            if let Ok((overview, notices, muted)) = messenger.read(read).await {
-                let News { mut new, gone } = seen.compare(&overview);
-                new.retain(|notice| notice.request || !muted.contains(&notice.talk));
+            if let Ok((overview, notices, muted, name)) = messenger.read(read).await {
+                let News { new, gone } = seen.compare(&overview);
+                let name = String::from_utf8(name).unwrap_or_default();
+                // Whoever is called hears of it also from a group without sound.
+                let heard = move |store: &Store| {
+                    let mut heard = Vec::new();
+                    for notice in new {
+                        let is_wanted = notice.request
+                            || !muted.contains(&notice.talk)
+                            || is_called(store, &notice, &name)?;
+                        if is_wanted {
+                            heard.push(notice);
+                        }
+                    }
+                    Ok(heard)
+                };
+                let new = messenger.read(heard).await.unwrap_or_default();
                 for talk in gone {
                     (self.report)(AppEvent::NoticeGone { talk });
                 }
@@ -324,5 +383,15 @@ mod tests {
         let notice = serde_json::to_string(&news.new.remove(0).plain()).unwrap();
         assert!(!notice.contains("secret") && !notice.contains("Name"));
         assert!(notice.contains("\"unread\":4"));
+    }
+
+    #[test]
+    fn a_mention_is_the_whole_name_after_an_at_sign() {
+        assert!(mentions("@Олег, ты где?", "Олег"));
+        assert!(mentions("спроси @анна петровна!", "Анна Петровна"));
+        assert!(!mentions("@Олегович пришёл", "Олег"));
+        assert!(!mentions("пиши на a@oleg.ru", "oleg"));
+        assert!(!mentions("Олег, ты где?", "Олег"));
+        assert!(!mentions("@", ""));
     }
 }
