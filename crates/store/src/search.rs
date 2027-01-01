@@ -4,7 +4,19 @@ use connect_core::identity::ProfileId;
 use rusqlite::{Connection, Transaction, params};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{Message, Position, Store, StoreError, contacts::find_contact, messages::page_len};
+use crate::{
+    Message, Position, Store, StoreError, contacts::find_contact, database::time_to_db,
+    messages::page_len,
+};
+
+/// Bounds of the time when a message was stored here, in Unix seconds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Period {
+    /// The first second of it.
+    pub since: Option<u64>,
+    /// The first second that is not part of it.
+    pub until: Option<u64>,
+}
 
 /// Words beyond this number are ignored.
 const MAX_QUERY_WORDS: usize = 32;
@@ -33,6 +45,23 @@ impl Store {
         before: Option<Position>,
         limit: usize,
     ) -> Result<Vec<Message>, StoreError> {
+        self.search_within(query, contact, Period::default(), before, limit)
+    }
+
+    /// As [`Store::search`], among the messages of `period`. A period with an
+    /// empty query gives every message of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn search_within(
+        &self,
+        query: &str,
+        contact: Option<&ProfileId>,
+        period: Period,
+        before: Option<Position>,
+        limit: usize,
+    ) -> Result<Vec<Message>, StoreError> {
         let contact_id = match contact {
             Some(profile) => {
                 let found = find_contact(&self.conn, profile)?;
@@ -40,18 +69,30 @@ impl Store {
             }
             None => None,
         };
-        let Some(expression) = match_expression(query) else {
+        let expression = match_expression(query);
+        let everything = query.trim().is_empty() && period != Period::default();
+        if expression.is_none() && !everything {
             return Ok(Vec::new());
+        }
+        let matching = if expression.is_some() {
+            "messages.id IN (SELECT rowid FROM message_search WHERE message_search MATCH ?1)"
+        } else {
+            "?1 IS NULL AND messages.deleted = 0 AND messages.call IS NULL"
         };
         self.load_messages(
-            "WHERE messages.id IN (SELECT rowid FROM message_search WHERE message_search MATCH ?1)
-               AND (?2 IS NULL OR messages.contact = ?2) AND messages.position < ?3
-             ORDER BY messages.position DESC LIMIT ?4",
+            &format!(
+                "WHERE {matching}
+                   AND (?2 IS NULL OR messages.contact = ?2) AND messages.position < ?3
+                   AND messages.stored_at >= ?5 AND messages.stored_at < ?6
+                 ORDER BY messages.position DESC LIMIT ?4"
+            ),
             params![
                 expression,
                 contact_id,
                 before.map_or(i64::MAX, |position| position.0),
-                page_len(limit)
+                page_len(limit),
+                period.since.map_or(0, time_to_db),
+                period.until.map_or(i64::MAX, time_to_db)
             ],
         )
     }

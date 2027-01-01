@@ -36,7 +36,7 @@ export const backend: Backend = {
   removeContact: (id) => call('remove_contact', { id }),
 
   messages: (contact, start, limit) => call('messages', { contact, start, limit }),
-  search: (query, contact, before) => call('search', { query, contact, before }),
+  search: (query, contact, before, period) => call('search', { query, contact, before, ...period }),
   send: (contact, draft) => call('send', { contact, draft }),
   edit: (contact, id, text) => call('edit', { contact, id, text }),
   remove: (contact, id) => call('remove', { contact, id }),

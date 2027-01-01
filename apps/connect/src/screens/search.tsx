@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Found } from '../backend/types';
+import type { Found, Period } from '../backend/types';
 import { listTime, nowSeconds, plain } from '../format';
 import { errorText, t } from '../i18n';
 import { unstyled } from '../links';
@@ -26,17 +26,27 @@ interface Search {
   more: () => void;
 }
 
+const ANY_TIME: Period = { since: null, until: null };
+
+/** Midnight here of a day of a date field, or of the day that is `later` days after it. */
+export function midnight(day: string, later = 0): number | null {
+  const [year, month, date] = day.split('-').map(Number);
+  return year && month && date ? new Date(year, month - 1, date + later).getTime() / 1000 : null;
+}
+
 /** Messages with the words of `query`, of one person or of all. */
-export function useSearch(query: string, contact: string | null): Search {
+export function useSearch(query: string, contact: string | null, { since, until }: Period = ANY_TIME): Search {
   const store = useStore();
   const [found, setFound] = useState<Found[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const latest = useRef('');
+  const asked = JSON.stringify([query, since, until]);
 
   const read = async (before: number | null, known: Found[]) => {
-    const wanted = query;
+    const wanted = asked;
     try {
-      const page = await store.backend.search(wanted, contact, before);
+      const period: [Period?] = since === null && until === null ? [] : [{ since, until }];
+      const page = await store.backend.search(query, contact, before, ...period);
       // The user may have typed on in the meantime.
       if (latest.current !== wanted) return;
       setFound([...known, ...page]);
@@ -47,14 +57,14 @@ export function useSearch(query: string, contact: string | null): Search {
   };
 
   useEffect(() => {
-    latest.current = query;
-    if (!query.trim()) {
+    latest.current = asked;
+    if (!query.trim() && since === null && until === null) {
       setFound(null);
       return;
     }
     const timer = setTimeout(() => void read(null, []), PAUSE_MS);
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [asked]);
 
   return { found, hasMore, more: () => found && void read(found.at(-1)!.message.position, found) };
 }
@@ -107,7 +117,15 @@ export function Messages({ search: { found, hasMore, more }, query, isFromList =
 export function SearchPage({ contact }: { contact: string | null }) {
   const store = useStore();
   const [query, setQuery] = useState('');
-  const search = useSearch(query, contact);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const search = useSearch(query, contact, { since: midnight(from), until: midnight(to, 1) });
+  const day = (label: string, value: string, change: (value: string) => void) => (
+    <label>
+      <span>{label}</span>
+      <input type="date" class="field" value={value} onInput={(event) => change(event.currentTarget.value)} />
+    </label>
+  );
   return (
     <>
       <PageHead title={contact ? t.search.titleIn(store.nameOf(contact)) : t.search.title} />
@@ -122,6 +140,10 @@ export function SearchPage({ contact }: { contact: string | null }) {
             value={query}
             onInput={(event) => setQuery(event.currentTarget.value)}
           />
+          <div class="period">
+            {day(t.search.from, from, setFrom)}
+            {day(t.search.to, to, setTo)}
+          </div>
           <div role="status">
             {!search.found && <p class="hint">{t.search.hint}</p>}
             {search.found?.length === 0 && <p class="hint">{t.search.nothing}</p>}

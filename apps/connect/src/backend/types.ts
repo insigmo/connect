@@ -486,6 +486,12 @@ export type AppEvent =
   | { type: 'talkOpened' };
 
 /** How the user has arranged the conversations, each named by its key. */
+/** Unix seconds; `until` is the first one that is not part of it. */
+export interface Period {
+  since: number | null;
+  until: number | null;
+}
+
 export interface Folder {
   name: string;
   talks: string[];
@@ -558,7 +564,7 @@ export interface Backend {
   /** Oldest first. */
   messages(contact: string, start: PageStart, limit: number): Promise<Message[]>;
   /** Newest first. */
-  search(query: string, contact: string | null, before: number | null): Promise<Found[]>;
+  search(query: string, contact: string | null, before: number | null, period?: Period): Promise<Found[]>;
   /** What has not reached its recipient yet, newest first. */
   waiting(): Promise<Found[]>;
   send(contact: string, draft: Draft): Promise<void>;

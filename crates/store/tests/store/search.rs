@@ -1,6 +1,6 @@
 //! Text search in Russian and English.
 
-use connect_store::{MessageContent, StoreError};
+use connect_store::{MessageContent, Period, StoreError};
 
 use crate::{NOW, Person, alice_and_bob, attachment, deliver, id, profile};
 
@@ -133,4 +133,32 @@ fn results_come_in_pages_and_can_be_limited_to_a_contact() {
         alice.store.search("bob", Some(&profile(9)), None, 3),
         Err(StoreError::UnknownContact)
     ));
+}
+
+#[test]
+fn a_period_narrows_the_search_and_alone_lists_everything_of_it() {
+    const DAY: u64 = 86_400;
+    let (mut alice, _) = alice_and_bob();
+    for (number, text, at) in [(1, "first day", NOW), (2, "second day", NOW + DAY)] {
+        let content = MessageContent::text(text);
+        alice
+            .store
+            .send_message(&profile(2), id(number), content, at)
+            .unwrap();
+    }
+    let texts = |query: &str, since, until| {
+        let period = Period { since, until };
+        let found = alice.store.search_within(query, None, period, None, 10);
+        let found = found.unwrap().into_iter();
+        found
+            .map(|message| message.content.text)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(texts("day", None, Some(NOW + DAY)), ["first day"]);
+    assert_eq!(texts("", Some(NOW + DAY), None), ["second day"]);
+    assert_eq!(texts("", Some(NOW), None), ["second day", "first day"]);
+    assert!(texts("first", Some(NOW + DAY), None).is_empty());
+    assert!(texts("", None, None).is_empty());
+    assert!(texts("?!", Some(NOW), None).is_empty());
 }

@@ -514,15 +514,17 @@ export const backend: Backend = {
           : all.filter((entry) => entry.position > start.position).slice(0, limit);
     return structuredClone(page);
   },
-  async search(text, contact, before) {
+  async search(text, contact, before, period) {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     const from = contact ? [contact] : people.map((entry) => entry.id);
     return from
       .flatMap((entry) => conversation(entry).map((found) => ({ contact: entry, message: found })))
       .filter(({ message: found }) => {
         const content = [found.text, ...found.files.map((entry) => entry.name)].join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u);
-        return words.length > 0 && words.every((word) => content.some((other) => other.startsWith(word)));
+        const isNarrowed = !text.trim() && (period?.since ?? period?.until ?? null) !== null;
+        return (words.length > 0 || (isNarrowed && !found.deleted && !found.call)) && words.every((word) => content.some((other) => other.startsWith(word)));
       })
+      .filter(({ message: found }) => found.storedAt >= (period?.since ?? 0) && found.storedAt < (period?.until ?? Infinity))
       .filter(({ message: found }) => before === null || found.position < before)
       .sort((a, b) => b.message.position - a.message.position)
       .slice(0, 50);

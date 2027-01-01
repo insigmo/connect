@@ -487,6 +487,8 @@ export const ru = {
   },
 
   search: {
+    from: 'С даты',
+    to: 'По дату',
     title: 'Поиск',
     titleIn: (name: string) => `Поиск: ${name}`,
     placeholder: 'Слово или имя файла',

@@ -389,7 +389,11 @@ async fn two_people_meet_and_talk() {
         host.conversation(&guest_id).await[0].reactions.len() == 1
     })
     .await;
-    let found = guest.app.search("ПРИВ".into(), None, None).await.unwrap();
+    let found = guest
+        .app
+        .search("ПРИВ".into(), None, None, connect_store::Period::default())
+        .await
+        .unwrap();
     assert!(found.len() == 1 && found[0].contact == host_id);
 
     host.app.remove(&guest_id, &own.id).await.unwrap();

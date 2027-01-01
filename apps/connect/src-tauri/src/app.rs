@@ -18,7 +18,7 @@ use std::{
 use connect_core::{content_store::ContentHash, identity::ProfileId, invite::Invite};
 use connect_messenger::{CallState, Draft, Error, Event, Events, Messenger, call::Call};
 use connect_net::{RelayState, Relays};
-use connect_store::{ContactState, MessageRef, Position, Store};
+use connect_store::{ContactState, MessageRef, Period, Position, Store};
 use tokio::{
     sync::Notify,
     task::{AbortHandle, spawn_blocking},
@@ -635,11 +635,12 @@ impl App {
         query: String,
         contact: Option<&str>,
         before: Option<i64>,
+        period: Period,
     ) -> Result<Vec<FoundDto>, Code> {
         let contact = contact.map(parse_profile).transpose()?;
         let before = before.map(Position::from_number);
         let read = move |store: &Store| {
-            let found = store.search(&query, contact.as_ref(), before, FOUND_LEN)?;
+            let found = store.search_within(&query, contact.as_ref(), period, before, FOUND_LEN)?;
             let found = found.into_iter();
             found
                 .map(|message| FoundDto::read(store, message))

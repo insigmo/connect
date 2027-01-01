@@ -167,6 +167,13 @@ const screens = [
     await open('Марина')(page);
     await page.locator('.chead h1 button').click();
   }],
+  ['search-dates', 'people', async (page) => {
+    await open('Марина')(page);
+    await page.locator('.chead h1 button').click();
+    await open('Поиск')(page);
+    await page.getByLabel('С даты').fill('2020-01-01');
+    await page.locator('.found-list').waitFor();
+  }],
   ['groups', 'groups'],
   ['group-invitation', 'groups', (page) => page.getByRole('button', { name: /Хор на Пушкинской/ }).click()],
   ['group-new', 'groups', async (page) => {

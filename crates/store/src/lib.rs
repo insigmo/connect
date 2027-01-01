@@ -108,3 +108,4 @@ pub use messages::{
 pub use moving::Staging;
 pub use outbox::{FIRST_RETRY_DELAY_SECS, MAX_RETRY_DELAY_SECS};
 pub use schema::SCHEMA_VERSION;
+pub use search::Period;

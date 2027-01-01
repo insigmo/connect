@@ -306,8 +306,11 @@ pub(crate) async fn search(
     query: String,
     contact: Option<String>,
     before: Option<i64>,
+    since: Option<u64>,
+    until: Option<u64>,
 ) -> Result<Vec<FoundDto>, Code> {
-    app.search(query, contact.as_deref(), before).await
+    let period = connect_store::Period { since, until };
+    app.search(query, contact.as_deref(), before, period).await
 }
 
 #[tauri::command]
