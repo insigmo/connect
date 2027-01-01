@@ -461,6 +461,12 @@ impl Connection {
     pub fn close(&self) {
         self.inner.close(CLOSE_DONE, b"");
     }
+
+    /// Whether the connection has ended, whichever side ended it.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.inner.close_reason().is_some()
+    }
 }
 
 impl fmt::Debug for Connection {

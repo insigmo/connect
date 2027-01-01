@@ -236,9 +236,16 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    /// Makes this the connection in use, after the peer has said hello.
-    pub(crate) fn establish(&self) {
+    /// Makes this the connection in use, after the peer has said hello. Returns
+    /// false for a connection that has ended in the meantime.
+    pub(crate) fn establish(&self) -> bool {
         let mut state = self.peers.state();
+        // It may have been closed as a duplicate while its greeting was still being
+        // handled. Then it must not close the one that stayed, or none is left.
+        // Duplicates are closed under this lock, so the answer holds.
+        if self.session.conn.is_closed() {
+            return false;
+        }
         let contact = self.session.contact;
         let sessions = state.sessions.entry(contact).or_default();
         let was_online = is_online(sessions);
@@ -256,6 +263,7 @@ impl Entry {
             let online = true;
             self.reporter.report(Event::Presence { contact, online });
         }
+        true
     }
 
     /// Whether the contact has another connection.

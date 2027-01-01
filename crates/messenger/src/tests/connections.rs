@@ -251,6 +251,35 @@ async fn a_connection_to_an_old_device_is_no_duplicate() {
     assert!(news.is_ok(), "closed before it was told: {news:?}");
 }
 
+/// Both were greeted at about the same moment. The one that was closed as a duplicate
+/// must not then close the one that stayed, or nothing is left to carry anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_duplicate_cannot_take_over() {
+    let (relay, _server) = relay().await;
+    let own = Rogue::new(1, &relay).await;
+    let is_larger = |seed: &u8| profile_key(*seed).public() > own.id();
+    let seed = (2..50).find(is_larger).unwrap();
+    let other = Rogue::new(seed, &relay).await;
+
+    // The far ends have to be kept, or the connections close.
+    let (_first_end, first_conn) = connection(&other, &own).await;
+    let (_second_end, second_conn) = connection(&other, &own).await;
+    let peers = Arc::new(Peers::new(own.id()));
+    let reporter = Arc::new(events::channel().0);
+    let first = peers.register(first_conn, reporter.clone());
+    let second = peers.register(second_conn, reporter);
+    second.establish();
+    first.establish();
+
+    let sent = second.session.conn.send_message(b"still here").await;
+    assert!(
+        sent.is_ok(),
+        "the connection that stayed was closed: {sent:?}"
+    );
+    let used = peers.current(&other.id()).unwrap();
+    assert!(Arc::ptr_eq(&used, &second.session));
+}
+
 /// Both ends of a new connection from `client` to `server`.
 async fn connection(client: &Rogue, server: &Rogue) -> (Connection, Connection) {
     let address = server.endpoint.address();

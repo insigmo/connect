@@ -267,8 +267,9 @@ async fn serve(context: &Arc<Context>, conn: Connection, dial: Option<Dial>) {
     let contact = session.contact;
 
     let establish = || {
-        entry.establish();
-        context.call_connected(&session);
+        if entry.establish() {
+            context.call_connected(&session);
+        }
     };
     let end = converse(context, &session, establish).await;
     if matches!(end, End::Outdated) {
