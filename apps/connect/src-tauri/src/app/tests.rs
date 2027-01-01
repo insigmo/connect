@@ -489,9 +489,10 @@ async fn a_file_arrives_once_and_can_be_saved() {
         .unwrap();
     assert_eq!(fs::read(&target).unwrap(), content);
     assert_eq!(guest.app.saved_path(&token), Ok(target));
-    let (kind, shown) = guest.app.picture(&file.hash).await.unwrap();
+    let shown = guest.app.picture(&file.hash, None).await.unwrap();
+    let (kind, shown) = (shown.kind, shown.content);
     assert!(kind == "image/png" && shown == content);
-    assert!(guest.app.picture(&"0".repeat(64)).await.is_none());
+    assert!(guest.app.picture(&"0".repeat(64), None).await.is_none());
 
     // Presence and progress come as events, not only by reading again.
     let mut seen = Vec::new();

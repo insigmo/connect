@@ -370,6 +370,8 @@ export const ru = {
   },
 
   file: {
+    play: 'Проиграть',
+    read: 'Посмотреть',
     save: (name: string) => `Сохранить файл ${name}`,
     download: (name: string) => `Скачать файл ${name}`,
     retry: (name: string) => `Скачать ещё раз файл ${name}`,

@@ -113,14 +113,15 @@ async fn a_pasted_picture_is_shown_sent_and_passed_on() {
         ("снимок.png", content.len() as u64)
     );
     // The user sees it before it is sent.
-    let (kind, shown) = host.app.picture(&pasted.token).await.unwrap();
+    let shown = host.app.picture(&pasted.token, None).await.unwrap();
+    let (kind, shown) = (shown.kind, shown.content);
     assert!(kind == "image/png" && shown == content);
 
     let mut message = draft("");
     message.files = vec![pasted.token.clone()];
     host.app.send(&guest_id, message).await.unwrap();
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
-    assert!(host.app.picture(&pasted.token).await.is_none());
+    assert!(host.app.picture(&pasted.token, None).await.is_none());
 
     let arrived = async || {
         let message = guest.conversation(&host_id).await.pop();
@@ -141,7 +142,7 @@ async fn a_pasted_picture_is_shown_sent_and_passed_on() {
     })
     .await;
     // The stored one is still there.
-    assert!(guest.app.picture(&file.hash).await.is_some());
+    assert!(guest.app.picture(&file.hash, None).await.is_some());
     let unknown = guest.app.pick_stored(&"0".repeat(64), "x").await;
     assert!(unknown.is_err());
 }

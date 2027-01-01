@@ -63,6 +63,7 @@ macro_rules! handler {
             crate::commands::remove_contact,
             crate::commands::clear_chat,
             crate::commands::waiting,
+            crate::commands::read_text,
             crate::commands::scheduled,
             crate::commands::schedule,
             crate::commands::unschedule,
@@ -413,6 +414,11 @@ pub(crate) async fn schedule(
 #[tauri::command]
 pub(crate) async fn unschedule(app: Shared<'_>, id: String) -> Result<(), Code> {
     app.unschedule(&id).await
+}
+
+#[tauri::command]
+pub(crate) async fn read_text(app: Shared<'_>, hash: String) -> Result<String, Code> {
+    app.read_text(&hash).await
 }
 
 #[tauri::command]

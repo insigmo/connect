@@ -3,10 +3,10 @@
 import { useState } from 'preact/hooks';
 import type { Message, MessageFile, MessageRef } from '../backend/types';
 import { fileSize, plain } from '../format';
-import { t } from '../i18n';
+import { errorText, t } from '../i18n';
 import { progressKey, useStore, useValue } from '../store';
 import type { Talk } from '../talk';
-import { Icon, IconButton } from '../ui';
+import { Dialog, Icon, IconButton } from '../ui';
 import { isVoice } from '../voice';
 import { VoiceBar } from './voice';
 
@@ -70,7 +70,15 @@ export function Files({ message, talk, onOpen }: FilesProps) {
         .filter((file) => !isShown(file))
         .map((file) => {
           const row = <FileRow key={file.hash} file={file} message={message} talk={talk} />;
-          if (file.state !== 'present' || !isVoice(file.name)) return row;
+          if (file.state !== 'present') return row;
+          if (!isVoice(file.name)) {
+            return (
+              <div key={file.hash}>
+                {row}
+                <Inside file={file} />
+              </div>
+            );
+          }
           return (
             <VoiceBar key={file.hash} sound={soundOf(message, file)}>
               {row}
@@ -78,6 +86,49 @@ export function Files({ message, talk, onOpen }: FilesProps) {
           );
         })}
     </>
+  );
+}
+
+const isSound = (name: string) => /\.(mp3|wav|ogg|m4a|flac)$/i.test(name) && !isVoice(name);
+const isVideo = (name: string) => /\.(mp4|webm|mov|m4v)$/i.test(name);
+const isText = (name: string) => /\.(txt|md|log|csv|json|ini|toml|ya?ml|xml)$/i.test(name);
+
+/** What of a stored file can be played or read in the app. */
+function Inside({ file }: { file: MessageFile }) {
+  const store = useStore();
+  const [isOpen, setOpen] = useState(false);
+  const [text, setText] = useState<string | null>(null);
+  const name = plain(file.name);
+  const readIt = async () => {
+    try {
+      setText(await store.backend.readText(file.hash));
+    } catch (error) {
+      store.toast(errorText(error));
+    }
+  };
+  if (isText(file.name)) {
+    return (
+      <>
+        <button type="button" class="link inside-file" onClick={() => void readIt()}>
+          {t.file.read}
+        </button>
+        {text !== null && (
+          <Dialog title={name} onClose={() => setText(null)}>
+            <pre class="plain-text">{text}</pre>
+          </Dialog>
+        )}
+      </>
+    );
+  }
+  const Player = isVideo(file.name) ? 'video' : 'audio';
+  if (!isVideo(file.name) && !isSound(file.name)) return null;
+  // Nothing of it is read before somebody wants it.
+  return isOpen ? (
+    <Player class="player" controls autoplay src={store.backend.pictureUrl(file.hash)} aria-label={name} />
+  ) : (
+    <button type="button" class="link inside-file" onClick={() => setOpen(true)}>
+      {t.file.play}
+    </button>
   );
 }
 

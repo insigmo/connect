@@ -106,7 +106,12 @@ const conversations: Record<string, Message[]> = {
       files: ['раз.png', 'два.png', 'три.png'].map((name) => file(name, 48_213, 'present', name)),
     }),
     message(false, 'После! И захвати, пожалуйста, вот это', today(16, 53), {
-      files: [file('Ноты для скрипки.pdf', 2_411_520, 'present'), file('Запись репетиции.wav', 268_435_456, 'tooLarge')],
+      files: [
+        file('Ноты для скрипки.pdf', 2_411_520, 'present'),
+        file('Запись репетиции.wav', 268_435_456, 'tooLarge'),
+        file('Что взять.txt', 412, 'present'),
+        file('Этюд.mp3', 3_145_728, 'present'),
+      ],
     }),
     message(true, 'Хорошо, распечатаю', today(17, 24), { delivery: 'delivered', edited: true, reactions: [{ mine: false, reaction: '❤️' }] }),
     message(true, '', today(17, 30), { deleted: true, delivery: 'delivered' }),
@@ -502,6 +507,9 @@ export const backend: Backend = {
   },
   async unschedule(which) {
     later.splice(0, later.length, ...later.filter((entry) => entry.id !== which));
+  },
+  async readText() {
+    return 'Список покупок:\n- чай\n- печенье\n';
   },
   async waiting() {
     return Object.entries(conversations)

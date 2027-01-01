@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -189,16 +189,96 @@ fn mark_as_foreign(path: &Path) {
     }
 }
 
-/// A stored picture with its media type, or nothing if the content is not one of
-/// the few formats that a webview only draws. The name of a file proves nothing.
-pub(crate) fn read_picture(path: &Path) -> io::Result<Option<(&'static str, Vec<u8>)>> {
+/// Most of a sound or video that is handed over at once. A player asks for the rest.
+const MAX_PIECE_LEN: u64 = 4 * 1024 * 1024;
+/// A longer text is not shown, only saved.
+const MAX_TEXT_LEN: u64 = 1024 * 1024;
+
+/// What of a file the webview gets.
+pub(crate) struct Served {
+    pub(crate) kind: &'static str,
+    pub(crate) content: Vec<u8>,
+    /// Where `content` stands in the file, and how long the file is.
+    pub(crate) start: u64,
+    pub(crate) total: u64,
+}
+
+/// A stored picture whole, or a piece of a sound or a video from `range.0` up to
+/// and with `range.1`. Nothing of anything else: the content must begin like one
+/// of the few formats that a webview only draws or plays. The name of a file
+/// proves nothing.
+pub(crate) fn read_media(
+    path: &Path,
+    range: Option<(u64, Option<u64>)>,
+) -> io::Result<Option<Served>> {
     let mut file = File::open(path)?;
-    if file.metadata()?.len() > MAX_PICTURE_LEN {
+    let total = file.metadata()?.len();
+    let mut head = Vec::new();
+    (&mut file).take(12).read_to_end(&mut head)?;
+    let (kind, start, len) = if let Some(kind) = picture_type(&head) {
+        if total > MAX_PICTURE_LEN {
+            return Ok(None);
+        }
+        (kind, 0, total)
+    } else if let Some(kind) = played_type(&head) {
+        let start = range.map_or(0, |(start, _)| start);
+        let last = range.and_then(|(_, last)| last).unwrap_or(u64::MAX);
+        if start >= total || last < start {
+            return Ok(None);
+        }
+        let len = (last.min(total - 1) - start + 1).min(MAX_PIECE_LEN);
+        (kind, start, len)
+    } else {
         return Ok(None);
-    }
+    };
+    file.seek(SeekFrom::Start(start))?;
     let mut content = Vec::new();
-    file.read_to_end(&mut content)?;
-    Ok(picture_type(&content).map(|kind| (kind, content)))
+    file.take(len).read_to_end(&mut content)?;
+    Ok(Some(Served {
+        kind,
+        content,
+        start,
+        total,
+    }))
+}
+
+/// The content of a file that is shown as plain text. Bytes that are no UTF-8
+/// become signs that say so.
+pub(crate) fn read_text(path: &Path) -> Result<String, Code> {
+    let file = File::open(path).map_err(|_| Code::FileUnavailable)?;
+    let mut content = Vec::new();
+    let read = file.take(MAX_TEXT_LEN + 1).read_to_end(&mut content);
+    read.map_err(|_| Code::FileUnavailable)?;
+    if content.len() as u64 > MAX_TEXT_LEN {
+        return Err(Code::TextTooLong);
+    }
+    Ok(String::from_utf8_lossy(&content).into_owned())
+}
+
+fn played_type(content: &[u8]) -> Option<&'static str> {
+    match content {
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => Some("video/mp4"),
+        [0x1A, 0x45, 0xDF, 0xA3, ..] => Some("video/webm"),
+        [b'O', b'g', b'g', b'S', ..] => Some("audio/ogg"),
+        [b'I', b'D', b'3', ..] | [0xFF, 0xFB | 0xF3 | 0xF2, ..] => Some("audio/mpeg"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'A',
+            b'V',
+            b'E',
+            ..,
+        ] => Some("audio/wav"),
+        [b'f', b'L', b'a', b'C', ..] => Some("audio/flac"),
+        _ => None,
+    }
 }
 
 fn picture_type(content: &[u8]) -> Option<&'static str> {
@@ -316,5 +396,23 @@ mod tests {
         ] {
             assert_eq!(picture_type(other), None);
         }
+    }
+    #[test]
+    fn a_sound_is_handed_over_in_pieces_and_other_files_not_at_all() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("song.txt");
+        std::fs::write(&path, b"OggS and then the sound").unwrap();
+
+        let whole = read_media(&path, None).unwrap().unwrap();
+        assert_eq!((whole.kind, whole.start, whole.total), ("audio/ogg", 0, 23));
+        let piece = read_media(&path, Some((5, Some(7)))).unwrap().unwrap();
+        assert_eq!((piece.content.as_slice(), piece.start), (&b"and"[..], 5));
+        let rest = read_media(&path, Some((18, None))).unwrap().unwrap();
+        assert_eq!(rest.content, b"sound");
+        assert!(read_media(&path, Some((23, None))).unwrap().is_none());
+
+        std::fs::write(&path, b"<script>alert(1)</script>").unwrap();
+        assert!(read_media(&path, None).unwrap().is_none());
+        assert_eq!(read_text(&path).unwrap(), "<script>alert(1)</script>");
     }
 }

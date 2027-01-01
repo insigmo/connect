@@ -33,6 +33,7 @@ export const backend: Backend = {
   unblockContact: (id) => call('unblock_contact', { id }),
   clearChat: (id) => call('clear_chat', { id }),
   waiting: () => call('waiting'),
+  readText: (hash) => call('read_text', { hash }),
   schedule: (talk, text, at) => call('schedule', { talk, text, at }),
   scheduled: () => call('scheduled'),
   unschedule: (id) => call('unschedule', { id }),

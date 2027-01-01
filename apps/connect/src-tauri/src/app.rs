@@ -837,13 +837,24 @@ impl App {
     }
 
     /// A stored picture by its hash, or one that the user picked by its token.
-    pub(crate) async fn picture(&self, id: &str) -> Option<(&'static str, Vec<u8>)> {
+    pub(crate) async fn picture(
+        &self,
+        id: &str,
+        range: Option<(u64, Option<u64>)>,
+    ) -> Option<files::Served> {
         if self.status() == Status::Password {
             return None;
         }
         let path = self.file_of(id).await.ok()?;
-        let read = spawn_blocking(move || files::read_picture(&path));
+        let read = spawn_blocking(move || files::read_media(&path, range));
         read.await.ok()?.ok()?
+    }
+
+    /// A stored file as plain text.
+    pub(crate) async fn read_text(&self, hash: &str) -> Result<String, Code> {
+        let source = self.stored(parse_hash(hash)?).await?;
+        let read = spawn_blocking(move || files::read_text(&source));
+        read.await.map_err(|_| Failure::Internal)?
     }
 
     pub(crate) async fn invites(&self) -> Result<Vec<InviteDto>, Code> {

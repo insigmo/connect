@@ -580,6 +580,8 @@ export interface Backend {
   exportChat(id: string, name: string, password: string | null): Promise<boolean>;
   /** Opens a file that was saved under a password, and saves what is in it. */
   openExport(password: string): Promise<boolean>;
+  /** A stored file as plain text, if it is not too long for that. */
+  readText(hash: string): Promise<string>;
   /** Sends the text at this time, if the app runs then. */
   schedule(talk: string, text: string, at: number): Promise<void>;
   /** The next one first. */
@@ -627,7 +629,7 @@ export interface Backend {
   /** Asks where to put a copy. Returns nothing if the user cancelled. */
   saveFile(hash: string, name: string): Promise<Saved | null>;
   showSaved(token: string): Promise<void>;
-  /** Address for `<img>` of a stored picture, or of a picked one by its token. */
+  /** Address for `<img>`, `<audio>` or `<video>` of a stored file, or of a picked picture by its token. */
   pictureUrl(id: string): string;
 
   /** Whether voice messages can be made here. They can be heard everywhere. */

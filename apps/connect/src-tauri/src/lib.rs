@@ -106,8 +106,11 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(PICTURE, |context, request, responder| {
             let app = context.app_handle().state::<Arc<App>>().inner().clone();
             let id = request.uri().path().trim_start_matches('/').to_owned();
+            let range = request.headers().get(header::RANGE);
+            let range = range.and_then(|value| asked_range(value.to_str().ok()?));
             async_runtime::spawn(async move {
-                responder.respond(picture_response(app.picture(&id).await));
+                let served = app.picture(&id, range).await;
+                responder.respond(media_response(served, range.is_some()));
             });
         })
         .invoke_handler(commands::behind_the_password(commands::handler!()))
@@ -283,14 +286,37 @@ fn is_own_page(url: &Url) -> bool {
     }
 }
 
-fn picture_response(picture: Option<(&'static str, Vec<u8>)>) -> Response<Vec<u8>> {
+/// The first part of a `Range` header: a player asks for a sound or a video in pieces.
+fn asked_range(value: &str) -> Option<(u64, Option<u64>)> {
+    let (start, last) = value.strip_prefix("bytes=")?.split_once('-')?;
+    let last = last.split(',').next().and_then(|last| last.parse().ok());
+    Some((start.parse().ok()?, last))
+}
+
+fn media_response(served: Option<files::Served>, is_part: bool) -> Response<Vec<u8>> {
     let response = Response::builder()
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'")
         // The webview must not keep copies of its own.
         .header(header::CACHE_CONTROL, "no-store");
-    let response = match picture {
-        Some((kind, content)) => response.header(header::CONTENT_TYPE, kind).body(content),
+    let response = match served {
+        Some(served) => {
+            let response = response
+                .header(header::CONTENT_TYPE, served.kind)
+                .header(header::ACCEPT_RANGES, "bytes");
+            let end = served.start + served.content.len() as u64;
+            // Also unasked, if not everything is in this piece.
+            if is_part || end < served.total {
+                let (start, total) = (served.start, served.total);
+                let range = format!("bytes {start}-{}/{total}", end.saturating_sub(1));
+                response
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_RANGE, range)
+                    .body(served.content)
+            } else {
+                response.body(served.content)
+            }
+        }
         None => response.status(StatusCode::NOT_FOUND).body(Vec::new()),
     };
     // Every part of it is a constant that is known to be valid.
@@ -451,12 +477,25 @@ mod tests {
 
     #[test]
     fn a_picture_is_served_as_nothing_else() {
-        let found = picture_response(Some(("image/png", vec![1])));
+        let served = |content: &[u8], total| files::Served {
+            kind: "image/png",
+            content: content.to_vec(),
+            start: 0,
+            total,
+        };
+        let found = media_response(Some(served(&[1], 1)), false);
+        assert_eq!(found.status(), StatusCode::OK);
         assert_eq!(found.headers()[header::CONTENT_TYPE], "image/png");
         assert_eq!(found.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
-        let missing = picture_response(None);
+        let part = media_response(Some(served(&[1, 2], 9)), true);
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 0-1/9");
+        let missing = media_response(None, false);
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
         assert!(missing.body().is_empty());
+        assert_eq!(asked_range("bytes=5-"), Some((5, None)));
+        assert_eq!(asked_range("bytes=5-7, 9-"), Some((5, Some(7))));
+        assert_eq!(asked_range("bytes=-7"), None);
     }
 
     #[test]
@@ -481,8 +520,10 @@ mod tests {
             );
             assert!(!sources.contains("https:"), "{sources}");
         }
-        // Sound comes only from bytes that the page has got from a command.
-        assert_eq!(policy["media-src"], "blob:");
+        // Sound and video come from bytes that the page has got from a command, or from
+        // stored files that the protocol of the app checks before it hands them over.
+        let media = "blob: picture: http://picture.localhost";
+        assert_eq!(policy["media-src"], media);
         let capability = include_str!("../capabilities/main.json");
         let capability: serde_json::Value = serde_json::from_str(capability).unwrap();
         let allowed = ["core:event:allow-listen", "core:event:allow-unlisten"];
