@@ -8,7 +8,8 @@
 //!
 //! # Who is on the other side
 //!
-//! QUIC proves which device answered. Both sides then exchange their
+//! QUIC proves which device answered, with keys that only the hybrid X25519MLKEM768 has
+//! agreed, so that recorded traffic stays closed to a quantum computer. Both sides then exchange their
 //! [`DeviceRecord`](connect_core::identity::DeviceRecord), and a [`Connection`]
 //! exists only if the peer's record is validly signed and names that very
 //! device.
@@ -52,6 +53,7 @@ mod key;
 mod media;
 mod member_link;
 mod move_endpoint;
+mod quantum;
 mod relay;
 
 #[cfg(test)]

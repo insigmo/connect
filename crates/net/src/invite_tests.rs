@@ -29,6 +29,7 @@ use crate::{
     MessageError, PeerAddress, ReceivedRequest, RelayUrl, Relays, Stranger,
     connection::{read_part, write_frame, write_part},
     key,
+    tests::classical_only,
 };
 
 const SOON: Duration = Duration::from_secs(20);
@@ -810,4 +811,32 @@ fn an_introduction_names_a_few_relays_and_no_ip_address() {
     assert_eq!(address.node(), node);
     assert_eq!(address.relays(), &relays[1..=MAX_INTRODUCTION_RELAYS]);
     assert!(address.direct().is_empty());
+}
+
+#[tokio::test]
+async fn a_stranger_without_post_quantum_keys_is_not_heard() {
+    let (_, relay, _server) = run_relay_server().await.unwrap();
+    let relays = [relay.clone()];
+    let inviter = Person::new("Anna", &relays).await;
+    let builder = iroh::Endpoint::builder(presets::Minimal)
+        .crypto_provider(classical_only())
+        .relay_mode(RelayMode::custom([relay.clone()]))
+        .clear_ip_transports();
+    let peer = trust_test_relay(builder).bind().await.unwrap();
+    timeout(SOON, peer.online()).await.unwrap();
+
+    let dial = async {
+        let address = address_of(&inviter.endpoint, &relay);
+        // The refusal can come before or after the dialer is done.
+        if let Ok(conn) = peer.connect(address, INVITE_ALPN).await {
+            timeout(SOON, conn.closed()).await.unwrap();
+        }
+    };
+    let met = async { inviter.endpoint.receive().await.unwrap().meet().await };
+    let (answer, ()) = tokio::join!(met, dial);
+    let refused = matches!(
+        answer,
+        Err(ContactError::Connection(ConnectError::NotPostQuantum))
+    );
+    assert!(refused, "{:?}", answer.map(drop));
 }

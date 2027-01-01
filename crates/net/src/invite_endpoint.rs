@@ -27,6 +27,7 @@ use crate::{
     },
     endpoint::relay_only,
     key,
+    quantum::PostQuantumOnly,
 };
 
 /// Most relays named in an [`Introduction`].
@@ -269,6 +270,7 @@ impl InviteEndpoint {
             .secret_key(key.into_inner())
             .alpns(vec![INVITE_ALPN.to_vec(), MEMBER_ALPN.to_vec()])
             .relay_mode(relay_mode)
+            .hooks(PostQuantumOnly)
             .transport_config(transport_config());
         let inner = adjust(relay_only(builder))
             .bind()

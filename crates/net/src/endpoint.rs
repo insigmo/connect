@@ -21,6 +21,7 @@ use crate::{
     connection::{self, CLOSE_REFUSED, read_frame, write_frame},
     key,
     media::{CallAwareFactory, Shared},
+    quantum::PostQuantumOnly,
     relay::{Refusals, RelayState, knock, watched_check},
 };
 
@@ -73,6 +74,7 @@ pub(crate) fn builder(
     let mut builder = iroh::Endpoint::builder(presets::Minimal)
         .secret_key(key.into_inner())
         .relay_mode(relay_mode)
+        .hooks(PostQuantumOnly)
         .ca_tls_config(watched_check(refusals));
     if config.paths == Paths::RelayOnly {
         if relays.is_empty() {
@@ -173,6 +175,10 @@ pub enum ConnectError {
     /// a record that it received from its owner.
     #[error("the device record belongs to another device")]
     WrongNode,
+    /// The peer asked for keys that a quantum computer could recover later. This app
+    /// never does, so the peer is another program.
+    #[error("the peer does not protect the connection against quantum computers")]
+    NotPostQuantum,
 }
 
 impl From<MessageError> for ConnectError {
@@ -203,6 +209,8 @@ impl From<ConnectingError> for ConnectError {
     fn from(error: ConnectingError) -> Self {
         match error {
             ConnectingError::ConnectionError { source, .. } => source.into(),
+            // By the only hook there is, `PostQuantumOnly`.
+            ConnectingError::LocallyRejected { .. } => Self::NotPostQuantum,
             other => Self::Unreachable(Box::new(other)),
         }
     }

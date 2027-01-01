@@ -21,6 +21,10 @@ use iroh::{
     test_utils::run_relay_server,
     tls::CaTlsConfig,
 };
+use rustls::crypto::{
+    CryptoProvider,
+    ring::{self, kx_group},
+};
 use tokio::{net::UdpSocket, time::timeout};
 
 use crate::{
@@ -85,6 +89,67 @@ async fn raw_peer(alpn: &[u8]) -> iroh::Endpoint {
         .bind()
         .await
         .unwrap()
+}
+
+/// Only X25519, which a quantum computer would break.
+#[expect(deprecated, reason = "the peer of the test has no post-quantum keys")]
+pub(crate) fn classical_only() -> Arc<CryptoProvider> {
+    Arc::new(CryptoProvider {
+        kx_groups: vec![kx_group::X25519],
+        ..ring::default_provider()
+    })
+}
+
+async fn classical_peer() -> iroh::Endpoint {
+    iroh::Endpoint::builder(presets::Minimal)
+        .crypto_provider(classical_only())
+        .relay_mode(RelayMode::Disabled)
+        .clear_ip_transports()
+        .bind_addr(loopback())
+        .unwrap()
+        .alpns(vec![ALPN.to_vec()])
+        .bind()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_caller_without_post_quantum_keys_is_turned_away() {
+    let (listener, _) = start_direct().await;
+    let peer = classical_peer().await;
+    let address = listener.address().to_iroh();
+
+    let dial = async {
+        // The refusal can come before or after the dialer is done.
+        if let Ok(conn) = peer.connect(address, ALPN).await {
+            timeout(SOON, conn.closed()).await.unwrap();
+        }
+    };
+    let (answer, ()) = tokio::join!(accept(&listener), dial);
+    assert!(
+        matches!(answer, Err(ConnectError::NotPostQuantum)),
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_said_to_a_device_without_post_quantum_keys() {
+    let (dialer, _) = start_direct().await;
+    let peer = classical_peer().await;
+    let address = PeerAddress::from_iroh(raw_node(&peer), &peer.addr());
+
+    let listen = async {
+        let Ok(conn) = peer.accept().await.unwrap().await else {
+            return;
+        };
+        // It never learns who called.
+        assert!(timeout(SOON, conn.accept_bi()).await.unwrap().is_err());
+    };
+    let (answer, ()) = tokio::join!(dialer.connect(&address), listen);
+    assert!(
+        matches!(answer, Err(ConnectError::NotPostQuantum)),
+        "{answer:?}"
+    );
 }
 
 fn raw_node(peer: &iroh::Endpoint) -> NodeId {
