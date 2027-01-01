@@ -15,8 +15,8 @@ pub(crate) mod voice;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tauri::Theme;
 #[cfg(desktop)]
+use tauri::Theme;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, Runtime, State, Url, WebviewWindow, ipc::Invoke};
 use tauri_plugin_dialog::{DialogExt, FilePath};
