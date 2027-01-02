@@ -3567,8 +3567,8 @@ dependencies = [
 
 [[package]]
 name = "knocknock"
-version = "0.3.0"
-source = "git+https://github.com/insigmo/knocknock?tag=v0.3.0#a9e67fdc7e1eb4c7569f73ca98d4cac2678d9d13"
+version = "0.3.1"
+source = "git+https://github.com/insigmo/knocknock?tag=v0.3.1#e5d2c730ad74157492017a4894f9675d2b538928"
 dependencies = [
  "blake3",
  "bytes",
