@@ -5,7 +5,10 @@ use std::fmt;
 use connect_core::group_log::EntryHash;
 use serde::{Deserialize, Serialize};
 
-use super::rules::{GroupRules, is_channel_name};
+use super::{
+    board::Stroke,
+    rules::{GroupRules, is_channel_name},
+};
 use crate::{
     Attachment, InvalidContent, MAX_ATTACHMENTS, MAX_REACTION_LEN, MAX_TEXT_LEN, StoreError,
     event::{Redacted, is_file_name},
@@ -89,6 +92,13 @@ pub(crate) enum GroupAction {
         /// As for a pin.
         revision: u32,
     },
+    /// A line on the board of the group. Older versions keep the entry without
+    /// effect, as the next one.
+    Draw(Stroke),
+    /// Takes strokes off the board.
+    Erase {
+        targets: Vec<EntryHash>,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,7 +177,8 @@ impl GroupAction {
                 check(named, InvalidContent::FileName)
             }
             Self::Edit { text, .. } => is_short(text),
-            Self::Pin { .. } => Ok(()),
+            Self::Pin { .. } | Self::Erase { .. } => Ok(()),
+            Self::Draw(stroke) => check(stroke.is_valid(), InvalidContent::Stroke),
             Self::Rules { rules, .. } => check(
                 GroupRules::decode(rules).is_some(),
                 InvalidContent::TextTooLong,

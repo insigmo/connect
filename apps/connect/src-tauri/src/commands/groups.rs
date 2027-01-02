@@ -2,7 +2,7 @@
 
 use super::Shared;
 use crate::{
-    app::groups::{GapDto, GroupMessageDto, RecipientDto},
+    app::groups::{DrawnDto, GapDto, GroupMessageDto, RecipientDto, StrokeDto},
     app::groups::{LogEntryDto, RulesInput},
     dto::{DraftDto, PageStartDto},
     error::Code,
@@ -187,4 +187,27 @@ pub(crate) async fn set_member_blocked(
     blocked: bool,
 ) -> Result<(), Code> {
     app.set_member_blocked(&id, blocked).await
+}
+
+#[tauri::command]
+pub(crate) async fn group_board(app: Shared<'_>, group: String) -> Result<Vec<DrawnDto>, Code> {
+    app.group_board(&group).await
+}
+
+#[tauri::command]
+pub(crate) async fn draw_on_board(
+    app: Shared<'_>,
+    group: String,
+    stroke: StrokeDto,
+) -> Result<(), Code> {
+    app.draw_on_board(&group, stroke).await
+}
+
+#[tauri::command]
+pub(crate) async fn erase_from_board(
+    app: Shared<'_>,
+    group: String,
+    ids: Vec<String>,
+) -> Result<(), Code> {
+    app.erase_from_board(&group, ids).await
 }

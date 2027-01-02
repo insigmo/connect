@@ -301,6 +301,8 @@ pub(crate) fn apply(
             let at = change.sent_at;
             put_rules(conn, group.number, placed, rules, *revision, at)?;
         }
+        // The board is put together when it is looked at.
+        GroupAction::Draw(_) | GroupAction::Erase { .. } => {}
     }
     Ok(Vec::new())
 }
@@ -496,7 +498,8 @@ fn replay(
             Some(GroupAction::Rules { rules, revision }) => {
                 put_rules(conn, group.number, &placed, &rules, revision, sent_at)?;
             }
-            Some(GroupAction::Message(_)) | None => {}
+            Some(GroupAction::Message(_) | GroupAction::Draw(_) | GroupAction::Erase { .. })
+            | None => {}
         }
     }
     Ok(())

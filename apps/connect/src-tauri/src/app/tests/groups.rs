@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::app::groups::RulesInput;
+use crate::app::groups::{RulesInput, StrokeDto};
 
 impl Computer {
     /// The only group, as the interface gets it.
@@ -176,4 +176,55 @@ async fn what_is_saved_for_oneself_stays_alone() {
     assert_eq!(kept["text"], "на память");
     assert_eq!(kept["delivery"], "delivered");
     assert!(oleg.group().await.is_none(), "reached somebody else");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_see_what_either_draws_on_the_board() {
+    let (relays, _server) = relay().await;
+    let (ira, oleg) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (_, oleg_id) = introduce(&ira, &oleg).await;
+    let group = ira
+        .app
+        .create_group("Поход".into(), &[oleg_id])
+        .await
+        .unwrap();
+    until("the invitation", async || oleg.group().await.is_some()).await;
+    oleg.app.join_group(&group).await.unwrap();
+    let line = |color| StrokeDto {
+        color,
+        width: 10,
+        points: vec![(10, 20), (300, 400)],
+    };
+    ira.app.draw_on_board(&group, line(1)).await.unwrap();
+    oleg.app.draw_on_board(&group, line(2)).await.unwrap();
+    let colors = async |computer: &Computer| {
+        let board = computer.app.group_board(&group).await.unwrap();
+        let mut colors: Vec<_> = board.iter().map(|s| (s.color, s.mine)).collect();
+        colors.sort_unstable();
+        colors
+    };
+    until("both lines on both sides", async || {
+        colors(&ira).await == [(1, true), (2, false)]
+            && colors(&oleg).await == [(1, false), (2, true)]
+    })
+    .await;
+
+    // One takes the other's line off.
+    let board = oleg.app.group_board(&group).await.unwrap();
+    let theirs = board.iter().find(|s| !s.mine).unwrap().id.clone();
+    oleg.app
+        .erase_from_board(&group, vec![theirs])
+        .await
+        .unwrap();
+    until("one line on both sides", async || {
+        colors(&ira).await == [(2, false)] && colors(&oleg).await == [(2, true)]
+    })
+    .await;
+    let refused = ira.app.draw_on_board(&group, line(200)).await;
+    assert!(refused.is_err(), "{refused:?}");
+    // No message came of it.
+    assert!(oleg.group_conversation(&group).await.is_empty());
 }

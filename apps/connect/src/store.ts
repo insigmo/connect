@@ -45,6 +45,7 @@ export type Page =
   | { kind: 'newGroup' }
   | { kind: 'share' }
   | { kind: 'give' }
+  | { kind: 'board'; group: string }
   | { kind: 'add'; link: string }
   | { kind: 'newChat' }
   | { kind: 'settings'; section: Section }

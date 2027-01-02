@@ -407,6 +407,20 @@ export interface Draft {
   channel?: string | null;
 }
 
+/** A line drawn in one go, on the board of a group. */
+export interface Stroke {
+  /** Which of the colours of the board. */
+  color: number;
+  width: number;
+  points: [number, number][];
+}
+
+/** A stroke that is on a board. */
+export interface Drawn extends Stroke {
+  id: string;
+  mine: boolean;
+}
+
 /** The code of an offered file. It holds a secret, which is there to be shown. */
 export interface FileCode {
   link: string;
@@ -741,6 +755,10 @@ export interface Backend {
   pinMessage(contact: string, message: MessageRef | null): Promise<void>;
   /** The same for a group and all its members. */
   pinInGroup(group: string, id: string | null): Promise<void>;
+  /** What is on the board of a group, the lowest layer first. */
+  groupBoard(group: string): Promise<Drawn[]>;
+  drawOnBoard(group: string, stroke: Stroke): Promise<void>;
+  eraseFromBoard(group: string, ids: string[]): Promise<void>;
   /** Only for an administrator. */
   setGroupRules(group: string, rules: NewRules): Promise<void>;
   /** Newest first. */

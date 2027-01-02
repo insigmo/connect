@@ -1,5 +1,6 @@
 //! Groups: signed chains of what the members do, and what they amount to.
 
+mod board;
 mod content;
 mod files;
 mod history;
@@ -10,6 +11,9 @@ mod people;
 mod rules;
 mod sync;
 
+pub use board::{
+    BOARD_COLORS, BOARD_HEIGHT, BOARD_WIDTH, Drawn, MAX_STROKE_POINTS, MAX_STROKE_WIDTH, Stroke,
+};
 pub use content::{GroupContent, MAX_GROUP_VERSIONS};
 pub(crate) use files::raise_limit as raise_file_limit;
 pub use files::{GroupFileUse, WantedGroupFile};

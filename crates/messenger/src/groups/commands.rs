@@ -8,7 +8,7 @@ use connect_core::{
     identity::ProfileId,
 };
 use connect_store::{
-    Attachment, GroupContent, GroupRules, GroupSigner, Position, Store, StoreError,
+    Attachment, GroupContent, GroupRules, GroupSigner, Position, Store, StoreError, Stroke,
     UnusedGroupFiles,
 };
 
@@ -305,6 +305,34 @@ impl Messenger {
     ) -> Result<(), Error> {
         self.change_group(group, move |store, signer| {
             store.pin_in_group(signer, &group, message, now())
+        })
+        .await
+    }
+
+    /// Draws a stroke on the board of a group.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::draw_in_group`] or another [`Error`].
+    pub async fn draw_on_board(&self, group: GroupId, stroke: Stroke) -> Result<EntryHash, Error> {
+        self.change_group(group, move |store, signer| {
+            store.draw_in_group(signer, &group, stroke, now())
+        })
+        .await
+    }
+
+    /// Takes strokes off the board of a group.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::erase_in_group`] or another [`Error`].
+    pub async fn erase_from_board(
+        &self,
+        group: GroupId,
+        strokes: Vec<EntryHash>,
+    ) -> Result<(), Error> {
+        self.change_group(group, move |store, signer| {
+            store.erase_in_group(signer, &group, &strokes, now())
         })
         .await
     }

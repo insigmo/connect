@@ -10,6 +10,9 @@ import { useStore, useValue } from './store';
 
 /** Outlines in a square of 24, drawn for this app. */
 const icons = {
+  board: 'M3 5h18v12H3zM8 21l4-4 4 4M7 13c2-4 3 0 5-2s2-3 5-2',
+  eraser: 'M8 20h12M5 16l9-11 6 5-8 10H9zM10 10l6 5',
+  undo: 'M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6',
   phone: 'M5 3h4l2 5-2.6 1.8a12 12 0 0 0 5.8 5.8L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z',
   hangup: 'M3 14.5c0-6 18-6 18 0v2l-5 .8-.8-3.6a14 14 0 0 0-6.400 0L8 17.300l-5-.8z',
   mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11.500a7 7 0 0 0 14 0M12 18.500V21',

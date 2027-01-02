@@ -797,6 +797,20 @@ export const en: Texts = {
     taken: 'The file is in Saved messages.',
   },
 
+  board: {
+    title: 'Board',
+    tools: 'What to draw with',
+    canvas: (lines: number) => `Shared board, lines: ${lines}`,
+    colors: ['Black', 'Red', 'Blue', 'Green', 'Orange', 'Purple'],
+    widths: ['Thin line', 'Medium line', 'Thick line'],
+    eraser: 'Eraser',
+    undo: 'Take back your last line',
+    clear: 'Clear the board',
+    clearTitle: 'Clear the board?',
+    clearText: 'All lines disappear for everybody in the group. They cannot be brought back.',
+    hint: 'Everybody in the group sees the board and can erase any line.',
+  },
+
   give: {
     entry: 'Send a file without a contact',
     title: 'File by code',
@@ -917,6 +931,7 @@ export const en: Texts = {
       'A call shows lost packets, and on a computer it can be a small window on top.',
       'A call can be recorded: the other side sees it, and the file goes to Saved messages.',
       'A file can be handed over by a QR code or a link, without adding the person as a contact.',
+      'Every group, and Saved messages, has a board to draw on together.',
     ],
   },
 

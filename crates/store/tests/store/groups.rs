@@ -9,9 +9,9 @@ use connect_core::{
     identity::{InviteAddressProof, ProfileId},
 };
 use connect_store::{
-    Accepted, Attachment, Deed, FileState, GroupContent, GroupItem, GroupLimits, GroupMessage,
-    GroupRules, GroupSigner, GroupStanding, InvalidContent, OfferOutcome, PageStart, Position,
-    Store, StoreError, Withheld,
+    Accepted, Attachment, BOARD_COLORS, BOARD_HEIGHT, BOARD_WIDTH, Deed, FileState, GroupContent,
+    GroupItem, GroupLimits, GroupMessage, GroupRules, GroupSigner, GroupStanding, InvalidContent,
+    MAX_STROKE_POINTS, OfferOutcome, PageStart, Position, Store, StoreError, Stroke, Withheld,
 };
 
 use super::{NOW, Person, attachment, database_key, invite_address, key, profile};
@@ -1200,4 +1200,73 @@ fn a_channel_holds_what_was_written_in_it() {
         members[2].message(&group, soup).content.channel.as_deref(),
         Some("Еда")
     );
+}
+
+#[test]
+fn the_board_is_the_same_for_everybody() {
+    let (group, mut members) = group_of(3);
+    let line = |color| Stroke {
+        color,
+        width: 4,
+        points: vec![(0, 0), (BOARD_WIDTH, BOARD_HEIGHT)],
+    };
+    let draw = |member: &mut Member, color, at| {
+        let stroke = line(color);
+        let drawn = member.act(|store, signer| store.draw_in_group(signer, &group, stroke, at));
+        drawn.unwrap()
+    };
+    let board = |member: &Member| {
+        let drawn = member.person.store.group_board(&group).unwrap();
+        drawn
+            .into_iter()
+            .map(|d| (d.stroke.color, d.author))
+            .collect::<Vec<_>>()
+    };
+    // Drawn while nobody sees anybody. The order is that of the clocks.
+    let first = draw(&mut members[1], 1, NOW + 2);
+    draw(&mut members[2], 2, NOW + 1);
+    draw(&mut members[0], 0, NOW + 3);
+    meet(&mut members, &group);
+    let [one, two, three] = [1, 2, 3].map(|seed| members[seed - 1].id());
+    for member in &members {
+        assert_eq!(board(member), [(2, three), (1, two), (0, one)]);
+        // A stroke is no message.
+        assert_eq!(member.texts(&group), Vec::<String>::new());
+    }
+
+    // Anybody may take a stroke off, and it stays off.
+    let erase = members[2].act(|store, signer| store.erase_in_group(signer, &group, &[first], NOW));
+    erase.unwrap();
+    meet(&mut members, &group);
+    for member in &members {
+        assert_eq!(board(member), [(2, three), (0, one)]);
+    }
+
+    // What somebody draws after being removed does not count.
+    members[0].remove(&group, 2);
+    draw(&mut members[1], 5, NOW + 4);
+    meet(&mut members, &group);
+    assert_eq!(board(&members[0]), [(2, three), (0, one)]);
+    assert_eq!(board(&members[2]), [(2, three), (0, one)]);
+
+    // What does not fit on a board is not drawn.
+    for (color, width, points) in [
+        (BOARD_COLORS, 4, vec![(1, 1)]),
+        (0, 0, vec![(1, 1)]),
+        (0, 4, vec![]),
+        (0, 4, vec![(BOARD_WIDTH + 1, 0)]),
+        (0, 4, vec![(1, 1); MAX_STROKE_POINTS + 1]),
+    ] {
+        let stroke = Stroke {
+            color,
+            width,
+            points,
+        };
+        let refused =
+            members[0].act(|store, signer| store.draw_in_group(signer, &group, stroke, NOW));
+        assert!(matches!(
+            refused,
+            Err(StoreError::InvalidContent(InvalidContent::Stroke))
+        ));
+    }
 }

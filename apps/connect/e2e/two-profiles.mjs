@@ -370,6 +370,24 @@ async function run() {
     await ira.page.locator('.pinned-bar').getByText('Заметка себе').waitFor();
     step('a note is saved for oneself and pinned in its group');
 
+    await ira.button('Доска').click();
+    const canvas = ira.page.locator('.board');
+    const box = await canvas.boundingBox();
+    await ira.page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
+    await ira.page.mouse.down();
+    await ira.page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 8 });
+    await ira.page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.3, { steps: 8 });
+    await ira.page.mouse.up();
+    // Read back from the database, not only shown while it is sent.
+    await ira.button('Назад').click();
+    await ira.button('Доска').click();
+    await until('the line after opening again', async () => (await ira.page.locator('.board path').count()) === 1);
+    await ira.picture('board');
+    await ira.button('Убрать свою последнюю линию').click();
+    await until('no line', async () => (await ira.page.locator('.board path').count()) === 0);
+    await ira.button('Назад').click();
+    step('a line is drawn on the board, read back and taken off');
+
     await ira.button('Новый чат').click();
     await ira.button('Передать файл без контакта').click();
     await ira.button('Выбрать файл').click();

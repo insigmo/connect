@@ -328,6 +328,9 @@ function Head({ group }: { group: Group }) {
           <p>{group.saved ? t.saved.text : group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
         </div>
       </div>
+      {group.standing !== 'invited' && (
+        <IconButton icon="board" class="plain" label={t.board.title} onClick={() => store.push({ kind: 'board', group: group.id })} />
+      )}
       {/* Without a page about the group, its files are reached from here. */}
       {group.saved && store.solo === null && (
         <IconButton icon="file" class="plain" label={t.media.title} onClick={() => store.push({ kind: 'media', talk: groupKey(group.id) })} />

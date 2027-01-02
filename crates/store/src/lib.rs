@@ -98,10 +98,11 @@ pub use event::{
 pub use files::{DEFAULT_INCOMING_FILE_LIMIT, FileState, FileUse, WantedFile};
 pub use followed::{FollowState, FollowedInvite};
 pub use groups::{
-    Accepted, Deed, Group, GroupContent, GroupEvent, GroupFileUse, GroupItem, GroupLimits,
-    GroupMember, GroupMessage, GroupNews, GroupRules, GroupSigner, GroupStanding, MAX_BANNED,
-    MAX_CHANNEL_LEN, MAX_CHANNELS, MAX_GROUP_VERSIONS, MAX_RULE_WORD_LEN, MAX_RULE_WORDS,
-    MAX_SLOW_SECONDS, MAX_WELCOME_LEN, OfferOutcome, SignedCard, UnusedGroupFiles, Wanted,
+    Accepted, BOARD_COLORS, BOARD_HEIGHT, BOARD_WIDTH, Deed, Drawn, Group, GroupContent,
+    GroupEvent, GroupFileUse, GroupItem, GroupLimits, GroupMember, GroupMessage, GroupNews,
+    GroupRules, GroupSigner, GroupStanding, MAX_BANNED, MAX_CHANNEL_LEN, MAX_CHANNELS,
+    MAX_GROUP_VERSIONS, MAX_RULE_WORD_LEN, MAX_RULE_WORDS, MAX_SLOW_SECONDS, MAX_STROKE_POINTS,
+    MAX_STROKE_WIDTH, MAX_WELCOME_LEN, OfferOutcome, SignedCard, Stroke, UnusedGroupFiles, Wanted,
     WantedEntries, WantedGroupFile, Withheld,
 };
 pub use messages::{

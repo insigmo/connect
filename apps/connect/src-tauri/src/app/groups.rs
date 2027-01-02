@@ -15,8 +15,8 @@ use connect_core::{
 };
 use connect_messenger::GroupDraft;
 use connect_store::{
-    ContactState, Deed, Group, GroupMember, GroupMessage, GroupRules, GroupStanding, Position,
-    Store, StoreError, Withheld,
+    ContactState, Deed, Drawn, Group, GroupMember, GroupMessage, GroupRules, GroupStanding,
+    Position, Store, StoreError, Stroke, Withheld,
 };
 use serde::{Deserialize, Serialize};
 
@@ -156,6 +156,24 @@ pub(crate) struct RulesInput {
     pub(crate) welcome: String,
     pub(crate) banned: Vec<String>,
     pub(crate) channels: Vec<String>,
+}
+
+/// A stroke to be drawn on the board.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct StrokeDto {
+    pub(crate) color: u8,
+    pub(crate) width: u8,
+    pub(crate) points: Vec<(u16, u16)>,
+}
+
+/// A stroke that is on the board.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DrawnDto {
+    pub(crate) id: String,
+    pub(crate) mine: bool,
+    pub(crate) color: u8,
+    pub(crate) width: u8,
+    pub(crate) points: Vec<(u16, u16)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -608,6 +626,44 @@ impl App {
                 .collect()
         };
         Ok(self.messenger()?.read(read).await?)
+    }
+
+    /// What is on the board of a group, the lowest layer first.
+    pub(crate) async fn group_board(&self, group: &str) -> Result<Vec<DrawnDto>, Code> {
+        let id = parse_group(group)?;
+        let messenger = self.messenger()?;
+        let owner = messenger.profile();
+        let read = move |store: &Store| store.group_board(&id);
+        let drawn = messenger.read(read).await?;
+        let dto = |drawn: Drawn| DrawnDto {
+            id: hex(drawn.id.as_bytes()),
+            mine: drawn.author == owner,
+            color: drawn.stroke.color,
+            width: drawn.stroke.width,
+            points: drawn.stroke.points,
+        };
+        Ok(drawn.into_iter().map(dto).collect())
+    }
+
+    pub(crate) async fn draw_on_board(&self, group: &str, stroke: StrokeDto) -> Result<(), Code> {
+        let group = parse_group(group)?;
+        let stroke = Stroke {
+            color: stroke.color,
+            width: stroke.width,
+            points: stroke.points,
+        };
+        self.messenger()?.draw_on_board(group, stroke).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn erase_from_board(&self, group: &str, ids: Vec<String>) -> Result<(), Code> {
+        let group = parse_group(group)?;
+        let strokes = ids
+            .iter()
+            .map(|id| parse_entry(id))
+            .collect::<Result<_, _>>()?;
+        self.messenger()?.erase_from_board(group, strokes).await?;
+        Ok(())
     }
 
     /// Keeps the recording of a call in the saved messages.

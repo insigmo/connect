@@ -26,6 +26,7 @@ import {
   type Scheduled,
   type Shelf,
   type Status,
+  type Drawn,
 } from './types';
 
 const query = new URLSearchParams(location.search);
@@ -460,6 +461,24 @@ const picture = () => {
   return canvas.toDataURL('image/png');
 };
 
+const boards: Record<string, Drawn[]> = {};
+
+/** A house and the sun over it. */
+function sketch(): Drawn[] {
+  const line = (id: string, color: number, width: number, points: [number, number][]): Drawn => ({ id, color, width, points, mine: color === 0 });
+  const sun = Array.from({ length: 25 }, (_, step): [number, number] => [
+    Math.round(1220 + 130 * Math.cos((step * Math.PI) / 12)),
+    Math.round(280 + 130 * Math.sin((step * Math.PI) / 12)),
+  ]);
+  return [
+    line('a1', 0, 10, [[300, 900], [300, 560], [560, 340], [820, 560], [820, 900], [300, 900]]),
+    line('a2', 1, 10, [[260, 590], [560, 300], [860, 590]]),
+    line('a3', 2, 10, [[500, 900], [500, 700], [620, 700], [620, 900]]),
+    line('a4', 4, 24, sun),
+    line('a5', 3, 24, [[100, 950], [500, 930], [900, 960], [1500, 930]]),
+  ];
+}
+
 export const backend: Backend = {
   async listen(handler) {
     listener = handler;
@@ -703,6 +722,15 @@ export const backend: Backend = {
       did(me, 'added', now - 86_200, timur),
       did(me, 'created', now - 86_400),
     ];
+  },
+  groupBoard: async (group) => (boards[group] ??= sketch()).slice(),
+  async drawOnBoard(group, stroke) {
+    (boards[group] ??= sketch()).push({ ...stroke, id: Math.random().toString(16).slice(2), mine: true });
+    emit({ type: 'group', group });
+  },
+  async eraseFromBoard(group, ids) {
+    boards[group] = (boards[group] ??= sketch()).filter((stroke) => !ids.includes(stroke.id));
+    emit({ type: 'group', group });
   },
   async pinInGroup(group, id) {
     const found = id && (groupMessages[group] ?? []).find((entry) => entry.id === id);

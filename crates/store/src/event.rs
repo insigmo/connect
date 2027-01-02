@@ -313,6 +313,9 @@ pub enum InvalidContent {
     /// More than [`MAX_ATTACHMENTS`] files.
     #[error("more than {MAX_ATTACHMENTS} attachments")]
     TooManyAttachments,
+    /// A line on a board with too many points, outside of it or of no known colour.
+    #[error("not a line that fits on a board")]
+    Stroke,
     /// Empty, too long, a folder, or with separators or control characters.
     #[error("not a plain file name of 1 to {MAX_FILE_NAME_LEN} bytes")]
     FileName,

@@ -960,3 +960,15 @@ textarea.field { width: 100%; padding-block: 10px; resize: vertical; }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 @keyframes enter { from { opacity: 0; transform: translateX(24px); } }
 @keyframes slide { from { transform: translateY(100%); } }
+
+/* The board of a group. It is white in every theme: the colours mean the same for all. */
+.board-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.board-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; padding: 8px; }
+.board-tools > div { display: flex; gap: 2px; }
+.board-tools .sq[aria-pressed='true'] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--accent); }
+.board-tools .sq:disabled { opacity: .4; }
+.swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--raised); }
+.board-tools .dot { border-radius: 50%; background: currentColor; }
+.board-frame { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 8px; container-type: size; }
+.board { width: min(100cqw, 100cqh * 4 / 3); aspect-ratio: 4 / 3; background: #fff; border: 1px solid var(--raised); border-radius: 12px; touch-action: none; cursor: crosshair; }
+.board-hint { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; text-align: center; }

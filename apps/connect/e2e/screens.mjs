@@ -234,6 +234,11 @@ const screens = [
     await open('Участники: Поход в субботу')(page);
     await page.locator('.members').getByRole('button', { name: /Вера/ }).click();
   }],
+  ['board', 'groups', async (page) => {
+    await open('Поход в субботу')(page);
+    await open('Доска')(page);
+    await page.locator('.board path').first().waitFor();
+  }],
   ['new-chat', 'people', open('Новый чат')],
   ['chat-row-menu', 'people', (page) => page.locator('.card').nth(1).dispatchEvent('contextmenu')],
   ['share-qr', 'people', newChat('Добавить человека')],
