@@ -7,7 +7,7 @@
 //! ```
 //!
 //! In the environment, `SECONDS` changes the measured time, `SEEDS` the number of
-//! runs of `calls` and `SEED` its first random number.
+//! runs of `calls` and `SEED` the first random number of `calls` and `bulk`.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -289,6 +289,56 @@ async fn changes() {
     show("8 to 1 to 8 Mbit/s", &bandwidth, &periods);
     let periods = [("sound after", 13, 20), ("all", 9, 20)];
     show("3 s without network", &outage, &periods);
+}
+
+/// How fast a file goes without a call, one network after the other.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "takes a minute"]
+async fn bulk() {
+    let length = Duration::from_secs(from_env("SECONDS", 6));
+    let seed = from_env("SEED", 1);
+    let lossy = |mbits, rtt, share| Shape::new(mbits, rtt).loss(Loss::Random(share));
+    let cases = [
+        ("no network between", None),
+        ("50 Mbit/s, 40 ms", Some(Shape::new(50.0, 40))),
+        ("50 Mbit/s, 40 ms, 1% lost", Some(lossy(50.0, 40, 0.01))),
+        ("50 Mbit/s, 100 ms, 1% lost", Some(lossy(50.0, 100, 0.01))),
+        ("20 Mbit/s, 40 ms, 5% lost", Some(lossy(20.0, 40, 0.05))),
+        ("5 Mbit/s, 300 ms", Some(Shape::new(5.0, 300))),
+    ];
+    for (name, shape) in cases {
+        let pair = match shape {
+            Some(shape) => Pair::new(seed, &[shape]).await,
+            None => Pair::direct().await,
+        };
+        let part = vec![7; MAX_MESSAGE_LEN];
+        let started = Instant::now();
+        let send = async {
+            loop {
+                pair.a.file_turn(part.len()).await;
+                pair.a.send_message(&part).await.unwrap();
+            }
+        };
+        let mut received = 0;
+        let mut first_mebibyte = None;
+        let receive = async {
+            loop {
+                received += pair.b.recv_message().await.unwrap().len();
+                if received >= 1024 * 1024 && first_mebibyte.is_none() {
+                    first_mebibyte = Some(started.elapsed());
+                }
+            }
+        };
+        tokio::select! {
+            () = send => unreachable!(),
+            () = receive => unreachable!(),
+            () = tokio::time::sleep(length) => {}
+        }
+        let rate = received as f64 * 8.0 / 1e3 / length.as_secs_f64();
+        let first = first_mebibyte.map_or(f64::NAN, |after| after.as_secs_f64() * 1e3);
+        println!("bulk | {name} | {rate:.0} kbit/s | first MiB {first:.0} ms");
+        pair.close().await;
+    }
 }
 
 /// Files sent during a call on the same connection.

@@ -227,6 +227,19 @@ impl Pair {
         }
     }
 
+    /// Connects on this computer, with nothing in between.
+    pub async fn direct() -> Self {
+        let dialer = endpoint((Ipv4Addr::LOCALHOST, 0).into(), Relays::None).await;
+        let listener = endpoint((Ipv4Addr::LOCALHOST, 0).into(), Relays::None).await;
+        let [a, b] = join(&dialer, &listener, &listener.address()).await;
+        Self {
+            a,
+            b,
+            paths: Vec::new(),
+            endpoints: [dialer, listener],
+        }
+    }
+
     pub async fn close(self) {
         self.a.close();
         for endpoint in &self.endpoints {
