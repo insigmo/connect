@@ -41,6 +41,7 @@ export const backend: Backend = {
   setLocalDiscovery: (on) => call('set_local_discovery', { on }),
   setFindMoved: (on) => call('set_find_moved', { on }),
   openChatWindow: (talk, title) => call('open_chat_window', { talk, title }),
+  setCallMini: (on) => call('set_call_mini', { on }),
   savedMessages: () => call('saved_messages'),
   pinMessage: (contact, message) => call('pin_message', { contact, message }),
   pinInGroup: (group, id) => call('pin_in_group', { group, id }),

@@ -278,6 +278,13 @@ async function run() {
     await ira.button('Без видео').click();
     await screen(oleg).getByText('Камера собеседника выключена').waitFor();
     await oleg.picture('call-active');
+    const width = () => ira.page.evaluate(() => innerWidth);
+    const full = await width();
+    await ira.button('Маленькое окно поверх всех').click();
+    await until('a small window', async () => (await width()) < 400, 10_000);
+    await ira.picture('call-small');
+    await ira.button('Вернуть окно').click();
+    await until('the window as before', async () => (await width()) === full, 10_000);
     await ira.button('Свернуть звонок').click();
     await ira.say('Пишу во время звонка');
     await ira.picture('call-hidden');

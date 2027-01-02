@@ -28,6 +28,8 @@ mod dto;
 mod errands;
 mod error;
 mod files;
+#[cfg(desktop)]
+mod mini;
 mod options;
 mod password;
 #[cfg(mobile)]
@@ -162,6 +164,8 @@ pub fn run() {
             setup.manage(Closing::default());
             #[cfg(desktop)]
             setup.manage(tray::Tray::default());
+            #[cfg(desktop)]
+            setup.manage(mini::Before::default());
             open_window(&handle, webview_data)?;
             forget_copies(&handle);
             #[cfg(target_os = "android")]

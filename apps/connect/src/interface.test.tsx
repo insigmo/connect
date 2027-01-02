@@ -222,6 +222,22 @@ describe('the interface', () => {
     expect(document.querySelector('.call-screen')).toBeNull();
   });
 
+  it('makes the window small for a call and back', async () => {
+    const { backend, sent, emit } = standIn({ people: [person] });
+    await show(backend);
+    const active: Call = { ...call, phase: 'active', answeredAt: Math.floor(Date.now() / 1000) };
+    await emit({ type: 'call', call: active });
+    await press(t.calls.smallWindow);
+    expect(sent('setCallMini')).toEqual([[true]]);
+    await press(t.calls.fullWindow);
+    expect(sent('setCallMini')).toEqual([[true], [false]]);
+    await press(t.calls.smallWindow);
+    // The end of the call puts the window back.
+    await emit({ type: 'call', call: { ...active, phase: 'ended', end: 'hungUp' } });
+    await settle();
+    expect(sent('setCallMini').at(-1)).toEqual([false]);
+  });
+
   it('leaves room for video only while there is some', async () => {
     const { backend, sent, emit } = standIn({ people: [person] });
     await show(backend);

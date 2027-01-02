@@ -565,6 +565,7 @@ export const backend: Backend = {
     ];
     return { relays: [], public: true, fixed: false, own: ownRelays, links, local: isFoundLocally, moved: isFoundMoved };
   },
+  async setCallMini() {},
   async openChatWindow() {},
   async setFindMoved(on) {
     isFoundMoved = on;
@@ -891,7 +892,7 @@ export const backend: Backend = {
 
   calls: async () => calls,
   call: async () => call,
-  callQuality: async () => ({ height: call?.own.camera ? 1080 : null, delay: 48 }),
+  callQuality: async () => ({ height: call?.own.camera ? 1080 : null, delay: 48, loss: 1 }),
   showCall: async () => {},
   placeVideo: async () => {},
   callDevices: async () => structuredClone(callDevices),

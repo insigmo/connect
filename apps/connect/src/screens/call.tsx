@@ -160,9 +160,20 @@ function Talk({ call, name }: { call: Call; name: string }) {
     const pause = setInterval(look, QUALITY_PAUSE);
     return () => clearInterval(pause);
   }, [call.id]);
+  const [isMini, setMini] = useState(false);
+  // The window goes back when the call ends or is put aside.
+  useEffect(() => {
+    if (!isMini) return;
+    return () => void backend.setCallMini(false).catch(() => {});
+  }, [isMini]);
+  const mini = () => {
+    if (!isMini) toggle(backend.setCallMini(true));
+    setMini(!isMini);
+  };
   const details = [
     quality?.height && t.calls.lines(quality.height),
     quality?.delay != null && t.calls.delay(quality.delay),
+    quality?.loss != null && t.calls.loss(quality.loss),
   ].filter(Boolean);
   const { own, peer } = call;
   // Only the system can draw the video of a call, in a place that the page leaves free.
@@ -176,6 +187,9 @@ function Talk({ call, name }: { call: Call; name: string }) {
             <bdi>{name}</bdi>
           </h1>
           <time aria-label={t.calls.lasts(t.calls.duration(seconds))}>{timer(seconds)}</time>
+          {!backend.isPhone() && (
+            <IconButton icon="mini" label={isMini ? t.calls.fullWindow : t.calls.smallWindow} aria-pressed={isMini} onClick={mini} />
+          )}
           <IconButton icon="down" label={t.calls.hide} onClick={() => store.hideCall()} />
         </div>
         <div class="call-path" role="status">
@@ -203,7 +217,7 @@ function Talk({ call, name }: { call: Call; name: string }) {
         </div>
         <Imitated />
       </div>
-      <Devices call={call} />
+      {!isMini && <Devices call={call} />}
       <div class="call-controls">
         <button type="button" aria-pressed={own.muted} onClick={() => toggle(backend.setCallMuted(call.id, !own.muted))}>
           <Icon name="mic" />

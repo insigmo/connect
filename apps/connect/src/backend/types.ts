@@ -179,6 +179,8 @@ export interface CallQuality {
   height: number | null;
   /** Milliseconds there and back. */
   delay: number | null;
+  /** Percent of what this device sent lately that got lost. */
+  loss?: number | null;
 }
 
 export interface Person {
@@ -698,6 +700,8 @@ export interface Backend {
   savedMessages(): Promise<string>;
   /** Opens a conversation in a window of its own. Only on computers. */
   openChatWindow(talk: string, title: string): Promise<void>;
+  /** A small window above all others for a call, and back. Computers only. */
+  setCallMini(on: boolean): Promise<void>;
   /** A stored file as plain text, if it is not too long for that. */
   readText(hash: string): Promise<string>;
   /** Sends the text at this time, if the app runs then. */

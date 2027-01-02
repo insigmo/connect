@@ -43,3 +43,16 @@ pub(crate) async fn open_chat_window(
     drop((app, talk, title));
     Err(Failure::Internal.into())
 }
+
+/// For a call: the window becomes a small one above all others, or goes back. A
+/// phone has no windows.
+#[tauri::command]
+pub(crate) async fn set_call_mini(app: AppHandle, on: bool) -> Result<(), Code> {
+    #[cfg(desktop)]
+    return crate::mini::set(&app, on).map_err(|_| Failure::Internal.into());
+    #[cfg(mobile)]
+    {
+        drop((app, on));
+        Ok(())
+    }
+}

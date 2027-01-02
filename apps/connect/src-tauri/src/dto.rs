@@ -412,6 +412,8 @@ pub(crate) struct CallQualityDto {
     height: Option<u32>,
     /// Milliseconds there and back.
     delay: Option<u64>,
+    /// Percent of what this device sent in the last seconds that got lost.
+    loss: Option<u32>,
 }
 
 impl From<Stats> for CallQualityDto {
@@ -421,8 +423,19 @@ impl From<Stats> for CallQualityDto {
         Self {
             height: video.map(|VideoTarget { step, .. }| step.height()),
             delay: stats.rtt.and_then(millis),
+            loss: (stats.datagrams_sent > 0).then(|| percent(stats.loss_sent)),
         }
     }
+}
+
+/// A share of one as a whole percent.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "between 0 and 100 after the clamp"
+)]
+fn percent(share: f64) -> u32 {
+    (share * 100.0).round().clamp(0.0, 100.0) as u32
 }
 
 /// Which device of a call.
@@ -1118,8 +1131,9 @@ mod tests {
         let quality = CallQualityDto {
             height: Some(1080),
             delay: None,
+            loss: Some(percent(0.031)),
         };
-        let expected = json!({ "height": 1080, "delay": null });
+        let expected = json!({ "height": 1080, "delay": null, "loss": 3 });
         assert_eq!(to_value(quality).unwrap(), expected);
     }
 
