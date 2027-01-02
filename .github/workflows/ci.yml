@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, claude/net-on-knocknock-c313e8]
   pull_request:
 
 permissions:
