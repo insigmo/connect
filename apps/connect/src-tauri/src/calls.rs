@@ -16,6 +16,11 @@ mod picture;
 mod screen;
 #[cfg(any(test, target_os = "android", target_os = "windows"))]
 mod sound;
+// Only Windows and Android feed it: nothing else can call.
+#[cfg_attr(
+    not(any(test, target_os = "windows", target_os = "android")),
+    allow(dead_code)
+)]
 mod tape;
 
 use std::sync::Arc;
