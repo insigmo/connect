@@ -24,7 +24,7 @@ const useKnown = () => {
   return inOrder(people.filter((person) => !person.blocked), []);
 };
 
-export const groupName = (group: Group) => plain(group.name ?? '') || t.group.unnamed;
+export const groupName = (group: Group) => (group.saved ? t.saved.title : plain(group.name ?? '') || t.group.unnamed);
 
 const useGroup = (id: string) => useValue((state) => state.overview?.groups.find((entry) => entry.id === id));
 
@@ -40,9 +40,10 @@ function useOpenGroup(id: string): Group | undefined {
   return group;
 }
 
-function lastText(last: LastInGroup | null): string {
+function lastText(last: LastInGroup | null, isAlone: boolean): string {
   if (!last) return t.people.noMessages;
-  const who = last.mine ? t.people.you : `${authorName(last.author)}: `;
+  // Alone it is clear who wrote.
+  const who = isAlone ? '' : last.mine ? t.people.you : `${authorName(last.author)}: `;
   if (last.hidden) return t.group.hidden;
   if (last.deleted) return t.people.deleted;
   return who + plain(last.text || (last.fileName ? t.people.file(last.fileName) : ''));
@@ -61,9 +62,11 @@ export function GroupCard({ group }: { group: Group }) {
       unread={unread}
       talk={talk}
       menu={
-        <MenuItem icon="people" onClick={() => store.open({ kind: 'groupInfo', group: id })}>
-          {t.group.title}
-        </MenuItem>
+        group.saved ? null : (
+          <MenuItem icon="people" onClick={() => store.open({ kind: 'groupInfo', group: id })}>
+            {t.group.title}
+          </MenuItem>
+        )
       }
     >
       <div class="avatar">
@@ -71,7 +74,7 @@ export function GroupCard({ group }: { group: Group }) {
       </div>
       <div class="body">
         <h2>
-          <Icon name="people" />
+          <Icon name={group.saved ? 'bookmark' : 'people'} />
           <button
             type="button"
             class="cover"
@@ -80,10 +83,10 @@ export function GroupCard({ group }: { group: Group }) {
           >
             <bdi>{name}</bdi>
           </button>
-          <span class="vh">{t.group.count(group.members.length)}</span>
+          {!group.saved && <span class="vh">{t.group.count(group.members.length)}</span>}
         </h2>
         <span class="when">{last && <time>{listTime(last.at, nowSeconds())}</time>}</span>
-        <Preview talk={talk.key} unread={unread}>{standing === 'gone' ? t.group.gone : lastText(last)}</Preview>
+        <Preview talk={talk.key} unread={unread}>{standing === 'gone' ? t.group.gone : lastText(last, group.saved)}</Preview>
         <State talk={talk.key} unread={unread} />
       </div>
     </ChatRow>
@@ -245,8 +248,8 @@ export function GroupChat({ group: id, at }: { group: string; at?: number | unde
         unread={group.unread}
         at={at}
         head={<Head group={group} />}
-        first={t.group.first}
-        note={() => (hasNobody ? t.group.alone : null)}
+        first={group.saved ? t.saved.first : t.group.first}
+        note={() => (hasNobody && !group.saved ? t.group.alone : null)}
         canRead={!isLocked}
         stopped={
           stopped && (
@@ -276,7 +279,7 @@ function Head({ group }: { group: Group }) {
         <Face id={group.id} name={name} />
         <div class="who">
           <h1 ref={heading} tabIndex={-1}>
-            {store.solo === null ? (
+            {store.solo === null && !group.saved ? (
               <button
                 type="button"
                 title={t.group.about(name)}
@@ -288,10 +291,14 @@ function Head({ group }: { group: Group }) {
               <bdi>{name}</bdi>
             )}
           </h1>
-          <p>{group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
+          <p>{group.saved ? t.saved.text : group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
         </div>
       </div>
-      {store.solo === null && (
+      {/* Without a page about the group, its files are reached from here. */}
+      {group.saved && store.solo === null && (
+        <IconButton icon="file" class="plain" label={t.media.title} onClick={() => store.push({ kind: 'media', talk: groupKey(group.id) })} />
+      )}
+      {store.solo === null && !group.saved && (
         <IconButton
           icon="people"
           label={t.group.membersOf(name)}

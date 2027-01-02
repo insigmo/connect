@@ -85,3 +85,31 @@ async fn strangers_talk_in_a_group() {
     let unknown = vera.app.group_gaps("nonsense").await;
     assert_eq!(unknown.err(), Some(Code::UnknownGroup));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_saved_for_oneself_stays_alone() {
+    let (relays, _server) = relay().await;
+    let (ira, oleg) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (_, oleg_id) = introduce(&ira, &oleg).await;
+    assert!(ira.group().await.is_none(), "made before it was wanted");
+    let (first, second) = tokio::join!(ira.app.saved_messages(), ira.app.saved_messages());
+    let saved = first.unwrap();
+    assert_eq!(second, Ok(saved.clone()));
+    let shown = ira.group().await.unwrap();
+    assert_eq!(shown["saved"], true);
+    assert_eq!(shown["members"].as_array().unwrap().len(), 1);
+
+    let refused = ira.app.add_to_group(&saved, &oleg_id).await;
+    assert_eq!(refused, Err(Code::NotAllowed));
+    ira.app
+        .send_to_group(&saved, draft("на память"))
+        .await
+        .unwrap();
+    let kept = ira.group_conversation(&saved).await.remove(0);
+    assert_eq!(kept["text"], "на память");
+    assert_eq!(kept["delivery"], "delivered");
+    assert!(oleg.group().await.is_none(), "reached somebody else");
+}

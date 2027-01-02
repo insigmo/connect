@@ -227,7 +227,8 @@ export class Store {
   #shelfTimer: ReturnType<typeof setTimeout> | undefined;
   #isShelfRead = false;
   #overviewWanted = false;
-  #overviewRunning = false;
+  /** The reading of the list that is under way. */
+  #overviewRunning: Promise<void> | null = null;
   /** What was read of voice messages. The content behind a hash never changes. */
   readonly #voices = new Map<string, Promise<Voice | null>>();
 
@@ -553,10 +554,14 @@ export class Store {
   }
 
   /** Reads the list of people. Many changes at once lead to one or two reads. */
-  async refresh() {
+  /** Done when the list is as new as this call, also if it was being read already. */
+  refresh(): Promise<void> {
     this.#overviewWanted = true;
-    if (this.#overviewRunning) return;
-    this.#overviewRunning = true;
+    this.#overviewRunning ??= this.#readOverview();
+    return this.#overviewRunning;
+  }
+
+  async #readOverview() {
     try {
       while (this.#overviewWanted) {
         this.#overviewWanted = false;
@@ -572,7 +577,7 @@ export class Store {
       const isLocked = error instanceof BackendError && error.code === 'passwordNeeded';
       if (!isLocked) this.toast(errorText(error));
     } finally {
-      this.#overviewRunning = false;
+      this.#overviewRunning = null;
     }
   }
 

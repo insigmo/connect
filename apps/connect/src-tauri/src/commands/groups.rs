@@ -7,6 +7,12 @@ use crate::{
     error::Code,
 };
 
+/// The id of the group for saved messages, which is made if there is none.
+#[tauri::command]
+pub(crate) async fn saved_messages(app: Shared<'_>) -> Result<String, Code> {
+    app.saved_messages().await
+}
+
 /// Returns the id of the new group.
 #[tauri::command]
 pub(crate) async fn create_group(

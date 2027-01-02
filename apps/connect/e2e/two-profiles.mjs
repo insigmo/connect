@@ -335,6 +335,13 @@ async function run() {
     await ira.message('А главное окно?').waitFor();
     step('a conversation in a window of its own, which closes without the app');
 
+    await ira.button('Новый чат').click();
+    await ira.button('Избранное').click();
+    await field(ira).fill('Заметка себе');
+    await ira.page.getByRole('button', { name: 'Отправить' }).click();
+    await ira.message('Заметка себе').waitFor();
+    step('a note is saved for oneself');
+
     await ira.page.getByRole('navigation').getByRole('button', { name: 'Звонки', exact: true }).click();
     await until('all calls in the list', async () => (await ira.page.locator('.calls li').count()) === 4);
     await ira.picture('calls');

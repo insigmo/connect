@@ -111,6 +111,8 @@ pub(crate) struct App {
     changing: tokio::sync::Mutex<()>,
     /// Held while the list of scheduled messages is read and written back.
     scheduling: tokio::sync::Mutex<()>,
+    /// Held while the group for saved messages is looked for and made.
+    saving: tokio::sync::Mutex<()>,
     /// The list has changed.
     rescheduled: Notify,
     /// Whether somebody can see the interface.
@@ -158,6 +160,7 @@ impl App {
             state: Mutex::new(state),
             changing: tokio::sync::Mutex::new(()),
             scheduling: tokio::sync::Mutex::new(()),
+            saving: tokio::sync::Mutex::new(()),
             rescheduled: Notify::new(),
             is_visible: AtomicBool::new(true),
             changed: Notify::new(),

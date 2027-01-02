@@ -33,6 +33,7 @@ const group: Group = {
   unread: 0,
   last: null,
   addedAt: 2,
+  saved: false,
 };
 const from = (author: Member, change: Partial<Message> = {}): Message => ({
   ...message,

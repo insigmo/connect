@@ -321,6 +321,11 @@ const screens = [
     await page.reload();
     await page.locator('.app.solo .chead').waitFor();
   }],
+  ['saved', 'people', async (page) => {
+    await open('Новый чат')(page);
+    await page.getByRole('button', { name: 'Избранное', exact: true }).click();
+    await page.locator('.chead').waitFor();
+  }],
   // Longer words than the Russian ones must fit too. The names start with `en-`.
   ['en-start-empty', 'new'],
   ['en-people', 'people'],

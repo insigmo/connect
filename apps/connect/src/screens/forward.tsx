@@ -75,7 +75,7 @@ export function ForwardDialog({ messages, onClose, onDone }: ForwardProps) {
                 <Face id={entry.id} name={nameOf(entry)} />
                 <span>
                   <bdi>{nameOf(entry)}</bdi>
-                  {isGroup(entry) && <small>{t.group.count(entry.members.length)}</small>}
+                  {isGroup(entry) && !entry.saved && <small>{t.group.count(entry.members.length)}</small>}
                 </span>
                 <input type="checkbox" checked={chosen.includes(key)} onChange={() => setChosen(toggle(chosen, key))} />
               </label>

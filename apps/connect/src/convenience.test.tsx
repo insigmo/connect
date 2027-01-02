@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Backend, Group, Message, Overview } from './backend/types';
 import { DOUBLE_TAP } from './hold';
 import { t } from './i18n';
+import { Store } from './store';
 import { button, message, person, place, press, settle, show, standIn, write } from './stand-in';
 
 const OLEG = { ...person, id: 'cd'.repeat(32), name: 'Олег', addedAt: 9 };
@@ -18,6 +19,7 @@ const GROUP: Group = {
   unread: 0,
   last: null,
   addedAt: 5,
+  saved: false,
 };
 const own: Message = { ...message, id: '02', position: 2, mine: true, text: 'Моё' };
 const picture = (hash: string) => ({ hash, name: `${hash}.png`, size: 10, state: 'present' as const });
@@ -330,5 +332,39 @@ describe('a conversation', () => {
     expect(document.querySelector('.row.found')!.getAttribute('data-position')).toBe('1');
     await press(t.chat.toNewest);
     expect(document.querySelector('.row.found')!.getAttribute('data-position')).toBe('2');
+  });
+});
+
+describe('saved messages', () => {
+  it('wait for the list to be read, also while it is being read already', async () => {
+    const empty = await standIn({}).backend.overview();
+    const answers: ((overview: Overview) => void)[] = [];
+    const overview = () => new Promise<Overview>((resolve) => void answers.push(resolve));
+    const store = new Store(standIn({}, [], { overview }).backend);
+    void store.refresh();
+    let isDone = false;
+    const second = store.refresh().then(() => void (isDone = true));
+    answers[0]!(empty);
+    await settle();
+    expect(isDone).toBe(false);
+    answers[1]!(empty);
+    await second;
+    expect(isDone).toBe(true);
+  });
+
+  it('are made when first opened and look like a chat with oneself', async () => {
+    const groups: Group[] = [];
+    const savedMessages = async () => {
+      groups.push({ ...GROUP, saved: true });
+      return GROUP.id;
+    };
+    const { backend } = standIn({ people: [person], groups }, [], { savedMessages });
+    await show(backend);
+    await press(t.people.newChat);
+    await press(t.saved.title);
+    expect(document.querySelector('.chead')!.textContent).toContain(t.saved.text);
+    expect(names()).toContain(t.saved.title);
+    // No page about members, and no way to add any.
+    expect(document.querySelector(`.chead [aria-label="${t.group.title}"]`)).toBeNull();
   });
 });

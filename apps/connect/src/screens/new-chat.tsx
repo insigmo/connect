@@ -14,10 +14,19 @@ export function NewChatPage() {
   const known = people
     .filter((person) => !person.blocked && plain(person.name).toLocaleLowerCase(t.locale).includes(wanted))
     .sort((a, b) => a.name.localeCompare(b.name, t.locale));
+  const openSaved = () =>
+    store.attempt(
+      store.backend.savedMessages().then(async (group) => {
+        // The list must know it before its page opens.
+        await store.refresh();
+        store.open({ kind: 'group', group });
+      }),
+    );
   const ways: { icon: IconName; label: string; run: () => void }[] = [
     { icon: 'qr', label: t.people.add, run: () => store.push({ kind: 'share' }) },
     { icon: 'link', label: t.people.haveInvite, run: () => store.push({ kind: 'add', link: '' }) },
     { icon: 'people', label: t.group.create, run: () => store.push({ kind: 'newGroup' }) },
+    { icon: 'bookmark', label: t.saved.title, run: () => void openSaved() },
   ];
   return (
     <>

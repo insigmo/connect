@@ -40,6 +40,7 @@ export const backend: Backend = {
   setRelays: (relays) => call('set_relays', { relays }),
   setLocalDiscovery: (on) => call('set_local_discovery', { on }),
   openChatWindow: (talk, title) => call('open_chat_window', { talk, title }),
+  savedMessages: () => call('saved_messages'),
   stickers: () => call('stickers'),
   addSticker: (id) => call('add_sticker', { id }),
   removeSticker: (name) => call('remove_sticker', { name }),

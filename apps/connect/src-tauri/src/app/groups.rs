@@ -21,8 +21,8 @@ use serde::Serialize;
 use super::App;
 use crate::{
     dto::{
-        DeliveryDto, DraftDto, FileDto, PageStartDto, QuoteState, from_hex, hex, parse_hash,
-        parse_profile, shortened,
+        AppEvent, DeliveryDto, DraftDto, FileDto, PageStartDto, QuoteState, from_hex, hex,
+        parse_hash, parse_profile, shortened,
     },
     error::Code,
 };
@@ -107,6 +107,8 @@ pub(crate) struct GroupDto {
     pub(super) unread: u64,
     pub(super) last: Option<LastInGroupDto>,
     added_at: u64,
+    /// The group of one for what the owner saves for themselves.
+    saved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -247,7 +249,9 @@ impl GroupDto {
             hidden: message.is_blocked,
             at: message.stored_at,
         });
+        let saved = store.setting(SAVED)?.as_deref() == Some(group.id.as_bytes());
         Ok(Self {
+            saved,
             id: hex(group.id.as_bytes()),
             name: group.name,
             standing: match group.standing {
@@ -305,7 +309,8 @@ impl GroupMessageDto {
             edited: message.edited,
             deleted: message.deleted,
             hidden,
-            delivery: if message.received == 0 {
+            // Alone in a group there is nobody to wait for.
+            delivery: if message.received == 0 && message.recipients > 0 {
                 DeliveryDto::Waiting
             } else {
                 DeliveryDto::Delivered
@@ -392,6 +397,11 @@ impl From<GroupDenied> for Code {
     }
 }
 
+/// The setting with the id of the group of [`App::saved_messages`].
+const SAVED: &str = "saved-group";
+/// A group needs a name. The interface shows one in its own language.
+const SAVED_NAME: &str = "Избранное";
+
 impl App {
     pub(crate) async fn create_group(
         &self,
@@ -403,9 +413,41 @@ impl App {
         Ok(hex(group.as_bytes()))
     }
 
+    /// The group of one for what the owner saves for themselves. It is made when
+    /// it is first wanted.
+    pub(crate) async fn saved_messages(&self) -> Result<String, Code> {
+        // Two quick presses must not make two.
+        let _one = self.saving.lock().await;
+        let messenger = self.messenger()?;
+        let read = |store: &Store| {
+            let saved = store.setting(SAVED)?;
+            let groups = store.groups()?.into_iter();
+            let mut ids = groups.map(|group| group.id);
+            Ok(ids.find(|id| saved.as_deref() == Some(id.as_bytes())))
+        };
+        if let Some(group) = messenger.read(read).await? {
+            return Ok(hex(group.as_bytes()));
+        }
+        let group = messenger
+            .create_group(SAVED_NAME.into(), Vec::new())
+            .await?;
+        messenger
+            .save_setting(SAVED, group.as_bytes().to_vec())
+            .await?;
+        // The list of chats was read before it was marked.
+        (self.report)(AppEvent::Groups);
+        Ok(hex(group.as_bytes()))
+    }
+
     pub(crate) async fn add_to_group(&self, group: &str, contact: &str) -> Result<(), Code> {
         let (group, contact) = (parse_group(group)?, parse_profile(contact)?);
-        Ok(self.messenger()?.add_to_group(group, contact).await?)
+        let messenger = self.messenger()?;
+        let saved = messenger.read(|store| store.setting(SAVED)).await?;
+        // What was saved for oneself must not reach anybody.
+        if saved.as_deref() == Some(group.as_bytes()) {
+            return Err(Code::NotAllowed);
+        }
+        Ok(messenger.add_to_group(group, contact).await?)
     }
 
     pub(crate) async fn remove_from_group(&self, group: &str, member: &str) -> Result<(), Code> {
@@ -613,6 +655,7 @@ mod tests {
                 at: 7,
             }),
             added_at: 5,
+            saved: false,
         };
         let expected = json!({
             "id": "01", "name": "Hiking", "standing": "joined", "role": "creator",
@@ -621,7 +664,7 @@ mod tests {
                 "mine": false, "author": who, "text": "Hi", "fileName": null,
                 "deleted": false, "hidden": false, "at": 7,
             },
-            "addedAt": 5,
+            "addedAt": 5, "saved": false,
         });
         assert_eq!(to_value(group).unwrap(), expected);
     }

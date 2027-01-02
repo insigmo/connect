@@ -214,6 +214,7 @@ let groups: Group[] = scene.startsWith('group')
         unread: 2,
         last: null,
         addedAt: now - 86_400,
+        saved: false,
       },
       {
         id: CHOIR,
@@ -225,6 +226,7 @@ let groups: Group[] = scene.startsWith('group')
         unread: 0,
         last: null,
         addedAt: now,
+        saved: false,
       },
     ]
   : [];
@@ -643,6 +645,14 @@ export const backend: Backend = {
     emit({ type: 'people' });
   },
 
+  async savedMessages() {
+    const found = groups.find((entry) => entry.saved);
+    if (found) return found.id;
+    const group = '5a'.repeat(32);
+    groups.push({ id: group, name: null, standing: 'joined', role: 'creator', invitedBy: [], members: [me], unread: 0, last: null, addedAt: Math.floor(Date.now() / 1000), saved: true });
+    emit({ type: 'groups' });
+    return group;
+  },
   async createGroup(name, members) {
     if (!name.trim()) throw new BackendError('invalidName');
     const group = Math.random().toString(16).slice(2).padEnd(64, '0');
@@ -657,6 +667,7 @@ export const backend: Backend = {
       unread: 0,
       last: null,
       addedAt: Math.floor(Date.now() / 1000),
+      saved: false,
     });
     emit({ type: 'groups' });
     return group;

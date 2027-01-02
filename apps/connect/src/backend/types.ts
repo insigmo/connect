@@ -259,6 +259,8 @@ export interface Group {
   unread: number;
   last: LastInGroup | null;
   addedAt: number;
+  /** The group of one for what the user saves for themselves. */
+  saved: boolean;
 }
 
 /** Who should have a message, and whether they do. */
@@ -638,6 +640,8 @@ export interface Backend {
   setRelays(relays: string): Promise<void>;
   /** Whether to look for contacts in the local network, from the next start on. */
   setLocalDiscovery(on: boolean): Promise<void>;
+  /** The id of the group for saved messages, which is made if there is none. */
+  savedMessages(): Promise<string>;
   /** Opens a conversation in a window of its own. Only on computers. */
   openChatWindow(talk: string, title: string): Promise<void>;
   /** A stored file as plain text, if it is not too long for that. */

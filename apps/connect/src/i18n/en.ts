@@ -868,6 +868,12 @@ export const en: Texts = {
     localText: 'Then you are connected without the internet too, if both have this on. Others in the same network can see that the app is here and a lasting number of this device, but not your name. Used after a restart.',
   },
 
+  saved: {
+    title: 'Saved messages',
+    text: 'Only you see this',
+    first: 'Keep notes, links and files here. Nothing is sent anywhere.',
+  },
+
   me: {
     title: 'Settings',
     photo: 'Profile picture',
