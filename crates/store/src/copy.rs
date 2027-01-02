@@ -56,6 +56,7 @@ const TABLES: &[Table] = &[
     table("group_edits", "group_number, target, author", None),
     table("group_reactions", "group_number, target, author", None),
     table("group_pins", "group_number, author", None),
+    table("group_rules", "group_number, author", None),
     table("group_receipts", "chain, member", None),
     table("group_people", "profile", None),
     table("followed_invites", "issuer", None),

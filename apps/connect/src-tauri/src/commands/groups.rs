@@ -2,6 +2,7 @@
 
 use super::Shared;
 use crate::{
+    app::groups::RulesInput,
     app::groups::{GapDto, GroupMessageDto, RecipientDto},
     dto::{DraftDto, PageStartDto},
     error::Code,
@@ -117,6 +118,15 @@ pub(crate) async fn react_in_group(
     reaction: Option<String>,
 ) -> Result<(), Code> {
     app.react_in_group(&group, &id, reaction).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_group_rules(
+    app: Shared<'_>,
+    group: String,
+    rules: RulesInput,
+) -> Result<(), Code> {
+    app.set_group_rules(&group, rules).await
 }
 
 #[tauri::command]

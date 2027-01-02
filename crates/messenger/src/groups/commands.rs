@@ -8,7 +8,8 @@ use connect_core::{
     identity::ProfileId,
 };
 use connect_store::{
-    Attachment, GroupContent, GroupSigner, Position, Store, StoreError, UnusedGroupFiles,
+    Attachment, GroupContent, GroupRules, GroupSigner, Position, Store, StoreError,
+    UnusedGroupFiles,
 };
 
 use crate::{
@@ -300,6 +301,18 @@ impl Messenger {
     ) -> Result<(), Error> {
         self.change_group(group, move |store, signer| {
             store.pin_in_group(signer, &group, message, now())
+        })
+        .await
+    }
+
+    /// Gives the group other rules, which only an administrator can do.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::set_group_rules`] or another [`Error`].
+    pub async fn set_group_rules(&self, group: GroupId, rules: GroupRules) -> Result<(), Error> {
+        self.change_group(group, move |store, signer| {
+            store.set_group_rules(signer, &group, &rules, now())
         })
         .await
     }

@@ -6,6 +6,7 @@ mod log;
 mod membership;
 mod messages;
 mod people;
+mod rules;
 mod sync;
 
 pub use content::{GroupContent, MAX_GROUP_VERSIONS};
@@ -15,4 +16,8 @@ pub use log::GroupSigner;
 pub use membership::{Group, GroupMember, GroupStanding, OfferOutcome};
 pub use messages::{GroupMessage, UnusedGroupFiles};
 pub use people::SignedCard;
+pub use rules::{
+    GroupRules, MAX_BANNED, MAX_RULE_WORD_LEN, MAX_RULE_WORDS, MAX_SLOW_SECONDS, MAX_WELCOME_LEN,
+    Withheld,
+};
 pub use sync::{Accepted, GroupItem, GroupLimits, GroupNews, Wanted, WantedEntries};

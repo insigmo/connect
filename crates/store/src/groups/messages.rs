@@ -20,6 +20,7 @@ use super::{
         ChainRow, GroupRow, GroupSigner, Stage, chains, create_chain, insert_entry, profile_from_db,
     },
     people::is_blocked,
+    rules::{self, Withheld, Written, put_rules},
 };
 use crate::{
     Attachment, FileState, PageStart, Position, Reaction, Store, StoreError,
@@ -56,6 +57,8 @@ pub struct GroupMessage {
     pub deleted: bool,
     /// Whether the owner has blocked the author. Do not show the content unasked.
     pub is_blocked: bool,
+    /// Why the rules of the group hold it back, if they do.
+    pub withheld: Option<Withheld>,
     /// Everybody's reactions, without those of blocked people.
     pub reactions: Vec<Reaction>,
     /// Whether each file in `content.attachments` is on this device, in the same order.
@@ -284,6 +287,10 @@ pub(crate) fn apply(
             let at = change.sent_at;
             put_pin(conn, group.number, placed, *target, *revision, at)?;
         }
+        GroupAction::Rules { rules, revision } => {
+            let at = change.sent_at;
+            put_rules(conn, group.number, placed, rules, *revision, at)?;
+        }
     }
     Ok(Vec::new())
 }
@@ -475,6 +482,9 @@ fn replay(
             }
             Some(GroupAction::Pin { target, revision }) => {
                 put_pin(conn, group.number, &placed, target, revision, sent_at)?;
+            }
+            Some(GroupAction::Rules { rules, revision }) => {
+                put_rules(conn, group.number, &placed, &rules, revision, sent_at)?;
             }
             Some(GroupAction::Message(_)) | None => {}
         }
@@ -716,7 +726,7 @@ impl Store {
     }
 
     /// Signs the next entry of the owner's message chain and gives it its effect.
-    fn write_to_group<E: From<StoreError>>(
+    pub(super) fn write_to_group<E: From<StoreError>>(
         &mut self,
         signer: &GroupSigner<'_>,
         group: &GroupId,
@@ -734,9 +744,25 @@ impl Store {
             Some(member) if group.stage == Stage::Joined => member.period(),
             _ => return Err(StoreError::NotInGroup.into()),
         };
+        let rules = rules::effective(&self.conn, &group, &state)?;
         let tx = self.transaction()?;
         let action = action(&tx, group.number)?;
         action.validate().map_err(StoreError::from)?;
+        if let GroupAction::Message(content) = &action
+            && let Some(reason) = rules.withholds(
+                &tx,
+                group.number,
+                &state,
+                &Written {
+                    author: &owner,
+                    content,
+                    sent_at: now,
+                    row: i64::MAX,
+                },
+            )?
+        {
+            return Err(StoreError::AgainstRules(reason).into());
+        }
         let mut change = GroupChange::new(action, now)?;
         change.quiet = quiet;
         let payload = change.encode();
@@ -819,6 +845,7 @@ impl Store {
         params: impl rusqlite::Params,
     ) -> Result<Vec<GroupMessage>, StoreError> {
         let state = self.group_state(group)?;
+        let rules = rules::effective(&self.conn, group, &state)?;
         let mut statement = self.conn.prepare_cached(&format!(
             "SELECT group_messages.id, hash, group_chains.author, position, group_messages.text, reply_to,
                     sent_at, stored_at, deleted, edit.text, group_messages.chain,
@@ -832,7 +859,17 @@ impl Store {
         let mut rows = statement.query(params)?;
         let mut messages = Vec::new();
         while let Some(row) = rows.next()? {
-            messages.push(self.read_group_message(group, &state, row)?);
+            let mut message = self.read_group_message(group, &state, row)?;
+            if !message.deleted {
+                let written = Written {
+                    author: &message.author,
+                    content: &message.content,
+                    sent_at: message.sent_at,
+                    row: row.get(0)?,
+                };
+                message.withheld = rules.withholds(&self.conn, group.number, &state, &written)?;
+            }
+            messages.push(message);
         }
         Ok(messages)
     }
@@ -866,6 +903,7 @@ impl Store {
             stored_at: time_from_db(row.get(7)?)?,
             deleted,
             is_blocked: is_blocked(&self.conn, &author)?,
+            withheld: None,
             reactions: Vec::new(),
             file_states,
             recipients: 0,

@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::app::groups::RulesInput;
 
 impl Computer {
     /// The only group, as the interface gets it.
@@ -84,6 +85,49 @@ async fn strangers_talk_in_a_group() {
     .await;
     let unknown = vera.app.group_gaps("nonsense").await;
     assert_eq!(unknown.err(), Some(Code::UnknownGroup));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rules_of_a_group_reach_everyone_and_bind_them() {
+    let (relays, _server) = relay().await;
+    let (ira, oleg) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (_, oleg_id) = introduce(&ira, &oleg).await;
+    let group = ira
+        .app
+        .create_group("Поход".into(), std::slice::from_ref(&oleg_id))
+        .await;
+    let group = group.unwrap();
+    until("the invitation", async || oleg.group().await.is_some()).await;
+    oleg.app.join_group(&group).await.unwrap();
+    let rules = |words: &[&str]| RulesInput {
+        words: words.iter().map(|&word| word.to_owned()).collect(),
+        welcome: " Здравствуйте ".to_owned(),
+        ..RulesInput::default()
+    };
+    let denied = oleg.app.set_group_rules(&group, rules(&[])).await;
+    assert_eq!(denied, Err(Code::NotAllowed));
+    ira.app
+        .set_group_rules(&group, rules(&["казино", " "]))
+        .await
+        .unwrap();
+    until("the rules", async || {
+        let shown = oleg.group().await.unwrap();
+        shown["rules"]["words"] == json!(["казино"])
+    })
+    .await;
+    assert_eq!(
+        oleg.group().await.unwrap()["rules"]["welcome"],
+        "Здравствуйте"
+    );
+    let refused = oleg.app.send_to_group(&group, draft("Казино тут")).await;
+    assert_eq!(refused, Err(Code::WordAgainstRules));
+    oleg.app
+        .send_to_group(&group, draft("привет"))
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

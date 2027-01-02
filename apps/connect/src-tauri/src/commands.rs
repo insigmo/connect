@@ -148,6 +148,7 @@ macro_rules! handler {
             crate::commands::groups::create_group,
             crate::commands::groups::saved_messages,
             crate::commands::groups::pin_in_group,
+            crate::commands::groups::set_group_rules,
             crate::commands::groups::add_to_group,
             crate::commands::groups::remove_from_group,
             crate::commands::groups::set_group_admin,

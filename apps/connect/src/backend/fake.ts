@@ -74,6 +74,8 @@ const message = (mine: boolean, text: string, at: number, more: Partial<Message>
 
 const pastCall = (mine: boolean, at: number, call: CallRecord) => message(mine, '', at, { call, delivery: 'read' });
 
+const noRules = () => ({ slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [] });
+
 const quoteOf = (original: Message) => ({
   mine: original.mine,
   id: original.id,
@@ -217,6 +219,13 @@ let groups: Group[] = scene.startsWith('group')
         addedAt: now - 86_400,
         saved: false,
         pinned: null,
+        rules: {
+          slowSeconds: 30,
+          maxFileBytes: 20 * 1024 * 1024,
+          words: ['реклама', 'казино'],
+          welcome: 'Здравствуйте! Здесь договариваемся о походах. Фото выкладываем после.',
+          banned: [author(id('7'), 'Прохожий')],
+        },
       },
       {
         id: CHOIR,
@@ -230,6 +239,7 @@ let groups: Group[] = scene.startsWith('group')
         addedAt: now,
         saved: false,
         pinned: null,
+        rules: noRules(),
       },
     ]
   : [];
@@ -664,6 +674,11 @@ export const backend: Backend = {
     find(contact).pinned = found ? quoteOf(found) : null;
     changed(contact);
   },
+  async setGroupRules(group, rules) {
+    const names = (id: string) => ({ id, name: people.find((one) => one.id === id)?.name ?? null });
+    findGroup(group).rules = { ...rules, banned: rules.banned.map(names) };
+    groupChanged(group);
+  },
   async pinInGroup(group, id) {
     const found = id && (groupMessages[group] ?? []).find((entry) => entry.id === id);
     findGroup(group).pinned = found ? quoteOf(found) : null;
@@ -673,7 +688,7 @@ export const backend: Backend = {
     const found = groups.find((entry) => entry.saved);
     if (found) return found.id;
     const group = '5a'.repeat(32);
-    groups.push({ id: group, name: null, standing: 'joined', role: 'creator', invitedBy: [], members: [me], unread: 0, last: null, addedAt: Math.floor(Date.now() / 1000), saved: true, pinned: null });
+    groups.push({ id: group, name: null, standing: 'joined', role: 'creator', invitedBy: [], members: [me], unread: 0, last: null, addedAt: Math.floor(Date.now() / 1000), saved: true, pinned: null, rules: noRules() });
     emit({ type: 'groups' });
     return group;
   },
@@ -693,6 +708,7 @@ export const backend: Backend = {
       addedAt: Math.floor(Date.now() / 1000),
       saved: false,
       pinned: null,
+      rules: noRules(),
     });
     emit({ type: 'groups' });
     return group;

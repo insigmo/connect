@@ -3,7 +3,7 @@
 
 use connect_core::{DecodeError, content_store};
 use connect_messenger::{Error, storage::Error as BackupError};
-use connect_store::{InvalidContent, StoreError};
+use connect_store::{InvalidContent, StoreError, Withheld};
 use serde::Serialize;
 
 /// Why the app cannot open the profile. It stops and changes nothing.
@@ -94,6 +94,14 @@ pub(crate) enum Code {
     NotInGroup,
     /// The user still belongs to the group.
     StillInGroup,
+    /// The group asks for a pause between messages.
+    SlowMode,
+    /// A file is larger than the rules of the group allow.
+    FileAgainstRules,
+    /// A word that the rules of the group do not allow.
+    WordAgainstRules,
+    /// The rules of the group keep this person out.
+    Banned,
     AlreadyMember,
     GroupFull,
     /// The role in the group does not allow it.
@@ -210,6 +218,10 @@ impl From<StoreError> for Code {
             StoreError::UnknownGroup => Self::UnknownGroup,
             StoreError::NotInGroup | StoreError::NotInvited => Self::NotInGroup,
             StoreError::StillInGroup => Self::StillInGroup,
+            StoreError::AgainstRules(Withheld::TooSoon) => Self::SlowMode,
+            StoreError::AgainstRules(Withheld::FileTooLarge) => Self::FileAgainstRules,
+            StoreError::AgainstRules(Withheld::Word) => Self::WordAgainstRules,
+            StoreError::Banned => Self::Banned,
             StoreError::GroupDenied(denied) => denied.into(),
             StoreError::InvalidContent(InvalidContent::TextTooLong) => Self::TextTooLong,
             StoreError::InvalidContent(InvalidContent::TooManyAttachments) => Self::TooManyFiles,

@@ -10,8 +10,8 @@ use connect_core::{
 };
 use connect_store::{
     Accepted, Attachment, FileState, GroupContent, GroupItem, GroupLimits, GroupMessage,
-    GroupSigner, GroupStanding, InvalidContent, OfferOutcome, PageStart, Position, Store,
-    StoreError,
+    GroupRules, GroupSigner, GroupStanding, InvalidContent, OfferOutcome, PageStart, Position,
+    Store, StoreError, Withheld,
 };
 
 use super::{NOW, Person, attachment, database_key, invite_address, key, profile};
@@ -1074,4 +1074,69 @@ fn a_group_shares_one_pin_and_knows_which_message_is_quiet() {
     pin(&mut members[0], None);
     meet(&mut members, &group);
     assert!(members.iter().all(|member| pinned(member).is_none()));
+}
+
+#[test]
+fn the_rules_of_an_administrator_hold_back_what_members_write_against_them() {
+    let (group, mut members) = group_of(3);
+    let rules = GroupRules {
+        slow_seconds: 60,
+        max_file_bytes: 10,
+        words: vec!["Реклама".to_owned()],
+        welcome: "Здравствуйте".to_owned(),
+        banned: vec![profile(3)],
+    };
+    // Written before the rules arrived, and held back by them all the same.
+    let spam = members[2].say(&group, "тут реклама");
+    let by_member =
+        members[1].act(|store, signer| store.set_group_rules(signer, &group, &rules, NOW));
+    assert!(matches!(by_member, Err(StoreError::GroupDenied(_))));
+    members[0]
+        .act(|store, signer| store.set_group_rules(signer, &group, &rules, NOW))
+        .unwrap();
+    meet(&mut members, &group);
+    for member in &members {
+        assert_eq!(member.person.store.group_rules(&group).unwrap(), rules);
+        assert_eq!(member.message(&group, spam).withheld, Some(Withheld::Word));
+    }
+
+    // The own application does not send against them.
+    let refused = members[1].try_send(&group, GroupContent::text("ещё РЕКЛАМА"));
+    assert!(matches!(
+        refused,
+        Err(StoreError::AgainstRules(Withheld::Word))
+    ));
+    let first = members[1].say(&group, "раз");
+    let soon = members[1].try_send(&group, GroupContent::text("два"));
+    assert!(matches!(
+        soon,
+        Err(StoreError::AgainstRules(Withheld::TooSoon))
+    ));
+    // Nobody binds an administrator.
+    let own = members[0].say(&group, "реклама");
+    let again = members[0].say(&group, "сразу ещё");
+    meet(&mut members, &group);
+    for id in [first, own, again] {
+        assert_eq!(members[2].message(&group, id).withheld, None);
+    }
+
+    members[0].remove(&group, 3);
+    let added = members[0].add(&group, 3);
+    assert!(matches!(added, Err(StoreError::Banned)));
+
+    // The rules of somebody who is not an administrator any more do not count.
+    members[0].set_admin(&group, 2, true);
+    meet(&mut members, &group);
+    let open = GroupRules::default();
+    members[1]
+        .act(|store, signer| store.set_group_rules(signer, &group, &open, NOW))
+        .unwrap();
+    meet(&mut members, &group);
+    assert_eq!(members[0].message(&group, spam).withheld, None);
+    members[0].set_admin(&group, 2, false);
+    meet(&mut members, &group);
+    assert_eq!(
+        members[0].message(&group, spam).withheld,
+        Some(Withheld::Word)
+    );
 }

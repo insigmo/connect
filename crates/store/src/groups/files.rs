@@ -10,6 +10,7 @@ use connect_core::{
     content_store::ContentHash,
     group_log::{ChainId, ChainKind, EntryHash, GroupId},
     group_state::GroupState,
+    group_state::Role,
     identity::ProfileId,
 };
 use rusqlite::{Connection, params};
@@ -17,6 +18,7 @@ use rusqlite::{Connection, params};
 use super::{
     log::{GroupRow, Stage, all_groups, find_group, profile_from_db},
     people::is_blocked,
+    rules,
 };
 use crate::{
     Attachment, FileState, Store, StoreError,
@@ -168,6 +170,7 @@ impl Store {
             if !state.is_present(&self.owner) || !state.is_present(peer) {
                 continue;
             }
+            let limit_of_rules = rules::effective(&self.conn, &group, &state)?.max_file_bytes;
             let mut statement = self.conn.prepare_cached(
                 "SELECT group_attachments.hash, size FROM group_attachments
                      JOIN group_messages ON group_messages.id = message
@@ -189,10 +192,19 @@ impl Store {
                     continue;
                 };
                 let author = first.chain.author;
+                let size = size_from_db(row.get(1)?)?;
+                // Too large by the rules: the message is not shown, so nothing of it
+                // is fetched.
+                let is_held_back = limit_of_rules > 0
+                    && size > limit_of_rules
+                    && state.role(&author).is_none_or(|role| role < Role::Admin);
+                if is_held_back {
+                    continue;
+                }
                 return Ok(Some(WantedGroupFile {
                     group: group.id,
                     hash,
-                    size: size_from_db(row.get(1)?)?,
+                    size,
                     is_shared: is_here_for(&self.conn, group.number, &state, &author, &hash)?,
                 }));
             }

@@ -44,6 +44,7 @@ export const backend: Backend = {
   savedMessages: () => call('saved_messages'),
   pinMessage: (contact, message) => call('pin_message', { contact, message }),
   pinInGroup: (group, id) => call('pin_in_group', { group, id }),
+  setGroupRules: (group, rules) => call('set_group_rules', { group, rules }),
   stickers: () => call('stickers'),
   addSticker: (id) => call('add_sticker', { id }),
   removeSticker: (name) => call('remove_sticker', { name }),

@@ -29,6 +29,7 @@ const group: Group = {
   addedAt: 1,
   saved: false,
   pinned: null,
+  rules: { slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [] },
 };
 
 describe('a mention', () => {

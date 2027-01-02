@@ -5,6 +5,7 @@ use std::fmt;
 use connect_core::group_log::EntryHash;
 use serde::{Deserialize, Serialize};
 
+use super::rules::GroupRules;
 use crate::{
     Attachment, InvalidContent, MAX_ATTACHMENTS, MAX_REACTION_LEN, MAX_TEXT_LEN, StoreError,
     event::{Redacted, is_file_name},
@@ -75,6 +76,14 @@ pub(crate) enum GroupAction {
         /// One more than the highest that the author knows. The highest counts.
         revision: u32,
     },
+    /// Other rules for the group, of an administrator. Older versions keep the
+    /// entry without effect.
+    Rules {
+        /// An encoded `GroupRules`, so that a later version can add to it.
+        rules: Vec<u8>,
+        /// As for a pin.
+        revision: u32,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +147,10 @@ impl GroupAction {
             }
             Self::Edit { text, .. } => is_short(text),
             Self::Pin { .. } => Ok(()),
+            Self::Rules { rules, .. } => check(
+                GroupRules::decode(rules).is_some(),
+                InvalidContent::TextTooLong,
+            ),
             Self::Delete { edits, .. } => check(
                 edits.len() < MAX_GROUP_VERSIONS,
                 InvalidContent::TooManyEdits,

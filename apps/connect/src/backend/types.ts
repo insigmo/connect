@@ -79,6 +79,10 @@ export type ErrorCode =
   | 'unknownGroup'
   | 'notInGroup'
   | 'stillInGroup'
+  | 'slowMode'
+  | 'fileAgainstRules'
+  | 'wordAgainstRules'
+  | 'banned'
   | 'alreadyMember'
   | 'groupFull'
   | 'notAllowed';
@@ -265,7 +269,22 @@ export interface Group {
   saved: boolean;
   /** The message that everyone sees pinned. */
   pinned: Quote | null;
+  rules: GroupRules;
 }
+
+/** What the administrators ask of everyone. Zero and nothing mean no rule. */
+export interface GroupRules {
+  /** The least time between two messages of a member. */
+  slowSeconds: number;
+  maxFileBytes: number;
+  words: string[];
+  /** What a new member reads first. */
+  welcome: string;
+  /** Who is not let in again. */
+  banned: Author[];
+}
+
+export type NewRules = Omit<GroupRules, 'banned'> & { banned: string[] };
 
 /** Who should have a message, and whether they do. */
 export interface Recipient extends Author {
@@ -325,6 +344,8 @@ export interface Message extends MessageRef {
   author?: Author;
   /** The user has blocked the author, so the content was left out. */
   hidden?: boolean;
+  /** Only in a group: why its rules hold the message back. */
+  withheld?: 'tooSoon' | 'fileTooLarge' | 'word' | null;
   /** Of the user's own message: how many of the `recipients` have it. */
   received?: number;
   recipients?: number;
@@ -673,6 +694,8 @@ export interface Backend {
   pinMessage(contact: string, message: MessageRef | null): Promise<void>;
   /** The same for a group and all its members. */
   pinInGroup(group: string, id: string | null): Promise<void>;
+  /** Only for an administrator. */
+  setGroupRules(group: string, rules: NewRules): Promise<void>;
   markRead(contact: string, through: number): Promise<void>;
 
   /** Returns the id of the new group. */

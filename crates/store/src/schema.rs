@@ -22,11 +22,12 @@ const MIGRATIONS: &[Migration] = &[
     |tx| Ok(tx.execute_batch(VERSION_9)?),
     |tx| Ok(tx.execute_batch(VERSION_10)?),
     |tx| Ok(tx.execute_batch(VERSION_11)?),
+    |tx| Ok(tx.execute_batch(VERSION_12)?),
 ];
 
 /// Version of the tables that this crate makes. It reads the pieces of an
 /// [`export`](crate::Store::export) up to this one.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
 ///
@@ -290,6 +291,21 @@ ALTER TABLE contacts ADD COLUMN about TEXT NOT NULL DEFAULT '';
 /// `pin` is the id of the pinned message of a contact, `pin_mine` whether the owner
 /// wrote it and `pin_setter` whether the owner pinned it. In a group everyone keeps
 /// their last change, and the one with the highest revision counts.
+/// The rules of groups, one row for each administrator who has set some.
+const VERSION_12: &str = "
+CREATE TABLE group_rules (
+    group_number INTEGER NOT NULL REFERENCES groups ON DELETE CASCADE,
+    author BLOB NOT NULL,
+    period INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    rules BLOB NOT NULL,
+    revision INTEGER NOT NULL,
+    sent_at INTEGER NOT NULL,
+    PRIMARY KEY (group_number, author)
+) STRICT;
+";
+
 /// What a contact gave the owner to find their notes in the public hash table.
 const VERSION_11: &str = "
 ALTER TABLE contacts ADD COLUMN beacon BLOB;

@@ -268,6 +268,9 @@ impl Store {
         now: u64,
     ) -> Result<(), StoreError> {
         crate::contacts::approved_contact(&self.conn, &contact)?;
+        if self.group_rules(group)?.banned.contains(&contact) {
+            return Err(StoreError::Banned);
+        }
         let add = |state: &GroupState, own: &ProfileId, heads: &_| state.add(own, contact, heads);
         self.change_group(signer, group, now, add, only_joined)
     }

@@ -203,13 +203,16 @@ fn is_called(store: &Store, notice: &NoticeDto, name: &str) -> Result<bool, Stor
     };
     let depth = usize::try_from(notice.fresh.min(MENTION_DEPTH)).unwrap_or_default();
     let newest = store.group_messages(&group, PageStart::Newest, depth)?;
-    let calls = newest.iter().filter(|message| !message.is_blocked);
+    let calls = newest
+        .iter()
+        .filter(|message| !message.is_blocked && message.withheld.is_none());
     Ok(calls
         .into_iter()
         .any(|message| mentions(&message.content.text, name)))
 }
 
-/// Whether all the new messages of a conversation ask to make no sound.
+/// Whether all the new messages of a conversation ask to make no sound. What the
+/// rules of a group hold back makes none either.
 fn is_quiet(store: &Store, notice: &NoticeDto) -> Result<bool, StoreError> {
     if notice.request {
         return Ok(false);
@@ -222,7 +225,9 @@ fn is_quiet(store: &Store, notice: &NoticeDto) -> Result<bool, StoreError> {
         };
         let newest = store.group_messages(&group, PageStart::Newest, depth)?;
         let others = newest.iter().filter(|message| message.author != owner);
-        others.map(|message| message.quiet).collect()
+        others
+            .map(|message| message.quiet || message.withheld.is_some())
+            .collect()
     } else {
         let Ok(contact) = parse_profile(&notice.talk) else {
             return Ok(false);

@@ -10,6 +10,12 @@ use crate::InvalidContent;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StoreError {
+    /// The rules of the group do not allow the message.
+    #[error("the rules of the group do not allow this")]
+    AgainstRules(crate::Withheld),
+    /// The rules of the group keep this person out.
+    #[error("the rules of the group keep this person out")]
+    Banned,
     /// There is no database at this path.
     #[error("the database does not exist")]
     NotFound,

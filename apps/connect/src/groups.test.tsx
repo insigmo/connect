@@ -35,6 +35,7 @@ const group: Group = {
   addedAt: 2,
   saved: false,
   pinned: null,
+  rules: { slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [] },
 };
 const from = (author: Member, change: Partial<Message> = {}): Message => ({
   ...message,
@@ -204,5 +205,49 @@ describe('groups', () => {
     await emit({ type: 'group', group: group.id });
     await settle();
     expect(document.querySelectorAll('.m')).toHaveLength(2);
+  });
+});
+
+describe('group rules', () => {
+  const rules = { slowSeconds: 60, maxFileBytes: 5 * 1024 * 1024, words: ['реклама'], welcome: HOSTILE, banned: [] };
+
+  it('shows a member what is asked of them and lets only an administrator change it', async () => {
+    await openInfo({}, { rules, role: 'member' });
+    const text = document.querySelector('.pad')!.textContent!;
+    expect(text).toContain(HOSTILE);
+    expect(text).toContain(t.rules.slowIs(t.rules.pause(60)));
+    expect(text).toContain(t.rules.fileIs(t.rules.megabytes(5)));
+    expect(text).not.toContain(t.rules.edit);
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+  });
+
+  it('hands over the changed rules', async () => {
+    const { sent } = await openInfo({}, { rules });
+    await press(t.rules.edit);
+    await write('dialog textarea', ' казино \n\nставки');
+    await act(async () => {
+      const pause = document.querySelector<HTMLSelectElement>('dialog select')!;
+      pause.value = '0';
+      pause.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await press(t.common.save);
+    expect(sent('setGroupRules')).toEqual([[group.id, { ...rules, slowSeconds: 0, words: ['казино', 'ставки'], banned: [] }]]);
+  });
+
+  it('removes somebody and keeps them out', async () => {
+    const { sent } = await openInfo({}, { rules });
+    await press(/Вера/);
+    await press(t.rules.ban);
+    await press(t.rules.ban);
+    expect(sent('setGroupRules')).toEqual([[group.id, { ...rules, banned: [vera.id] }]]);
+    expect(sent('removeFromGroup')).toEqual([[group.id, vera.id]]);
+  });
+
+  it('holds a message back until it is asked for', async () => {
+    await open([from(vera, { text: 'купите слона', withheld: 'word' })]);
+    expect(document.querySelector('.m.gone')!.textContent).toContain(t.rules.held.word);
+    expect(document.body.textContent).not.toContain('купите слона');
+    await press(t.rules.show);
+    expect(document.body.textContent).toContain('купите слона');
   });
 });

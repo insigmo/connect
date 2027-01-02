@@ -47,6 +47,9 @@ export function MessageRow(props: MessageRowProps) {
   const { onMenu, onChoose, onQuote, onOpen } = props;
   const store = useStore();
   const { mine, deleted, hidden, delivery, text, files, reactions, replyTo } = message;
+  // What the rules hold back can be looked at all the same.
+  const [isShown, setShown] = useState(false);
+  const held = !deleted && !hidden && !isShown ? message.withheld : null;
   const poll = deleted || hidden ? null : readPoll(text);
   // Votes are counted in the poll itself.
   const others = poll ? reactions.filter((entry) => !DIGITS.includes(entry.reaction)) : reactions;
@@ -61,13 +64,18 @@ export function MessageRow(props: MessageRowProps) {
   const author = mine ? t.chat.fromMe : t.chat.from(sender);
   const place = { 'data-key': keyOf(message), 'data-position': message.position };
   const face = talk.isGroup && !mine && isLast && message.author && <AuthorFace id={message.author.id} name={sender} talk={talk} />;
-  if (deleted || hidden) {
+  if (deleted || hidden || held) {
     return (
       <div class={mine ? 'row me' : talk.isGroup ? 'row by' : 'row'} {...place}>
         {face}
         <p class="m gone">
           <span class="vh">{author} </span>
-          {hidden ? t.group.hidden : t.chat.deleted}
+          {hidden ? t.group.hidden : held ? t.rules.held[held] : t.chat.deleted}{' '}
+          {held && (
+            <button type="button" class="link" onClick={() => setShown(true)}>
+              {t.rules.show}
+            </button>
+          )}
         </p>
       </div>
     );

@@ -18,6 +18,7 @@ const GROUP: Group = {
   addedAt: 5,
   saved: false,
   pinned: null,
+  rules: { slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [] },
 };
 const TEXT = '📊 Куда?\n1️⃣ Лес\n2️⃣ Озеро';
 

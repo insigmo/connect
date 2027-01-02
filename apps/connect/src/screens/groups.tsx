@@ -12,6 +12,7 @@ import { authorName, groupKey, talkIn } from '../talk';
 import { MenuItem } from '../menu';
 import { Confirm, Dialog, Face, Icon, IconButton, PageHead } from '../ui';
 import { ChatRow, Preview, State } from './people';
+import { asNew, RulesBox } from './rules';
 import { NameField } from './person';
 import { NAME_LENGTH } from './start';
 import { Thread } from './thread';
@@ -250,7 +251,7 @@ export function GroupChat({ group: id, at }: { group: string; at?: number | unde
         at={at}
         head={<Head group={group} />}
         pinned={group.pinned}
-        first={group.saved ? t.saved.first : t.group.first}
+        first={group.saved ? t.saved.first : plain(group.rules.welcome) || t.group.first}
         note={() => (hasNobody && !group.saved ? t.group.alone : null)}
         canRead={!isLocked}
         stopped={
@@ -411,6 +412,7 @@ export function GroupPage({ group: id }: { group: string }) {
               <p class="hint">{t.group.missingText}</p>
             </section>
           )}
+          {!group.saved && group.standing === 'joined' && <RulesBox group={group} canManage={canManage} />}
           {!isLocked && group.standing === 'joined' && (
             <button type="button" class="big quiet" onClick={() => setAsked('leave')}>
               {t.group.leave}
@@ -495,7 +497,7 @@ interface MemberDialogProps {
 function MemberDialog({ group, member, isLocked, onClose }: MemberDialogProps) {
   const store = useStore();
   const { backend } = store;
-  const [asked, setAsked] = useState<'remove' | 'block' | null>(null);
+  const [asked, setAsked] = useState<'remove' | 'ban' | 'block' | null>(null);
   const { id } = member;
   const name = authorName(member);
   const isCreator = group.role === 'creator';
@@ -511,6 +513,22 @@ function MemberDialog({ group, member, isLocked, onClose }: MemberDialogProps) {
         text={t.group.expelText}
         action={t.group.expel}
         onConfirm={() => void store.attempt(backend.removeFromGroup(group.id, id))}
+        onClose={onClose}
+      />
+    );
+  }
+  if (asked === 'ban') {
+    const ban = async () => {
+      const rules = asNew(group);
+      await backend.setGroupRules(group.id, { ...rules, banned: [...rules.banned, id] });
+      await backend.removeFromGroup(group.id, id);
+    };
+    return (
+      <Confirm
+        title={t.group.expelTitle(name)}
+        text={t.rules.banText}
+        action={t.rules.ban}
+        onConfirm={() => void store.attempt(ban())}
         onClose={onClose}
       />
     );
@@ -562,6 +580,11 @@ function MemberDialog({ group, member, isLocked, onClose }: MemberDialogProps) {
       {!isLocked && canRemove && (
         <button type="button" class="big quiet" onClick={() => setAsked('remove')}>
           {t.group.expel}
+        </button>
+      )}
+      {!isLocked && canRemove && (
+        <button type="button" class="big quiet" onClick={() => setAsked('ban')}>
+          {t.rules.ban}
         </button>
       )}
       {!isLocked && !member.contact && (

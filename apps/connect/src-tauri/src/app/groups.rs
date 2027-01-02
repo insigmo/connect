@@ -14,9 +14,10 @@ use connect_core::{
 };
 use connect_messenger::GroupDraft;
 use connect_store::{
-    ContactState, Group, GroupMember, GroupMessage, GroupStanding, Position, Store, StoreError,
+    ContactState, Group, GroupMember, GroupMessage, GroupRules, GroupStanding, Position, Store,
+    StoreError, Withheld,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::App;
 use crate::{
@@ -111,6 +112,47 @@ pub(crate) struct GroupDto {
     saved: bool,
     /// The message that everyone sees pinned.
     pinned: Option<GroupQuoteDto>,
+    rules: RulesDto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum WithheldDto {
+    TooSoon,
+    FileTooLarge,
+    Word,
+}
+
+impl From<Withheld> for WithheldDto {
+    fn from(reason: Withheld) -> Self {
+        match reason {
+            Withheld::TooSoon => Self::TooSoon,
+            Withheld::FileTooLarge => Self::FileTooLarge,
+            Withheld::Word => Self::Word,
+        }
+    }
+}
+
+/// The rules of a group. Zero and nothing mean that there is no such rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RulesDto {
+    slow_seconds: u32,
+    max_file_bytes: u64,
+    words: Vec<String>,
+    welcome: String,
+    banned: Vec<AuthorDto>,
+}
+
+/// New rules, as the interface hands them over.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RulesInput {
+    pub(crate) slow_seconds: u32,
+    pub(crate) max_file_bytes: u64,
+    pub(crate) words: Vec<String>,
+    pub(crate) welcome: String,
+    pub(crate) banned: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -151,6 +193,8 @@ pub(crate) struct GroupMessageDto {
     deleted: bool,
     /// The owner has blocked the author. The content is left out.
     hidden: bool,
+    /// Why the rules of the group hold it back, if they do.
+    withheld: Option<WithheldDto>,
     delivery: DeliveryDto,
     received: usize,
     recipients: usize,
@@ -248,7 +292,7 @@ impl GroupDto {
             text: shown_text(message),
             file_name: first_file(message).filter(|_| !message.is_blocked),
             deleted: message.deleted,
-            hidden: message.is_blocked,
+            hidden: message.is_blocked || message.withheld.is_some(),
             at: message.stored_at,
         });
         let saved = store.setting(SAVED)?.as_deref() == Some(group.id.as_bytes());
@@ -257,7 +301,16 @@ impl GroupDto {
         let pinned = pinned
             .transpose()?
             .filter(|quote| quote.state == QuoteState::Known);
+        let rules = store.group_rules(&group.id)?;
+        let rules = RulesDto {
+            slow_seconds: rules.slow_seconds,
+            max_file_bytes: rules.max_file_bytes,
+            words: rules.words,
+            welcome: rules.welcome,
+            banned: rules.banned.into_iter().map(|one| names.of(one)).collect(),
+        };
         Ok(Self {
+            rules,
             saved,
             pinned,
             id: hex(group.id.as_bytes()),
@@ -317,6 +370,7 @@ impl GroupMessageDto {
             edited: message.edited,
             deleted: message.deleted,
             hidden,
+            withheld: message.withheld.filter(|_| !hidden).map(Into::into),
             // Alone in a group there is nobody to wait for.
             delivery: if message.received == 0 && message.recipients > 0 {
                 DeliveryDto::Waiting
@@ -534,6 +588,21 @@ impl App {
         Ok(self.messenger()?.pin_in_group(group, message).await?)
     }
 
+    /// Gives the group other rules.
+    pub(crate) async fn set_group_rules(&self, group: &str, rules: RulesInput) -> Result<(), Code> {
+        let group = parse_group(group)?;
+        let words = rules.words.iter().map(|word| word.trim().to_owned());
+        let banned = rules.banned.iter().map(|one| parse_profile(one));
+        let rules = GroupRules {
+            slow_seconds: rules.slow_seconds,
+            max_file_bytes: rules.max_file_bytes,
+            words: words.filter(|word| !word.is_empty()).collect(),
+            welcome: rules.welcome.trim().to_owned(),
+            banned: banned.collect::<Result<_, _>>()?,
+        };
+        Ok(self.messenger()?.set_group_rules(group, rules).await?)
+    }
+
     pub(crate) async fn edit_in_group(
         &self,
         group: &str,
@@ -677,6 +746,7 @@ mod tests {
             added_at: 5,
             saved: false,
             pinned: None,
+            rules: RulesDto::default(),
         };
         let expected = json!({
             "id": "01", "name": "Hiking", "standing": "joined", "role": "creator",
@@ -686,6 +756,7 @@ mod tests {
                 "deleted": false, "hidden": false, "at": 7,
             },
             "addedAt": 5, "saved": false, "pinned": null,
+            "rules": { "slowSeconds": 0, "maxFileBytes": 0, "words": [], "welcome": "", "banned": [] },
         });
         assert_eq!(to_value(group).unwrap(), expected);
     }
@@ -707,6 +778,7 @@ mod tests {
             edited: false,
             deleted: false,
             hidden: false,
+            withheld: None,
             delivery: DeliveryDto::Delivered,
             received: 2,
             recipients: 4,
@@ -730,7 +802,7 @@ mod tests {
         let who = json!({ "id": "aa", "name": null });
         let expected = json!({
             "mine": true, "id": "01", "author": who, "position": 7, "text": "text",
-            "sentAt": 1, "storedAt": 2, "edited": false, "deleted": false, "hidden": false,
+            "sentAt": 1, "storedAt": 2, "edited": false, "deleted": false, "hidden": false, "withheld": null,
             "delivery": "delivered", "received": 2, "recipients": 4,
             "replyTo": {
                 "mine": false, "id": "02", "author": who, "state": "known", "text": "quote",
