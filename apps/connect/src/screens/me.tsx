@@ -88,6 +88,7 @@ export function MePage() {
         <div class="row-list">
           {row('backup', last ? 'shield' : 'warning', last ? t.backup.last(dateAndTime(last.at)) : t.me.noBackup)}
           {!isLocked && <MoveButton />}
+          {row('network', 'globe', t.me.networkText)}
           {row('about', 'info', `${t.me.version} ${settings.version}`)}
         </div>
       </div>

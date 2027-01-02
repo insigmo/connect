@@ -5,6 +5,7 @@ pub(crate) mod backup;
 pub(crate) mod export;
 pub(crate) mod groups;
 pub(crate) mod moving;
+mod network;
 pub(crate) mod notice;
 pub(crate) mod password;
 pub(crate) mod scheduled;
@@ -85,6 +86,8 @@ struct State {
     /// Contacts are not told that the owner is writing. Kept here, because it
     /// is asked at every key.
     hides_typing: bool,
+    /// The relays that the running messenger was started with.
+    relays: Relays,
     /// The keys are sealed with a password.
     is_protected: bool,
     /// The app runs, and the password has to be entered again to see it.
@@ -139,6 +142,7 @@ impl App {
             backup: backup::Pending::default(),
             receiving: None,
             hides_typing: false,
+            relays: options.relays.clone(),
             is_protected: false,
             is_covered: false,
         };
@@ -251,7 +255,11 @@ impl App {
             }
             None => None,
         };
-        let config = profile.into_config(self.options.network(), calls);
+        let mut config = profile.into_config(self.options.network(), calls);
+        if let Some(own) = self.chosen_relays(&config.store) {
+            config.network.relays = own;
+        }
+        self.state().relays = config.network.relays.clone();
         let (messenger, events) = Messenger::start(config).await?;
         let locked = messenger.is_locked();
         self.recall_last_seen(&messenger).await;
@@ -500,7 +508,7 @@ impl App {
 
     /// Finds out whether anything stands between this device and the relays.
     async fn watch_relay(self: Arc<Self>, messenger: Messenger) {
-        if self.options.relays == Relays::None {
+        if self.state().relays == Relays::None {
             return self.set_network(NetworkState::None);
         }
         // A locked messenger uses no network.
@@ -908,6 +916,7 @@ impl App {
         let read = |store: &Store| Ok((store.setting(NAME)?, store.incoming_file_limit()?));
         let (name, download_limit) = messenger.read(read).await?;
         let notices = self.notices().await?;
+        let public_relays = self.state().relays == Relays::PublicForDevelopment;
         Ok(SettingsDto {
             id: messenger.profile().to_string(),
             name: String::from_utf8(name.unwrap_or_default()).unwrap_or_default(),
@@ -916,7 +925,7 @@ impl App {
             privacy: self.privacy().await?,
             protection: self.protection().await?,
             version: env!("CARGO_PKG_VERSION"),
-            public_relays: self.options.relays == Relays::PublicForDevelopment,
+            public_relays,
             photo: connect_store::photo_mark(&messenger.photo()).map(|mark| photo_id("me", mark)),
             about: messenger.about(),
         })

@@ -89,6 +89,8 @@ macro_rules! handler {
             crate::commands::shelf::paste_file,
             crate::commands::shelf::set_photo,
             crate::commands::shelf::set_about,
+            crate::commands::shelf::network_report,
+            crate::commands::shelf::set_relays,
             crate::commands::shelf::shelf,
             crate::commands::shelf::save_shelf,
             crate::commands::shelf::tell_typing,

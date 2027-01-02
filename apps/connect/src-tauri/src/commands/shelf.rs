@@ -9,7 +9,7 @@ use tauri::{
 use super::Shared;
 use crate::{
     app::shelf::ShelfDto,
-    dto::{PickedFile, bytes_from_hex},
+    dto::{NetworkReportDto, PickedFile, bytes_from_hex},
     error::{Code, Failure},
 };
 
@@ -56,6 +56,17 @@ fn body(request: &Request<'_>) -> Result<Vec<u8>, Code> {
 #[tauri::command]
 pub(crate) async fn set_about(app: Shared<'_>, about: String) -> Result<(), Code> {
     app.set_about(&about).await
+}
+
+#[tauri::command]
+pub(crate) async fn network_report(app: Shared<'_>) -> Result<NetworkReportDto, Code> {
+    app.network_report().await
+}
+
+/// The relays of the user, used from the next start on.
+#[tauri::command]
+pub(crate) async fn set_relays(app: Shared<'_>, relays: String) -> Result<(), Code> {
+    app.set_relays(&relays).await
 }
 
 /// The picture of the owner, as the webview has made it from a file.

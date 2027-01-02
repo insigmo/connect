@@ -34,6 +34,7 @@ pub(crate) enum Code {
     InvalidName,
     InvalidPhoto,
     InvalidAbout,
+    InvalidRelay,
     NoRelay,
     BadInvite,
     InviteTooNew,

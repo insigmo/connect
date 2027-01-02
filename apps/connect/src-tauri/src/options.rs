@@ -30,6 +30,8 @@ pub(crate) struct Options {
     /// `--relays` or `CONNECT_RELAYS`: addresses with commas between them,
     /// `none` or `public-for-development`.
     pub(crate) relays: Relays,
+    /// The relays were named at the start, so those of the settings do not count.
+    pub(crate) fixed_relays: bool,
     /// `--loopback` or `CONNECT_LOOPBACK=1`: no connections outside of this
     /// computer, except to relays. For tests.
     pub(crate) loopback: bool,
@@ -65,6 +67,7 @@ impl Options {
                 _ => return Err(BadOptions),
             }
         }
+        let fixed_relays = relays.is_some();
         let relays = relays
             .as_deref()
             .map_or(Some(DEFAULT_RELAYS), OsStr::to_str);
@@ -74,6 +77,7 @@ impl Options {
                 .transpose()
                 .map_err(|_| BadOptions)?,
             relays: parse_relays(relays.ok_or(BadOptions)?)?,
+            fixed_relays,
             loopback,
             invite,
         })
@@ -107,6 +111,25 @@ pub(crate) fn invite_among(arguments: &[String]) -> Option<String> {
 fn is_link(text: &str) -> bool {
     text.get(..LINK_PREFIX.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(LINK_PREFIX))
+}
+
+/// The most relays that a user can name.
+const MAX_OWN_RELAYS: usize = 4;
+
+/// Reads the relays that the user has set, addresses on separate lines or with
+/// commas between them. Nothing for a text without any.
+pub(crate) fn own_relays(text: &str) -> Result<Option<Relays>, BadOptions> {
+    let urls: Vec<_> = text
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .collect();
+    if urls.len() > MAX_OWN_RELAYS {
+        return Err(BadOptions);
+    }
+    let urls: Result<Vec<_>, _> = urls.into_iter().map(parse_relay).collect();
+    let urls = urls?;
+    Ok((!urls.is_empty()).then_some(Relays::Urls(urls)))
 }
 
 fn parse_relays(text: &str) -> Result<Relays, BadOptions> {
@@ -173,6 +196,16 @@ mod tests {
         assert!(profile.is_absolute() && profile.ends_with("given"));
         let relay = "https://relay.example".parse().unwrap();
         assert_eq!(options.relays, Relays::Urls(vec![relay]));
+    }
+
+    #[test]
+    fn own_relays_are_checked_like_those_of_the_start() {
+        let read = |text: &str| super::own_relays(text);
+        assert_eq!(read(" \n "), Ok(None));
+        let two = read("https://one.example\nhttps://two.example,");
+        assert!(matches!(two, Ok(Some(Relays::Urls(urls))) if urls.len() == 2));
+        assert_eq!(read("http://relay.example"), Err(BadOptions));
+        assert_eq!(read(&"https://relay.example\n".repeat(5)), Err(BadOptions));
     }
 
     #[test]

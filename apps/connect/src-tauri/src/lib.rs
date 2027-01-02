@@ -252,6 +252,7 @@ fn fallback_options() -> Options {
     Options {
         profile: None,
         relays: connect_net::Relays::None,
+        fixed_relays: true,
         loopback: true,
         invite: None,
     }

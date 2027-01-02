@@ -278,6 +278,8 @@ const settings: Settings = {
   about: '',
 };
 
+let ownRelays = '';
+
 // Scenes `call-incoming`, `call-ringing`, `call-active`, `call-server`,
 // `call-problems`, `call-ended` and `no-calls` show a call in this state.
 const calls: Calls = scene === 'no-calls' ? 'unavailable' : 'available';
@@ -529,6 +531,16 @@ export const backend: Backend = {
   },
   async pictureContent() {
     return new Uint8Array();
+  },
+  async networkReport() {
+    const links = [
+      { contact: TIMUR, server: null, delay: 24 },
+      { contact: GRANDPA, server: 'https://relay.example.org/', delay: 137 },
+    ];
+    return { relays: [], public: true, fixed: false, own: ownRelays, links };
+  },
+  async setRelays(relays) {
+    ownRelays = relays.trim();
   },
   async setAbout(about) {
     settings.about = about.trim();

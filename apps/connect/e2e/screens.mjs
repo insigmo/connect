@@ -267,6 +267,7 @@ const screens = [
   ['me-keys', 'people', section('Горячие клавиши'), 'wide'],
   ['me-blocked', 'people', section('Заблокированные')],
   ['me-backup', 'people', section('Резервная копия')],
+  ['me-network', 'people', section('Сеть')],
   ['me-about', 'people', section('О приложении')],
   ['backup', 'backup', section('Резервная копия')],
   ['move', 'people', async (page) => {

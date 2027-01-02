@@ -742,6 +742,9 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .keys.own button { min-width: var(--tap); min-height: var(--tap); text-align: left; }
 .emoji .copied { display: grid; gap: 2px; }
 .emoji .copied button { width: 100%; min-height: var(--tap); padding: 0 8px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: .9375rem; }
+.links { display: grid; gap: 8px; }
+.links li { display: grid; overflow-wrap: anywhere; }
+.address { overflow-wrap: anywhere; }
 .said { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 textarea.field { width: 100%; padding-block: 10px; resize: vertical; }
 .looks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

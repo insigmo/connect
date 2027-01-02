@@ -60,6 +60,7 @@ fn launch_with(
     let options = Options {
         profile: None,
         relays: relays.clone(),
+        fixed_relays: false,
         loopback: true,
         invite: None,
     };
@@ -533,6 +534,36 @@ async fn a_profile_picture_is_seen_by_contacts() {
     let theirs = seen().await.unwrap();
     let shown = guest.app.picture(&theirs, None).await.unwrap();
     assert_eq!((shown.kind, shown.content), ("image/jpeg", photo));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_relays_are_used_from_the_next_start_on() {
+    let (relays, _server) = relay().await;
+    let (mut host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    introduce(&host, &guest).await;
+    until("the path", async || {
+        host.app.network_report().await.unwrap().links.len() == 1
+    })
+    .await;
+
+    let refused = host.app.set_relays("http://relay.example").await;
+    assert_eq!(refused, Err(Code::InvalidRelay));
+    host.app
+        .set_relays(" https://relay.example ")
+        .await
+        .unwrap();
+    let before = host.app.network_report().await.unwrap();
+    assert_eq!(before.own, "https://relay.example");
+    assert_ne!(before.relays, ["https://relay.example/"]);
+
+    host.app.stop().await;
+    host.start_again().await;
+    let after = host.app.network_report().await.unwrap();
+    assert_eq!(after.relays, ["https://relay.example/"]);
+    assert!(!after.public && !after.fixed);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -105,6 +105,32 @@ pub(crate) enum Status {
     },
 }
 
+/// Which servers are in use and how the contacts are reached now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NetworkReportDto {
+    /// The addresses of the relays in use, none with the public ones.
+    pub(crate) relays: Vec<String>,
+    /// The public servers for development are in use.
+    pub(crate) public: bool,
+    /// The relays were named at the start, so the setting has no effect.
+    pub(crate) fixed: bool,
+    /// What the user has set, one address on each line.
+    pub(crate) own: String,
+    pub(crate) links: Vec<LinkDto>,
+}
+
+/// The path to one contact who is connected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LinkDto {
+    pub(crate) contact: String,
+    /// The relay in between, nothing on a direct path.
+    pub(crate) server: Option<String>,
+    /// The round trip in milliseconds.
+    pub(crate) delay: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum NetworkState {

@@ -51,7 +51,7 @@ export type Page =
   | { kind: 'outbox' }
   | { kind: 'media'; talk: string };
 
-export type Section = 'profile' | 'notices' | 'privacy' | 'look' | 'files' | 'keys' | 'blocked' | 'backup' | 'about';
+export type Section = 'profile' | 'notices' | 'privacy' | 'look' | 'files' | 'keys' | 'blocked' | 'backup' | 'network' | 'about';
 
 /** What the user has begun to write to somebody. */
 export interface Composition {

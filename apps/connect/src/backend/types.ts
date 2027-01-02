@@ -33,6 +33,7 @@ export type ErrorCode =
   | 'invalidName'
   | 'invalidPhoto'
   | 'invalidAbout'
+  | 'invalidRelay'
   | 'notSticker'
   | 'tooManyStickers'
   | 'noRelay'
@@ -459,6 +460,19 @@ export interface MoveCode {
   expiresAt: number;
 }
 
+export interface NetworkReport {
+  /** The addresses of the relays in use, none with the public ones. */
+  relays: string[];
+  /** The public servers for development are in use. */
+  public: boolean;
+  /** The relays were named at the start, so the setting has no effect. */
+  fixed: boolean;
+  /** What the user has set, one address on each line. */
+  own: string;
+  /** The contacts who are connected now. */
+  links: { contact: string; server: string | null; delay: number }[];
+}
+
 /**
  * `none`: no servers are configured. `intercepted`: something else answered in
  * the place of a server. `wrongClock`: a server's certificate is not valid now.
@@ -615,6 +629,10 @@ export interface Backend {
   setPhoto(jpeg: Uint8Array): Promise<void>;
   /** Shows these words to the contacts about oneself, or nothing. */
   setAbout(about: string): Promise<void>;
+  /** Which servers are in use and how the contacts are reached now. */
+  networkReport(): Promise<NetworkReport>;
+  /** Uses these relays from the next start on, or the usual ones if there are none. */
+  setRelays(relays: string): Promise<void>;
   /** A stored file as plain text, if it is not too long for that. */
   readText(hash: string): Promise<string>;
   /** Sends the text at this time, if the app runs then. */

@@ -7,6 +7,7 @@ import { PasswordBoxes } from './password';
 import { fileSize, fingerprint, plain } from '../format';
 import { chooseLanguage, chosenLanguage, type Language, t } from '../i18n';
 import { shrunk } from '../photo';
+import { NetworkSection } from './network';
 import { type Action, ACTIONS, chordOf, DEFAULTS, rebind, spell as spellChord } from '../shortcuts';
 import { type Section, useStore, useValue } from '../store';
 import { Choice, Face, PageHead } from '../ui';
@@ -36,6 +37,7 @@ export function SectionPage({ section }: { section: Section }) {
           {section === 'keys' && <Keys />}
           {section === 'blocked' && <Blocked />}
           {section === 'backup' && <BackupBox />}
+          {section === 'network' && <NetworkSection />}
           {section === 'about' && <About settings={settings} />}
         </div>
       </div>
