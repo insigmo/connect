@@ -17,9 +17,11 @@ mod probe;
 #[cfg(all(target_os = "android", debug_assertions))]
 pub(super) mod trial;
 
+use crate::{calls::Tape, voice::FRAME};
 use std::{
     collections::VecDeque,
     future::pending,
+    sync::OnceLock,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicI64, Ordering},
@@ -31,7 +33,7 @@ use connect_call::{
     Call,
     media::{AudioPlayout, Event, Stats, VideoFrame, VideoTarget},
 };
-use connect_messenger::{CallEnd, CallPhase, CallSources, VideoCodec};
+use connect_messenger::{CallEnd, CallPhase, CallRecording, CallSources, VideoCodec};
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, watch},
@@ -66,6 +68,8 @@ pub(super) struct View {
     /// What the other person has turned on. Pictures may still be missing, if the link is
     /// too slow for them.
     pub(super) peer: CallSources,
+    /// Who keeps what is heard.
+    pub(super) recording: CallRecording,
     /// Nothing arrives at the moment.
     pub(super) interrupted: bool,
     /// Both devices can show each other pictures. Known once the call is active.
@@ -90,6 +94,8 @@ pub(crate) enum Action {
     Mute(bool),
     /// The camera also rests while the user does not see the screen.
     Camera(bool),
+    /// Keeps what is heard, or stops keeping it.
+    Record(bool),
 }
 
 /// Something for the threads of the screen to act on.
@@ -142,6 +148,8 @@ struct Slot {
     waiting: Mutex<Option<VideoFrame>>,
     encoder: Mutex<Option<SoundEncoder>>,
     decoder: Mutex<Option<SoundDecoder>>,
+    /// Where recorded calls go.
+    tape: OnceLock<Tape>,
     #[cfg(any(test, debug_assertions))]
     probe: Mutex<probe::Probe>,
 }
@@ -190,6 +198,7 @@ impl Slot {
             waiting: Mutex::new(None),
             encoder: Mutex::new(SoundEncoder::new()),
             decoder: Mutex::new(SoundDecoder::new()),
+            tape: OnceLock::new(),
             #[cfg(any(test, debug_assertions))]
             probe: Mutex::default(),
         };
@@ -286,6 +295,9 @@ impl Slot {
             return;
         };
         let captured = captured(age);
+        if let Some(tape) = self.tape.get() {
+            tape.own(samples.as_deref().unwrap_or(&[0; FRAME]));
+        }
         let frame = samples.and_then(|samples| {
             #[cfg(any(test, debug_assertions))]
             lock(&self.probe).recorded(samples, captured, age);
@@ -304,6 +316,9 @@ impl Slot {
             decoder.play(&playout, samples);
         } else {
             samples.fill(0);
+        }
+        if let Some(tape) = self.tape.get() {
+            tape.peer(samples);
         }
         #[cfg(any(test, debug_assertions))]
         lock(&self.probe).played(samples, Instant::now());
@@ -372,6 +387,12 @@ pub(super) struct CallScreen {
 }
 
 impl CallScreen {
+    /// Where the sound of the call goes while it is recorded.
+    pub(super) fn record_into(&self, tape: Tape) {
+        // It is set once, before any sound.
+        let _ = self.slot.tape.set(tape);
+    }
+
     /// Prepares a call. The caller has to open the screen for its number.
     pub(super) fn new(runtime: Handle, view: View) -> (Self, Actions) {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);

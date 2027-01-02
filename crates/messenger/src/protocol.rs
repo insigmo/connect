@@ -32,6 +32,7 @@
 //! | `0x0302` | [`Accept`] | The call begins |
 //! | `0x0303` | [`End`] | The call is over, or was refused, with the reason |
 //! | `0x0304` | [`Sources`] | Whether microphone and camera are on |
+//! | `0x0305` | [`Recording`] | Whether the sender keeps what is heard in the call |
 //! | `0x0500` | [`Signal::Typing`] | The sender is writing a message |
 //!
 //! Version 1 knows no signals and never reads them, so nothing is sent to it. An app that does
@@ -51,7 +52,11 @@ use crate::groups::wire::GroupWire;
 
 /// Number of this protocol. It grows when a new kind or field appears that the
 /// other side should know about before it is used.
-pub(crate) const VERSION: u16 = 5;
+pub(crate) const VERSION: u16 = 6;
+
+/// The first version that shows that the other side records a call. Nobody may record
+/// a call with an older one.
+pub(crate) const FIRST_WITH_RECORDING: u16 = 6;
 
 /// The first version that keeps what it takes to find a contact who has moved.
 /// An older one is not given it.
@@ -91,6 +96,7 @@ const RINGING: u16 = 0x0301;
 const ACCEPT: u16 = 0x0302;
 const END: u16 = 0x0303;
 const SOURCES: u16 = 0x0304;
+const RECORDING: u16 = 0x0305;
 const TYPING: u16 = 0x0500;
 const PHOTO: u16 = 0x0600;
 const CARD: u16 = 0x0601;
@@ -288,6 +294,12 @@ pub(crate) struct Sources {
     pub camera: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Recording {
+    pub id: WireId,
+    pub on: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Signal {
     Offer(Offer),
@@ -295,6 +307,7 @@ pub(crate) enum Signal {
     Accept(Accept),
     End(End),
     Sources(Sources),
+    Recording(Recording),
     /// Repeated while the person goes on. Nothing says that they have stopped.
     Typing,
 }
@@ -307,6 +320,7 @@ impl Signal {
             Self::Accept(body) => frame(ACCEPT, body),
             Self::End(body) => frame(END, body),
             Self::Sources(body) => frame(SOURCES, body),
+            Self::Recording(body) => frame(RECORDING, body),
             Self::Typing => frame(TYPING, &()),
         }
     }
@@ -324,6 +338,7 @@ impl Signal {
             ACCEPT => Self::Accept(read(body)?),
             END => Self::End(read(body)?),
             SOURCES => Self::Sources(read(body)?),
+            RECORDING => Self::Recording(read(body)?),
             TYPING => Self::Typing,
             _ => return Ok(None),
         }))
@@ -474,6 +489,10 @@ mod tests {
             (
                 Signal::Sources(Sources { id, muted, camera }),
                 Signal::Sources(Sources { id, muted, camera }),
+            ),
+            (
+                Signal::Recording(Recording { id, on: true }),
+                Signal::Recording(Recording { id, on: true }),
             ),
         ];
         for (signal, expected) in cases {

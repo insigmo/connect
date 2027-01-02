@@ -152,6 +152,12 @@ export interface Call {
   direct: boolean | null;
   /** Nothing has arrived for some seconds. */
   interrupted: boolean;
+  /** The user keeps what is heard. */
+  recording: boolean;
+  /** The other person says that they do. */
+  peerRecording: boolean;
+  /** Their app can show that the user records. */
+  canRecord: boolean;
   answeredAt: number | null;
 }
 
@@ -800,6 +806,8 @@ export interface Backend {
   endCall(id: string): Promise<void>;
   setCallMuted(id: string, muted: boolean): Promise<void>;
   setCallCamera(id: string, camera: boolean): Promise<void>;
+  /** Keeps what is heard in the call. The other side is told first. */
+  setCallRecording(id: string, on: boolean): Promise<void>;
   /** Newest first. */
   callHistory(before: number | null): Promise<Found[]>;
 

@@ -19,7 +19,7 @@ use connect_messenger::{
 use connect_windows::{Codec, DeviceError, VideoWindow, codecs};
 use tokio::runtime::Handle;
 
-use super::{Devices, best_step};
+use super::{Devices, Tape, best_step};
 use crate::{
     dto::{CallDeviceDto, CallDevicesDto, DeviceKindDto, DeviceNameDto, DeviceProblemDto},
     voice::microphone::Open,
@@ -51,6 +51,7 @@ pub(crate) struct ComputerDevices {
     on_window: OnWindow,
     messenger: Mutex<Option<Messenger>>,
     choice: Arc<Mutex<Choice>>,
+    tape: Tape,
     engine: Mutex<Option<(CallId, Engine)>>,
     /// The last problems, also of a camera that has been turned off since.
     problems: Mutex<Problems>,
@@ -80,6 +81,7 @@ impl ComputerDevices {
             on_window: Box::new(on_window),
             messenger: Mutex::default(),
             choice: Arc::default(),
+            tape: Tape::default(),
             engine: Mutex::default(),
             problems: Mutex::default(),
         }
@@ -169,6 +171,10 @@ impl Devices for ComputerDevices {
         });
     }
 
+    fn tape(&self) -> Option<Tape> {
+        Some(self.tape.clone())
+    }
+
     fn serve(&self, call: Arc<Call>, state: &CallState) {
         *lock(&self.problems) = Problems::default();
         let (messenger, id) = (lock(&self.messenger).clone(), state.id);
@@ -188,6 +194,7 @@ impl Devices for ComputerDevices {
             camera: state.own.camera,
             choice: lock(&self.choice).clone(),
             camera_failed: Box::new(camera_failed),
+            tape: self.tape.clone(),
         };
         let mut engine = lock(&self.engine);
         // The devices of an earlier connection are free before they are needed again.

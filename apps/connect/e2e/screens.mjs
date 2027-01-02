@@ -261,6 +261,7 @@ const screens = [
   ['call-ringing', 'call-ringing'],
   ['call-active', 'call-active'],
   ['call-server', 'call-server'],
+  ['call-recording', 'call-recording'],
   ['call-devices', 'call-active', open('Камера и звук')],
   ['call-problems', 'call-problems'],
   ['call-ended', 'call-ended'],

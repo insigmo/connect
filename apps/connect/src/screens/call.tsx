@@ -56,6 +56,7 @@ function CallBar({ call }: { call: Call }) {
       <span>
         <Name>{store.nameOf(call.contact)}</Name>, {timer(seconds)}
       </span>
+      {(call.recording || call.peerRecording) && <em class="call-recording">{t.calls.recordingShort}</em>}
       <strong>{t.calls.back}</strong>
     </button>
   );
@@ -187,6 +188,14 @@ function Talk({ call, name }: { call: Call; name: string }) {
             <bdi>{name}</bdi>
           </h1>
           <time aria-label={t.calls.lasts(t.calls.duration(seconds))}>{timer(seconds)}</time>
+          {call.canRecord && (
+            <IconButton
+              icon="record"
+              label={call.recording ? t.calls.stopRecording : t.calls.record}
+              aria-pressed={call.recording}
+              onClick={() => toggle(backend.setCallRecording(call.id, !call.recording))}
+            />
+          )}
           {!backend.isPhone() && (
             <IconButton icon="mini" label={isMini ? t.calls.fullWindow : t.calls.smallWindow} aria-pressed={isMini} onClick={mini} />
           )}
@@ -207,6 +216,13 @@ function Talk({ call, name }: { call: Call; name: string }) {
             {details.length > 0 && <span>{details.join(', ')}</span>}
           </p>
         </div>
+        {/* Whoever is recorded sees it for as long as it goes on. */}
+        {(call.recording || call.peerRecording) && (
+          <div class="call-recording" role="alert">
+            {call.peerRecording && <p>{t.calls.peerRecording}</p>}
+            {call.recording && <p>{t.calls.recording}</p>}
+          </div>
+        )}
       </header>
       <div class="call-person">
         {hasVideo ? <VideoRoom name={name} /> : <Face id={call.contact} name={name} />}

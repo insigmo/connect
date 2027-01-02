@@ -91,7 +91,9 @@ mod worker;
 mod tests;
 
 pub use backup::{BackupProgress, BackupSummary, FoundBackup, LostFiles, Restored};
-pub use calls::{CallEnd, CallId, CallPhase, CallSources, CallState, CallSupport, VideoCodec};
+pub use calls::{
+    CallEnd, CallId, CallPhase, CallRecording, CallSources, CallState, CallSupport, VideoCodec,
+};
 pub use connect_backup as storage;
 pub use connect_call as call;
 pub use error::Error;

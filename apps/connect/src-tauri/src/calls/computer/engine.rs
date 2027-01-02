@@ -30,7 +30,10 @@ use super::{
     echo::{Echo, Heard},
     hardware::{Display, Hardware, Kind, SAMPLES},
 };
-use crate::calls::sound::{SoundDecoder, SoundEncoder};
+use crate::calls::{
+    Tape,
+    sound::{SoundDecoder, SoundEncoder},
+};
 
 /// Every thread looks at least this often whether it should end.
 const PATIENCE: Duration = Duration::from_millis(50);
@@ -105,11 +108,14 @@ pub(super) struct Plan {
     pub(super) camera: bool,
     pub(super) choice: Choice,
     /// The camera cannot be used. It stays off until somebody turns it on again.
+    /// Where the sound goes while the call is recorded.
+    pub(super) tape: Tape,
     pub(super) camera_failed: Box<dyn Fn() + Send + Sync>,
 }
 
 struct Shared {
     call: Arc<Call>,
+    tape: Tape,
     hardware: Arc<dyn Hardware>,
     codec: Option<Codec>,
     best: (u32, u32),
@@ -222,6 +228,7 @@ impl Engine {
     pub(super) fn start(call: Arc<Call>, hardware: Arc<dyn Hardware>, plan: Plan) -> Self {
         let shared = Arc::new(Shared {
             call,
+            tape: plan.tape,
             hardware,
             codec: plan.codec,
             best: (plan.lines, plan.per_second),
@@ -480,6 +487,10 @@ fn record_with(shared: &Arc<Shared>, turn: &Turn, chosen: Option<&str>) -> Devic
             bitrate = wanted;
         }
         let is_muted = shared.muted.load(Ordering::Relaxed);
+        // The other side hears nothing while muted, and neither does the recording.
+        shared
+            .tape
+            .own(if is_muted { &[0; SAMPLES] } else { &samples });
         let frame = (!is_muted).then(|| encoder.encode(&samples)).flatten();
         // The encoder never makes a frame that is too large.
         let _ = (shared.call).send_audio(captured, frame.as_deref().unwrap_or_default());
@@ -529,6 +540,7 @@ fn play_with(shared: &Arc<Shared>, turn: &Turn, chosen: Option<&str>) -> DeviceE
         let mut samples = [0; SAMPLES];
         decoder.play(&shared.call.play_audio(), &mut samples);
         shared.played(&samples);
+        shared.tape.peer(&samples);
         let delay = match speaker.play(&samples) {
             Ok(delay) => delay,
             Err(problem) => return problem,

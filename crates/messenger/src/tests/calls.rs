@@ -165,6 +165,15 @@ async fn a_video_call_from_ringing_to_the_history() {
         .until_call(|call| !call.peer.camera && !call.peer.muted)
         .await;
 
+    // The other side learns of a recording, and of its end.
+    alice.messenger.set_call_recording(id, true).unwrap();
+    let own = alice.until_call(|call| call.recording.own).await;
+    assert!(own.recording.possible && !own.recording.peer);
+    let told = bob.until_call(|call| call.recording.peer).await;
+    assert!(!told.recording.own);
+    alice.messenger.set_call_recording(id, false).unwrap();
+    bob.until_call(|call| !call.recording.peer).await;
+
     bob.messenger.end_call(incoming.id).unwrap();
     assert_eq!(bob.until_ended().await, CallEnd::HungUp);
     assert_eq!(alice.until_ended().await, CallEnd::HungUpByPeer);

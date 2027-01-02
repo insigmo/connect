@@ -24,6 +24,11 @@ internal data class CallState(
   val isPeerMuted: Boolean = false,
   /** What they want; without [hasPeerVideo] the connection is too slow for it. */
   val isPeerCameraOn: Boolean = false,
+  /** The user keeps what is heard; the other side is told. */
+  val isRecording: Boolean = false,
+  val isPeerRecording: Boolean = false,
+  /** Their app can show that the user records. */
+  val canRecord: Boolean = false,
   val isInterrupted: Boolean = false,
   /** The devices have a video format in common. */
   val canVideo: Boolean = true,
@@ -106,6 +111,11 @@ internal class CallEngine(
     CallCore.act(id, if (on) CallCore.MUTE else CallCore.UNMUTE)
   }
 
+  /** The screen shows it once the other side has been told. */
+  fun setRecording(on: Boolean) {
+    CallCore.act(id, if (on) CallCore.RECORD else CallCore.STOP_RECORD)
+  }
+
   fun setCameraOn(on: Boolean) {
     change { copy(isCameraOn = on) }
     applyCamera()
@@ -154,7 +164,7 @@ internal class CallEngine(
   // What happens
 
   private fun listen() {
-    val details = LongArray(5)
+    val details = LongArray(8)
     while (true) {
       when (CallCore.nextEvent(id, details)) {
         CallCore.GONE -> {
@@ -163,9 +173,20 @@ internal class CallEngine(
         }
         CallCore.VIEW -> {
           val stage = Stage.of(details[0])
-          val (isMuted, isInterrupted, canVideo, isCameraOn) = details.drop(1).map { it == 1L }
+          val flags = details.drop(1).map { it == 1L }
+          val (isMuted, isInterrupted, canVideo, isCameraOn) = flags
+          val (isRecording, isPeerRecording, canRecord) = flags.drop(4)
           main.post {
-            change { copy(isPeerMuted = isMuted, isPeerCameraOn = isCameraOn, isInterrupted = isInterrupted) }
+            change {
+              copy(
+                isPeerMuted = isMuted,
+                isPeerCameraOn = isCameraOn,
+                isInterrupted = isInterrupted,
+                isRecording = isRecording,
+                isPeerRecording = isPeerRecording,
+                canRecord = canRecord,
+              )
+            }
             setStage(stage)
             // Before the answer nobody knows.
             if (stage == Stage.ACTIVE) allowVideo(canVideo)

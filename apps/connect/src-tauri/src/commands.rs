@@ -148,6 +148,7 @@ macro_rules! handler {
             crate::commands::end_call,
             crate::commands::set_call_muted,
             crate::commands::set_call_camera,
+            crate::commands::set_call_recording,
             crate::commands::call_history,
             crate::commands::groups::create_group,
             crate::commands::groups::saved_messages,
@@ -900,6 +901,11 @@ pub(crate) async fn set_call_muted(app: Shared<'_>, id: String, muted: bool) -> 
 #[tauri::command]
 pub(crate) async fn set_call_camera(app: Shared<'_>, id: String, camera: bool) -> Result<(), Code> {
     app.set_call_camera(&id, camera)
+}
+
+#[tauri::command]
+pub(crate) async fn set_call_recording(app: Shared<'_>, id: String, on: bool) -> Result<(), Code> {
+    app.set_call_recording(&id, on)
 }
 
 #[tauri::command]

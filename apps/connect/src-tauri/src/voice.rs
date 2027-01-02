@@ -20,7 +20,7 @@ use std::{fs::File, io::Read, path::Path};
 use serde::Serialize;
 
 pub(crate) use recording::{News, Recording};
-pub(crate) use take::FRAME;
+pub(crate) use take::{FRAME, Take};
 
 /// Larger files are shown as files, so that one message cannot fill the memory.
 const MAX_LEN: u64 = 32 * 1024 * 1024;

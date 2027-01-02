@@ -983,6 +983,17 @@ impl Messenger {
         self.context.set_call_sources(id, |own| own.camera = camera)
     }
 
+    /// Starts or ends a recording of the call by the owner and tells the contact. It
+    /// stays off while the contact cannot be told, see [`CallRecording::possible`](crate::CallRecording). The
+    /// caller keeps the sound: this only passes on the state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownCall`] if the call is over.
+    pub fn set_call_recording(&self, id: CallId, on: bool) -> Result<(), Error> {
+        self.context.set_call_recording(id, on)
+    }
+
     /// The call that is going on, for an interface that has just been opened.
     #[must_use]
     pub fn current_call(&self) -> Option<CallState> {

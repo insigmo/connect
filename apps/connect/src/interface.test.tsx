@@ -238,6 +238,30 @@ describe('the interface', () => {
     expect(sent('setCallMini').at(-1)).toEqual([false]);
   });
 
+  it('shows on both sides that a call is recorded', async () => {
+    const { backend, sent, emit } = standIn({ people: [person] });
+    await show(backend);
+    const active: Call = { ...call, phase: 'active', answeredAt: Math.floor(Date.now() / 1000) };
+    await emit({ type: 'call', call: active });
+    const screen = () => document.querySelector('.call-screen')?.textContent ?? '';
+    await press(t.calls.record);
+    expect(sent('setCallRecording')).toEqual([[call.id, true]]);
+    // Only what the other side knows of is shown as recorded.
+    expect(screen()).not.toContain(t.calls.recording);
+    await emit({ type: 'call', call: { ...active, recording: true, peerRecording: true } });
+    expect(screen()).toContain(t.calls.recording);
+    expect(screen()).toContain(t.calls.peerRecording);
+    await press(t.calls.stopRecording);
+    expect(sent('setCallRecording').at(-1)).toEqual([call.id, false]);
+    await press(t.calls.hide);
+    expect(document.querySelector('.call-bar')!.textContent).toContain(t.calls.recordingShort);
+    // An older app could not show it, so nobody may record a call with it.
+    await emit({ type: 'call', call: { ...active, canRecord: false } });
+    await press(new RegExp(t.calls.back));
+    expect(screen()).not.toContain(t.calls.recording);
+    expect(() => button(t.calls.record)).toThrow();
+  });
+
   it('leaves room for video only while there is some', async () => {
     const { backend, sent, emit } = standIn({ people: [person] });
     await show(backend);

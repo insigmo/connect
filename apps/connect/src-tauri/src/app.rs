@@ -393,6 +393,7 @@ impl App {
                 Event::Call(state) => {
                     self.make_room_for(&state);
                     self.serve_call(&messenger, &state);
+                    self.keep_recording(&state);
                     AppEvent::Call { call: state.into() }
                 }
                 Event::MoveChanged => {
@@ -431,6 +432,28 @@ impl App {
             }
         }
         devices.changed(state);
+    }
+
+    /// Starts and ends what is kept of a call. The messenger says when the owner
+    /// records, after it has told the other side.
+    fn keep_recording(self: &Arc<Self>, state: &CallState) {
+        let Some(tape) = self.devices.as_ref().and_then(|devices| devices.tape()) else {
+            return;
+        };
+        let is_over = matches!(state.phase, connect_messenger::CallPhase::Ended(_));
+        if state.recording.own && !is_over {
+            return tape.start();
+        }
+        let parts = tape.stop();
+        if parts.is_empty() {
+            return;
+        }
+        let app = self.clone();
+        tokio::spawn(async move {
+            if app.save_recording(parts).await.is_err() {
+                (app.report)(AppEvent::StorageFailed);
+            }
+        });
     }
 
     /// What calls can do here. It does not change while the app runs.
@@ -495,6 +518,10 @@ impl App {
 
     pub(crate) fn set_call_muted(&self, id: &str, muted: bool) -> Result<(), Code> {
         Ok(self.messenger()?.set_call_muted(parse_call(id)?, muted)?)
+    }
+
+    pub(crate) fn set_call_recording(&self, id: &str, on: bool) -> Result<(), Code> {
+        Ok(self.messenger()?.set_call_recording(parse_call(id)?, on)?)
     }
 
     pub(crate) fn set_call_camera(&self, id: &str, camera: bool) -> Result<(), Code> {

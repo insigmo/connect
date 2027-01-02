@@ -307,7 +307,7 @@ let isFoundLocally = false;
 let isFoundMoved = false;
 
 // Scenes `call-incoming`, `call-ringing`, `call-active`, `call-server`,
-// `call-problems`, `call-ended` and `no-calls` show a call in this state.
+// `call-problems`, `call-recording`, `call-ended` and `no-calls` show a call in this state.
 const calls: Calls = scene === 'no-calls' ? 'unavailable' : 'available';
 const newCall = (contact: string, more: Partial<Call>): Call => ({
   id: id('8').slice(0, 32),
@@ -321,6 +321,9 @@ const newCall = (contact: string, more: Partial<Call>): Call => ({
   canVideo: true,
   direct: null,
   interrupted: false,
+  recording: false,
+  peerRecording: false,
+  canRecord: true,
   answeredAt: null,
   ...more,
 });
@@ -331,6 +334,7 @@ const callScenes: Record<string, Partial<Call>> = {
   'call-active': { ...talking, direct: true },
   'call-server': { ...talking, direct: false, own: { muted: true, camera: false }, peer: { muted: true, camera: false } },
   'call-problems': { ...talking, direct: true, own: { muted: false, camera: false } },
+  'call-recording': { ...talking, direct: true, recording: true, peerRecording: true },
   'call-ended': { phase: 'ended', end: 'noAnswer' },
 };
 const device = (names: string[], problem: CallDevices['camera']['problem'] = null) => ({
@@ -911,6 +915,7 @@ export const backend: Backend = {
     changeCall({ phase: 'active', direct: true, answeredAt: Math.floor(Date.now() / 1000), own: { muted: false, camera } }),
   endCall: async () => changeCall({ phase: 'ended', end: 'hungUp' }),
   setCallMuted: async (_id, muted) => changeCall({ own: { camera: call?.own.camera ?? false, muted } }),
+  setCallRecording: async (_id, on) => changeCall({ recording: on }),
   setCallCamera: async (_id, camera) => changeCall({ own: { muted: call?.own.muted ?? false, camera } }),
   callHistory: async (before) =>
     people

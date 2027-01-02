@@ -7,12 +7,13 @@
 
 use std::collections::HashMap;
 
+use crate::{calls::Part, files};
 use connect_core::{
     group_log::{EntryHash, GroupId},
     group_state::{GroupDenied, Role},
     identity::ProfileId,
 };
-use connect_messenger::GroupDraft;
+use connect_messenger::{GroupDraft, OutgoingFile};
 use connect_store::{
     ContactState, Deed, Group, GroupMember, GroupMessage, GroupRules, GroupStanding, Position,
     Store, StoreError, Withheld,
@@ -607,6 +608,32 @@ impl App {
                 .collect()
         };
         Ok(self.messenger()?.read(read).await?)
+    }
+
+    /// Keeps the recording of a call in the saved messages.
+    pub(super) async fn save_recording(&self, parts: Vec<Part>) -> Result<(), Code> {
+        let group = parse_group(&self.saved_messages().await?)?;
+        let folder = self.folder.join("recording");
+        std::fs::create_dir_all(&folder).map_err(|_| Code::Storage)?;
+        for Part { name, content } in parts {
+            // The messenger takes a copy of its own, so the file is gone right after.
+            let path = folder.join(files::random_name()?);
+            std::fs::write(&path, content).map_err(|_| Code::Storage)?;
+            let draft = GroupDraft {
+                text: String::new(),
+                files: vec![OutgoingFile {
+                    path: path.clone(),
+                    name,
+                }],
+                reply_to: None,
+                quiet: true,
+                channel: None,
+            };
+            let sent = self.messenger()?.send_to_group(group, draft).await;
+            let _ = std::fs::remove_file(&path);
+            sent?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn send_to_group(&self, group: &str, draft: DraftDto) -> Result<(), Code> {

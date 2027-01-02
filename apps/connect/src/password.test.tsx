@@ -97,6 +97,9 @@ describe('the password', () => {
       canVideo: false,
       direct: true,
       interrupted: false,
+      recording: false,
+      peerRecording: false,
+      canRecord: false,
       answeredAt: 0,
     };
     store.set({ call });

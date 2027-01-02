@@ -47,6 +47,10 @@
     <string name="call_answer_audio">Answer without video</string>
     <string name="call_interrupted">The connection broke, trying to bring it back</string>
     <string name="call_peer_muted">The other microphone is off</string>
+    <string name="call_record">Record the call</string>
+    <string name="call_stop_recording">Stop recording</string>
+    <string name="call_recording">● Recording. The other side sees it.</string>
+    <string name="call_peer_recording">● The other side is recording the call</string>
     <string name="call_peer_without_video">The other camera is off</string>
     <string name="call_peer_video_paused">Their video is not arriving yet: the connection is weak</string>
     <!-- As `calls.ends` in ru.ts. -->

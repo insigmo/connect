@@ -16,6 +16,7 @@ mod picture;
 mod screen;
 #[cfg(any(test, target_os = "android", target_os = "windows"))]
 mod sound;
+mod tape;
 
 use std::sync::Arc;
 
@@ -37,6 +38,8 @@ pub(crate) use screen::samples_of;
 pub(crate) use screen::trial::prepare as prepare_trials;
 #[cfg(test)]
 pub(crate) use screen::{Action, look, press};
+
+pub(crate) use tape::{Part, Tape};
 
 /// The devices of one system.
 pub(crate) trait Devices: Send + Sync {
@@ -60,6 +63,11 @@ pub(crate) trait Devices: Send + Sync {
 
     /// The user wants to see the screen of the call again.
     fn show(&self) {}
+
+    /// Where they put what is heard in a call, if they can record it.
+    fn tape(&self) -> Option<Tape> {
+        None
+    }
 
     /// Serves an active call until [`Call::end_reason`] has a value. Returns at once.
     /// It is asked once for each call.

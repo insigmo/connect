@@ -50,6 +50,7 @@ async fn news(slot: &Slot) -> ScreenEvent {
 
 fn view(phase: CallPhase) -> View {
     View {
+        recording: connect_messenger::CallRecording::default(),
         phase,
         peer: CallSources {
             muted: false,

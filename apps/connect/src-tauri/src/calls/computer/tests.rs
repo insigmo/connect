@@ -102,6 +102,7 @@ impl Side {
             muted: false,
             camera: true,
             choice: Choice::default(),
+            tape: crate::calls::Tape::default(),
             camera_failed: Box::new(move || {
                 failed.fetch_add(1, Ordering::Relaxed);
             }),

@@ -373,6 +373,12 @@ pub(crate) struct CallDto {
     pub(crate) peer: CallSourcesDto,
     /// Whether the devices can show each other pictures at all.
     pub(crate) can_video: bool,
+    /// The owner keeps what is heard.
+    pub(crate) recording: bool,
+    /// The other person says that they do.
+    pub(crate) peer_recording: bool,
+    /// Their app can show that the owner records.
+    pub(crate) can_record: bool,
     /// Whether the media go straight to the other device. Nothing while unknown.
     pub(crate) direct: Option<bool>,
     pub(crate) interrupted: bool,
@@ -397,6 +403,9 @@ impl From<CallState> for CallDto {
             end,
             own: call.own.into(),
             peer: call.peer.into(),
+            recording: call.recording.own,
+            peer_recording: call.recording.peer,
+            can_record: call.recording.possible,
             can_video: call.codec.is_some(),
             direct: call.path.map(|path| path == PathKind::Direct),
             interrupted: call.interrupted,
@@ -1104,6 +1113,9 @@ mod tests {
     fn a_call_has_the_shape_that_the_interface_expects() {
         let sources = |muted, camera| CallSourcesDto { muted, camera };
         let call = CallDto {
+            recording: false,
+            peer_recording: false,
+            can_record: false,
             id: "01".into(),
             contact: "02".into(),
             outgoing: true,
@@ -1123,6 +1135,7 @@ mod tests {
                 "id": "01", "contact": "02", "outgoing": true, "video": true, "phase": "ended",
                 "end": "hungUpByPeer", "own": { "muted": false, "camera": true },
                 "peer": { "muted": true, "camera": false }, "canVideo": true, "direct": false,
+                "recording": false, "peerRecording": false, "canRecord": false,
                 "interrupted": false, "answeredAt": 7,
             },
         });

@@ -30,6 +30,8 @@ internal object CallCore {
   const val UNMUTE = 5
   const val CAMERA_ON = 6
   const val CAMERA_OFF = 7
+  const val RECORD = 8
+  const val STOP_RECORD = 9
 
   /** Paths. */
   const val DIRECT = 1L

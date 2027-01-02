@@ -131,6 +131,18 @@
                         tools:text="1080p, задержка 48 мс" />
                 </LinearLayout>
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/call_recording"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:accessibilityLiveRegion="assertive"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="?attr/callInk"
+                android:textSize="15sp"
+                android:visibility="gone"
+                tools:text="@string/call_peer_recording" />
         </LinearLayout>
 
         <FrameLayout
@@ -190,6 +202,18 @@
                 android:drawableTop="@drawable/call_sound"
                 android:text="@string/call_speaker" />
         </LinearLayout>
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/call_record"
+            style="@style/CallDecision"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginHorizontal="4dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/call_button_quiet"
+            android:text="@string/call_record"
+            android:textColor="?attr/callInk"
+            android:visibility="gone" />
 
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/call_end"

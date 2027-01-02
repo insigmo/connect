@@ -102,7 +102,7 @@ async fn talk(
                 None | Some(Action::HangUp) => return CallEnd::HungUp,
                 Some(Action::Answer { .. }) => is_waiting = false,
                 Some(Action::Camera(on)) => camera = on,
-                Some(Action::Mute(_)) => {}
+                Some(Action::Mute(_) | Action::Record(_)) => {}
             },
             connection = connect(endpoint), if !is_waiting => match connection {
                 Some(connection) => break connection,
@@ -149,6 +149,7 @@ async fn talk(
 
 fn view(phase: CallPhase) -> View {
     View {
+        recording: connect_messenger::CallRecording::default(),
         phase,
         peer: CallSources {
             muted: false,

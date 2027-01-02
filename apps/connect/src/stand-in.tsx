@@ -48,6 +48,9 @@ export const call: Call = {
   canVideo: true,
   direct: null,
   interrupted: false,
+  recording: false,
+  peerRecording: false,
+  canRecord: true,
   answeredAt: null,
 };
 

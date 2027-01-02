@@ -278,6 +278,11 @@ async fn the_call_screen_of_a_phone_and_the_messenger_agree() {
         .await;
     oleg.app.set_call_muted(&call.id, true).unwrap();
     until("the muted peer", async || look(id).1).await;
+    // A recording that the phone starts is told to the other side, and its end.
+    press(id, Action::Record(true));
+    oleg.until_call(|call| call.peer_recording).await;
+    press(id, Action::Record(false));
+    oleg.until_call(|call| !call.peer_recording).await;
     oleg.app.end_call(&call.id).unwrap();
     let over = CallPhase::Ended(CallEnd::HungUpByPeer);
     until("the end", async || look(id) == (over, true, false)).await;
@@ -293,6 +298,45 @@ async fn the_call_screen_of_a_phone_and_the_messenger_agree() {
     let missed = oleg.until_call(|call| call.end.is_some()).await;
     assert_eq!(missed.end, Some(CallEndDto::Missed));
     until("no call", async || ira.app.call() == Ok(None)).await;
+}
+
+/// Ira has a computer and records a call. The recording stays with her.
+#[cfg(target_os = "windows")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recorded_call_ends_up_in_the_saved_messages() {
+    let (relays, _server) = relay().await;
+    let (devices, _) = crate::calls::ComputerDevices::made_up();
+    let mut ira = Computer::with_devices(&relays, Arc::new(devices)).await;
+    ira.app.create_profile("Ира".into()).await.unwrap();
+    let mut oleg = Computer::new("Олег", &relays).await;
+    let (_, oleg_id) = introduce(&ira, &oleg).await;
+    ira.app.start_call(&oleg_id, false).await.unwrap();
+    let incoming = oleg
+        .until_call(|call| call.phase == CallPhaseDto::Incoming)
+        .await;
+    oleg.app.accept_call(&incoming.id, false).unwrap();
+    let call = ira
+        .until_call(|call| call.phase == CallPhaseDto::Active)
+        .await;
+    assert!(call.can_record && !call.recording);
+    ira.app.set_call_recording(&call.id, true).unwrap();
+    oleg.until_call(|call| call.peer_recording).await;
+    // Long enough for the devices to have given some sound.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    ira.app.end_call(&call.id).unwrap();
+    oleg.until_call(|call| call.end.is_some()).await;
+    let saved = ira.app.saved_messages().await.unwrap();
+    until("the recording", async || {
+        let messages = ira
+            .app
+            .group_messages(&saved, None, PageStartDto::Newest, 10)
+            .await
+            .unwrap();
+        let messages = serde_json::to_value(messages).unwrap();
+        let name = messages[0]["files"][0]["name"].as_str();
+        name.is_some_and(crate::voice::is_voice_name)
+    })
+    .await;
 }
 
 /// Ira has a computer, whose camera stops working.

@@ -123,6 +123,7 @@ export const backend: Backend = {
   endCall: (id) => call('end_call', { id }),
   setCallMuted: (id, muted) => call('set_call_muted', { id, muted }),
   setCallCamera: (id, camera) => call('set_call_camera', { id, camera }),
+  setCallRecording: (id, on) => call('set_call_recording', { id, on }),
   callHistory: (before) => call('call_history', { before }),
 
   backup: () => call('backup'),

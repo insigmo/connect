@@ -107,7 +107,7 @@ fn phase_number(phase: CallPhase) -> i64 {
 }
 
 /// Waits a moment for something to act on. Returns its kind and puts the details
-/// into `details`, which has room for five numbers.
+/// into `details`, which has room for eight numbers.
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_connect_messenger_CallCore_nextEvent(
     env: EnvUnowned,
@@ -117,7 +117,7 @@ extern "system" fn Java_dev_connect_messenger_CallCore_nextEvent(
 ) -> jint {
     with_slot(env, id, |env, slot| {
         let (kind, numbers) = match slot.runtime.block_on(slot.next_event()) {
-            ScreenEvent::Nothing => (NOTHING, [0; 5]),
+            ScreenEvent::Nothing => (NOTHING, [0; 8]),
             ScreenEvent::View(view) => (
                 1,
                 [
@@ -126,10 +126,15 @@ extern "system" fn Java_dev_connect_messenger_CallCore_nextEvent(
                     view.interrupted.into(),
                     view.can_video.into(),
                     view.peer.camera.into(),
+                    view.recording.own.into(),
+                    view.recording.peer.into(),
+                    view.recording.possible.into(),
                 ],
             ),
-            ScreenEvent::Connected(codec) => (2, [codec.map_or(0, codec_number), 0, 0, 0, 0]),
-            ScreenEvent::Encoder(None) => (3, [0; 5]),
+            ScreenEvent::Connected(codec) => {
+                (2, [codec.map_or(0, codec_number), 0, 0, 0, 0, 0, 0, 0])
+            }
+            ScreenEvent::Encoder(None) => (3, [0; 8]),
             ScreenEvent::Encoder(Some(video)) => (
                 3,
                 [
@@ -138,10 +143,13 @@ extern "system" fn Java_dev_connect_messenger_CallCore_nextEvent(
                     video.step.frame_rate().into(),
                     video.max_keyframe_len as i64,
                     0,
+                    0,
+                    0,
+                    0,
                 ],
             ),
-            ScreenEvent::Keyframe => (4, [0; 5]),
-            ScreenEvent::PeerVideo(on) => (5, [on.into(), 0, 0, 0, 0]),
+            ScreenEvent::Keyframe => (4, [0; 8]),
+            ScreenEvent::PeerVideo(on) => (5, [on.into(), 0, 0, 0, 0, 0, 0, 0]),
         };
         details.set_region(env, 0, &numbers)?;
         Ok(kind)
@@ -165,6 +173,8 @@ extern "system" fn Java_dev_connect_messenger_CallCore_act(
             5 => Action::Mute(false),
             6 => Action::Camera(true),
             7 => Action::Camera(false),
+            8 => Action::Record(true),
+            9 => Action::Record(false),
             _ => return Ok(NOTHING),
         };
         slot.act(action);

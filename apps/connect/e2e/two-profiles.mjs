@@ -285,6 +285,11 @@ async function run() {
     await ira.picture('call-small');
     await ira.button('Вернуть окно').click();
     await until('the window as before', async () => (await width()) === full, 10_000);
+    await ira.button('Записать разговор').click();
+    await screen(oleg).getByText('Собеседник записывает разговор').waitFor();
+    await oleg.picture('call-recorded');
+    await ira.button('Остановить запись').click();
+    await screen(oleg).getByText('Собеседник записывает разговор').waitFor({ state: 'detached' });
     await ira.button('Свернуть звонок').click();
     await ira.say('Пишу во время звонка');
     await ira.picture('call-hidden');

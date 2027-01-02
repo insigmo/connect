@@ -21,7 +21,7 @@ const PLAIN_RATE: u32 = 24_000;
 const MAX_PLAIN: u64 = 60 * 60 * PLAIN_RATE as u64;
 
 /// What has been recorded so far.
-pub(super) struct Take {
+pub(crate) struct Take {
     encoder: Encoder,
     packets: Vec<Vec<u8>>,
     /// The loudness of every 20 ms, from 0 to 1.
@@ -30,7 +30,7 @@ pub(super) struct Take {
 
 impl Take {
     /// `None` only if there is no memory for it.
-    pub(super) fn new() -> Option<Self> {
+    pub(crate) fn new() -> Option<Self> {
         let mut encoder = Encoder::new(RATE, Channels::Mono, Application::Voip).ok()?;
         encoder.set_bitrate(Bitrate::Bits(BITRATE)).ok()?;
         Some(Self {
@@ -41,7 +41,7 @@ impl Take {
     }
 
     /// Adds the next 20 ms and returns how loud they are, from 0 to 1.
-    pub(super) fn add(&mut self, samples: &[i16; FRAME]) -> f32 {
+    pub(crate) fn add(&mut self, samples: &[i16; FRAME]) -> f32 {
         let level = loudness(samples);
         // It refuses only another length.
         if let Ok(packet) = self.encoder.encode_vec(samples, MAX_PACKET) {
@@ -51,12 +51,12 @@ impl Take {
         level
     }
 
-    pub(super) fn millis(&self) -> u64 {
+    pub(crate) fn millis(&self) -> u64 {
         self.packets.len() as u64 * 20
     }
 
     /// The content of the file.
-    pub(super) fn finish(mut self) -> Vec<u8> {
+    pub(crate) fn finish(mut self) -> Vec<u8> {
         let samples = (self.packets.len() * FRAME) as u64;
         // The encoder is late by this much, so the end is still in it.
         let skip = self.encoder.get_lookahead().unwrap_or(0);

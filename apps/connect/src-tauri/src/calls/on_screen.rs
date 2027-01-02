@@ -6,7 +6,7 @@ use connect_messenger::{CallId, CallPhase, CallState, CallSupport, Messenger, ca
 use tokio::runtime::Handle;
 
 use super::{
-    Devices, best_step,
+    Devices, Tape, best_step,
     screen::{Action, Actions, CallScreen, Party, View},
 };
 
@@ -30,6 +30,7 @@ pub(crate) struct ScreenDevices {
     messenger: Mutex<Option<Messenger>>,
     shown: Arc<Mutex<Option<Shown>>>,
     microphone: Option<Open>,
+    tape: Tape,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -40,6 +41,7 @@ fn view(state: &CallState) -> View {
     View {
         phase: state.phase,
         peer: state.peer,
+        recording: state.recording,
         interrupted: state.interrupted,
         can_video: state.codec.is_some(),
     }
@@ -57,6 +59,7 @@ impl ScreenDevices {
             messenger: Mutex::default(),
             shown: Arc::default(),
             microphone: None,
+            tape: Tape::default(),
         }
     }
 
@@ -91,6 +94,7 @@ impl ScreenDevices {
             return;
         };
         let (screen, actions) = CallScreen::new(Handle::current(), view(state));
+        screen.record_into(self.tape.clone());
         work(&screen);
         let number = screen.id;
         // An earlier call that is still there ends with this.
@@ -165,6 +169,7 @@ async fn follow(messenger: Messenger, id: CallId, mut actions: Actions) {
             Action::HangUp => messenger.end_call(id),
             Action::Mute(muted) => messenger.set_call_muted(id, muted),
             Action::Camera(on) => messenger.set_call_camera(id, on),
+            Action::Record(on) => messenger.set_call_recording(id, on),
         };
         // The other person may have hung up a moment before.
         if done.is_err() {
@@ -180,6 +185,10 @@ impl Devices for ScreenDevices {
 
     fn have_screen(&self) -> bool {
         true
+    }
+
+    fn tape(&self) -> Option<Tape> {
+        Some(self.tape.clone())
     }
 
     fn microphone(&self) -> Option<Open> {

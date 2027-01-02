@@ -91,6 +91,7 @@ class CallActivity : AppCompatActivity() {
     press(R.id.call_camera) { toggleCamera(it) }
     press(R.id.call_switch) { it.switchCamera() }
     press(R.id.call_speaker) { it.setSpeaker(it.state.route != Route.SPEAKER) }
+    press(R.id.call_record) { it.setRecording(!it.state.isRecording) }
     press(R.id.call_end) { it.hangUp() }
     press(R.id.call_decline) { it.hangUp() }
     press(R.id.call_answer) { answer(it) }
@@ -246,6 +247,19 @@ class CallActivity : AppCompatActivity() {
     find<View>(R.id.call_incoming).isVisible = isIncoming
     find<View>(R.id.call_answer_audio).isVisible = isIncoming && call.isVideoCall
 
+    // Whoever is recorded sees it for as long as it goes on.
+    val recording = listOfNotNull(
+      if (state.isRecording) getString(R.string.call_recording) else null,
+      if (state.isPeerRecording) getString(R.string.call_peer_recording) else null,
+    ).joinToString("\n")
+    find<TextView>(R.id.call_recording).apply {
+      text = recording
+      isVisible = recording.isNotEmpty()
+    }
+    find<TextView>(R.id.call_record).apply {
+      isVisible = state.stage == Stage.ACTIVE && state.canRecord
+      setText(if (state.isRecording) R.string.call_stop_recording else R.string.call_record)
+    }
     toggle(R.id.call_mute, state.isMuted)
     toggle(R.id.call_camera, !state.isCameraOn)
     toggle(R.id.call_speaker, state.route == Route.SPEAKER)

@@ -49,7 +49,10 @@ use crate::{
     Error, Event,
     context::{Context, now},
     peers::Session,
-    protocol::{Accept, End, FIRST_WITH_CALLS, Offer, Signal, Sources, WireId, reason},
+    protocol::{
+        Accept, End, FIRST_WITH_CALLS, FIRST_WITH_RECORDING, Offer, Recording, Signal, Sources,
+        WireId, reason,
+    },
 };
 
 /// How long the called side rings on after the caller should have given up.
@@ -216,6 +219,18 @@ pub struct CallSources {
     pub camera: bool,
 }
 
+/// Who records a call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallRecording {
+    /// The owner keeps what is heard. Never without the contact being told.
+    pub own: bool,
+    /// The contact says that they do.
+    pub peer: bool,
+    /// The contact's app can show that the owner records. Known once the call is
+    /// active.
+    pub possible: bool,
+}
+
 /// Everything that an interface shows about a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallState {
@@ -233,6 +248,8 @@ pub struct CallState {
     pub own: CallSources,
     /// What the contact's device sends.
     pub peer: CallSources,
+    /// Who keeps what is heard.
+    pub recording: CallRecording,
     /// The agreed codec, once the call is active. Nothing if the devices have none
     /// in common: then there is only sound.
     pub codec: Option<VideoCodec>,
@@ -366,6 +383,7 @@ impl Context {
                     muted: false,
                     camera: false,
                 },
+                recording: CallRecording::default(),
                 codec: None,
                 best_video: support.best_video,
                 path: None,
@@ -446,6 +464,25 @@ impl Context {
             media.set_video_enabled(own.camera);
             Self::tell_sources(current);
         }
+        self.report_call(&state);
+        Ok(())
+    }
+
+    /// Starts or ends a recording by the owner and tells the contact. It does not start
+    /// while the contact cannot be told.
+    pub(crate) fn set_call_recording(self: &Arc<Self>, id: CallId, on: bool) -> Result<(), Error> {
+        let mut state = self.calls.lock();
+        let current = named(&mut state, id)?;
+        let may = current.state.recording.possible
+            && current.state.phase == CallPhase::Active
+            && !current.state.interrupted
+            && current.session.is_some();
+        let on = on && may;
+        if on == current.state.recording.own {
+            return Ok(());
+        }
+        current.state.recording.own = on;
+        Self::tell_recording(current);
         self.report_call(&state);
         Ok(())
     }
@@ -560,6 +597,13 @@ impl Context {
                     if std::mem::replace(&mut current.state.peer, sources) != sources {
                         self.report_call(&state);
                     }
+                }
+            }
+            Signal::Recording(Recording { id, on }) => {
+                if let Some(current) = with(&mut state, session, id)
+                    && std::mem::replace(&mut current.state.recording.peer, on) != on
+                {
+                    self.report_call(&state);
                 }
             }
             Signal::End(End { id, reason }) => {
@@ -686,6 +730,7 @@ impl Context {
                     muted: false,
                     camera: has_video,
                 },
+                recording: CallRecording::default(),
                 codec: None,
                 best_video: support.best_video,
                 path: None,
@@ -819,6 +864,7 @@ impl Context {
         current.state.codec = codec;
         current.state.best_video = best_video;
         current.state.phase = CallPhase::Active;
+        current.state.recording.possible = session.version() >= FIRST_WITH_RECORDING;
         current.state.answered_at = Some(now());
         current.state.path = session.conn.path().map(|path| path.kind);
         current.answered = Some(Instant::now());
@@ -867,6 +913,17 @@ impl Context {
             let CallSources { muted, camera } = current.state.own;
             let id = current.wire;
             session.signal(&Signal::Sources(Sources { id, muted, camera }));
+        }
+        // Again after a new connection: the other side may have missed it.
+        if current.state.recording.own {
+            Self::tell_recording(current);
+        }
+    }
+
+    fn tell_recording(current: &Current) {
+        if let Some(session) = &current.session {
+            let (id, on) = (current.wire, current.state.recording.own);
+            session.signal(&Signal::Recording(Recording { id, on }));
         }
     }
 
