@@ -572,7 +572,11 @@ export interface Scheduled {
   text: string;
   /** Unix seconds. */
   at: number;
+  repeat?: Repeat;
 }
+
+/** How often a planned message leaves again. */
+export type Repeat = 'never' | 'daily' | 'weekly';
 
 export interface Folder {
   name: string;
@@ -691,7 +695,7 @@ export interface Backend {
   /** A stored file as plain text, if it is not too long for that. */
   readText(hash: string): Promise<string>;
   /** Sends the text at this time, if the app runs then. */
-  schedule(talk: string, text: string, at: number): Promise<void>;
+  schedule(talk: string, text: string, at: number, repeat: Repeat): Promise<void>;
   /** The next one first. */
   scheduled(): Promise<Scheduled[]>;
   unschedule(id: string): Promise<void>;

@@ -532,8 +532,8 @@ export const backend: Backend = {
   async openExport() {
     return true;
   },
-  async schedule(talk, text, at) {
-    later.push({ id: String(later.length + 1), talk, text, at });
+  async schedule(talk, text, at, repeat) {
+    later.push({ id: String(later.length + 1), talk, text, at, repeat });
   },
   async scheduled() {
     return [...later].sort((one, other) => one.at - other.at);

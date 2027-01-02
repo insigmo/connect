@@ -558,6 +558,8 @@ export const en: Texts = {
   },
 
   later: {
+    repeat: 'Repeat',
+    repeats: { never: 'Do not repeat', daily: 'Every day', weekly: 'Every week' },
     how: 'How to send',
     quiet: 'Send without sound',
     title: 'Send later',
@@ -874,6 +876,7 @@ export const en: Texts = {
       'Saved messages, polls in groups, a pinned message and sending without sound.',
       'You can find each other after changing devices: switch it on under Network.',
       'Group rules: a pause, a file size, words not allowed, a welcome.',
+      'An action log for groups, and messages that repeat on a schedule.',
     ],
   },
 

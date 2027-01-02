@@ -50,6 +50,7 @@ export function OutboxPage() {
                       <strong>
                         <bdi>{talkName(entry.talk)}</bdi>
                         <time>{dateAndTime(entry.at)}</time>
+                        {entry.repeat && entry.repeat !== 'never' && <small> {t.later.repeats[entry.repeat]}</small>}
                       </strong>
                       <span class="last">{plain(unstyled(entry.text))}</span>
                     </span>

@@ -22,6 +22,30 @@ const LOOK_AGAIN: Duration = Duration::from_secs(15);
 /// More than anyone plans.
 const MAX_SCHEDULED: usize = 100;
 
+/// How often a message leaves again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Repeat {
+    #[default]
+    Never,
+    Daily,
+    Weekly,
+}
+
+impl Repeat {
+    /// The next time after `now`, for a message that was due at `at`. What was
+    /// missed while the app did not run is not sent again.
+    fn next(self, at: u64, now: u64) -> Option<u64> {
+        let period = match self {
+            Self::Never => return None,
+            Self::Daily => 24 * 60 * 60,
+            Self::Weekly => 7 * 24 * 60 * 60,
+        };
+        let passed = now.saturating_sub(at) / period + 1;
+        Some(at.saturating_add(passed.saturating_mul(period)))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ScheduledDto {
     pub(crate) id: String,
@@ -30,6 +54,9 @@ pub(crate) struct ScheduledDto {
     pub(crate) text: String,
     /// Unix seconds.
     pub(crate) at: u64,
+    /// Lists saved before this was known repeat nothing.
+    #[serde(default)]
+    pub(crate) repeat: Repeat,
 }
 
 fn read_list(store: &Store) -> Result<Vec<ScheduledDto>, connect_store::StoreError> {
@@ -81,7 +108,13 @@ impl App {
         Ok(())
     }
 
-    pub(crate) async fn schedule(&self, talk: &str, text: String, at: u64) -> Result<(), Code> {
+    pub(crate) async fn schedule(
+        &self,
+        talk: &str,
+        text: String,
+        at: u64,
+        repeat: Repeat,
+    ) -> Result<(), Code> {
         let text = text.trim().to_owned();
         if text.is_empty() || text.len() > MAX_TEXT_LEN {
             return Err(Code::TextTooLong);
@@ -95,6 +128,7 @@ impl App {
             talk: talk.to_owned(),
             text,
             at,
+            repeat,
         };
         let messenger = self.messenger()?;
         let add = |list: &mut Vec<ScheduledDto>| {
@@ -142,6 +176,13 @@ impl App {
                 continue;
             }
             current.retain(|other| other.id != message.id);
+            if let Some(at) = message.repeat.next(message.at, now()) {
+                current.push(ScheduledDto {
+                    at,
+                    ..message.clone()
+                });
+                current.sort_by_key(|other| other.at);
+            }
             if let Ok(value) = serde_json::to_vec(&current) {
                 let _ = messenger.save_setting(SETTING, value).await;
             }
@@ -163,5 +204,19 @@ impl App {
             // Either is a reason to look.
             let _ = timeout(wait, self.rescheduled.notified()).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Repeat;
+
+    #[test]
+    fn what_was_missed_is_not_sent_again_and_again() {
+        let day = 24 * 60 * 60;
+        assert_eq!(Repeat::Never.next(10, 20), None);
+        assert_eq!(Repeat::Daily.next(10, 10), Some(10 + day));
+        assert_eq!(Repeat::Daily.next(10, 10 + 3 * day + 5), Some(10 + 4 * day));
+        assert_eq!(Repeat::Weekly.next(10, 11), Some(10 + 7 * day));
     }
 }

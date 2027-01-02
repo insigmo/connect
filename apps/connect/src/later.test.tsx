@@ -25,7 +25,7 @@ describe('sending later', () => {
     await press(t.later.plan);
 
     const at = new Date(2099, 0, 1).getTime() / 1000;
-    expect(sent('schedule')).toEqual([[person.id, 'с днём рождения', at]]);
+    expect(sent('schedule')).toEqual([[person.id, 'с днём рождения', at, 'never']]);
     expect(sent('send')).toEqual([]);
     expect(document.querySelector<HTMLTextAreaElement>('.compose textarea')!.value).toBe('');
   });

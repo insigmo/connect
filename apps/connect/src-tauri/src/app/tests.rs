@@ -15,6 +15,7 @@ use iroh_relay::server::{RelayConfig, Server, ServerConfig};
 use tempfile::TempDir;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+use super::scheduled::Repeat;
 use super::*;
 use crate::{
     calls::{Action, ScreenDevices, imitated::Imitated, look, press},
@@ -840,12 +841,12 @@ async fn a_message_leaves_when_its_time_has_come() {
     let far = crate::dto::now() + 3600;
     guest
         .app
-        .schedule(&host_id, "потом".into(), far)
+        .schedule(&host_id, "потом".into(), far, Repeat::Never)
         .await
         .unwrap();
     guest
         .app
-        .schedule(&host_id, " сейчас ".into(), 1)
+        .schedule(&host_id, " сейчас ".into(), 1, Repeat::Never)
         .await
         .unwrap();
 
@@ -860,7 +861,7 @@ async fn a_message_leaves_when_its_time_has_come() {
 
     guest
         .app
-        .schedule(&host_id, "никогда".into(), far)
+        .schedule(&host_id, "никогда".into(), far, Repeat::Never)
         .await
         .unwrap();
     guest.app.clear_chat(&host_id).await.unwrap();

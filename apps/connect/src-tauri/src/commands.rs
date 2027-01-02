@@ -27,7 +27,10 @@ use zeroize::Zeroizing;
 #[cfg(desktop)]
 use crate::app::export::open_export as open_export_file;
 use crate::{
-    app::{App, scheduled::ScheduledDto},
+    app::{
+        App,
+        scheduled::{Repeat, ScheduledDto},
+    },
     dto::{
         CallDevicesDto, CallDto, CallQualityDto, CallsDto, DeviceKindDto, DraftDto, FoundDto,
         InviteDto, InviteKindDto, MessageDto, NetworkState, Overview, PageStartDto, PickedFile,
@@ -428,8 +431,9 @@ pub(crate) async fn schedule(
     talk: String,
     text: String,
     at: u64,
+    repeat: Repeat,
 ) -> Result<(), Code> {
-    app.schedule(&talk, text, at).await
+    app.schedule(&talk, text, at, repeat).await
 }
 
 #[tauri::command]

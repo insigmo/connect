@@ -1,6 +1,7 @@
 // A message that is to leave later.
 
 import { useState } from 'preact/hooks';
+import type { Repeat } from '../backend/types';
 import { errorText, t } from '../i18n';
 import { useStore } from '../store';
 import { Dialog } from '../ui';
@@ -24,13 +25,14 @@ export function LaterDialog({ talk, text, onPlanned, onQuiet, onClose }: Props) 
   const store = useStore();
   const now = Math.floor(Date.now() / 1000);
   const [when, setWhen] = useState(() => localTime(now + 3600));
+  const [repeat, setRepeat] = useState<Repeat>('never');
   const [problem, setProblem] = useState('');
   const at = Math.floor(new Date(when).getTime() / 1000);
   const submit = async (event: Event) => {
     event.preventDefault();
     if (text === null) return;
     try {
-      await store.backend.schedule(talk, text, at);
+      await store.backend.schedule(talk, text, at, repeat);
       store.toast(t.later.planned);
       onPlanned();
       onClose();
@@ -62,6 +64,16 @@ export function LaterDialog({ talk, text, onPlanned, onQuiet, onClose }: Props) 
           value={when}
           onInput={(event) => setWhen(event.currentTarget.value)}
         />
+        <label class="stack tight">
+          {t.later.repeat}
+          <select class="field" value={repeat} onChange={(event) => setRepeat(event.currentTarget.value as Repeat)}>
+            {(['never', 'daily', 'weekly'] as const).map((one) => (
+              <option key={one} value={one}>
+                {t.later.repeats[one]}
+              </option>
+            ))}
+          </select>
+        </label>
         <p class="error" role="alert">
           {problem}
         </p>
