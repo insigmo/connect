@@ -243,6 +243,13 @@ const groupMessages: Record<string, Message[]> = {
     }),
     inGroup(member(id('4'), 'Константин'), '', today(17, 6), { hidden: true }),
     inGroup(marina, '', today(17, 9), { files: [file('Карта.png', 482_130, 'present', 'picture')] }),
+    inGroup(timur, '📊 Во сколько встречаемся?\n1️⃣ В 8:00\n2️⃣ В 8:30\n3️⃣ Как получится', today(17, 30), {
+      reactions: [
+        { mine: true, reaction: '2️⃣' },
+        { mine: false, reaction: '2️⃣', author: author(MARINA, 'Марина') },
+        { mine: false, reaction: '1️⃣', author: author(VERA, 'Вера') },
+      ],
+    }),
     inGroup(me, 'Беру чай и котелок', today(18, 1), { received: 0, delivery: 'waiting' }),
   ],
 };

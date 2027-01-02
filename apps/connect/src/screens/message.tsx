@@ -5,6 +5,7 @@ import { clock, messageTime, plain } from '../format';
 import { t } from '../i18n';
 import { useHold } from '../hold';
 import { marked, type Piece, split, unstyled } from '../links';
+import { DIGITS, readPoll, summary } from '../poll';
 import { Menu, MenuItem, type Point, pointOf } from '../menu';
 import { emptyComposition, type Store, useStore } from '../store';
 import { authorName, type Talk } from '../talk';
@@ -12,6 +13,7 @@ import { Confirm, DeliveryMark, Dialog, Face, Icon, IconButton, Name } from '../
 import { isVoice } from '../voice';
 import { Files, isPicture, useSaveFile, isSticker } from './file';
 import { canForward } from './forward';
+import { PollView } from './poll';
 
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 /** What two quick taps give. */
@@ -44,11 +46,15 @@ export function MessageRow(props: MessageRowProps) {
   const { message, talk, name, isOnline, canReply, follows, isLast, isHighlighted, query, isChosen } = props;
   const { onMenu, onChoose, onQuote, onOpen } = props;
   const store = useStore();
+  const { mine, deleted, hidden, delivery, text, files, reactions, replyTo } = message;
+  const poll = deleted || hidden ? null : readPoll(text);
+  // Votes are counted in the poll itself.
+  const others = poll ? reactions.filter((entry) => !DIGITS.includes(entry.reaction)) : reactions;
   const hold = useHold(onMenu, {
     onSwipe: canReply ? () => answer(store, talk, message) : undefined,
-    onDoubleTap: canReply ? () => react(store, talk, message, QUICK) : undefined,
+    // It would take the place of the vote.
+    onDoubleTap: canReply && !poll ? () => react(store, talk, message, QUICK) : undefined,
   });
-  const { mine, deleted, hidden, delivery, text, files, reactions, replyTo } = message;
   // Nobody else may be in the group yet.
   const isWaiting = mine && !deleted && delivery === 'waiting' && message.recipients !== 0;
   const sender = message.author ? authorName(message.author) : plain(name);
@@ -98,7 +104,11 @@ export function MessageRow(props: MessageRowProps) {
           </button>
         )}
         <Files message={message} talk={talk} onOpen={onOpen} />
-        {text && <TextView text={text} query={query} />}
+        {poll ? (
+          <PollView poll={poll} message={message} onVote={canReply ? (reaction) => react(store, talk, message, reaction) : undefined} />
+        ) : (
+          text && <TextView text={text} query={query} />
+        )}
         <Footer message={message} isWaiting={isWaiting} isOnline={isOnline} />
       </div>
       <IconButton
@@ -107,9 +117,9 @@ export function MessageRow(props: MessageRowProps) {
         label={t.chat.actions}
         onClick={(event: MouseEvent) => onMenu(pointOf(event))}
       />
-      {reactions.length > 0 && (
+      {others.length > 0 && (
         <p class="reactions">
-          {reactions.map(({ mine: isMine, reaction, author: from }) => {
+          {others.map(({ mine: isMine, reaction, author: from }) => {
             const shown = plain(reaction);
             const label = isMine
               ? t.chat.myReaction(shown)
@@ -159,7 +169,7 @@ function openMenu(event: MouseEvent, onMenu: (at: Point) => void) {
 export const quoteText = (quote: { state: string; text: string; fileName: string | null }) => {
   if (quote.state === 'deleted') return t.chat.deleted;
   if (quote.state === 'unknown') return t.chat.unknownQuote;
-  return plain(unstyled(quote.text) || (quote.fileName ? t.people.file(quote.fileName) : ''));
+  return plain(unstyled(summary(quote.text)) || (quote.fileName ? t.people.file(quote.fileName) : ''));
 };
 
 interface FooterProps {
@@ -321,7 +331,8 @@ export function MessageMenu(props: MessageMenuProps) {
   };
   return (
     <Menu label={t.chat.actions} at={at} onClose={onClose}>
-      {canChange && (
+      {/* A reaction would take the place of the vote. */}
+      {canChange && !readPoll(message.text) && (
         <div class="react">
           {REACTIONS.map((reaction) => (
             <button

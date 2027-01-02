@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Gap, Group, LastInGroup, Member, Message, Person, Recipient } from '../backend/types';
 import { fingerprint, listTime, nowSeconds, plain } from '../format';
+import { summary } from '../poll';
 import { t } from '../i18n';
 import { hasKeyboard } from '../platform';
 import { inOrder } from '../shelf';
@@ -46,7 +47,7 @@ function lastText(last: LastInGroup | null, isAlone: boolean): string {
   const who = isAlone ? '' : last.mine ? t.people.you : `${authorName(last.author)}: `;
   if (last.hidden) return t.group.hidden;
   if (last.deleted) return t.people.deleted;
-  return who + plain(last.text || (last.fileName ? t.people.file(last.fileName) : ''));
+  return who + plain(summary(last.text) || (last.fileName ? t.people.file(last.fileName) : ''));
 }
 
 export function GroupCard({ group }: { group: Group }) {

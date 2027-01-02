@@ -326,6 +326,13 @@ const screens = [
     await page.getByRole('button', { name: 'Избранное', exact: true }).click();
     await page.locator('.chead').waitFor();
   }],
+  ['new-poll', 'groups', async (page) => {
+    await open('Поход в субботу')(page);
+    await page.getByRole('button', { name: 'Опрос', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Вопрос' }).fill('Что берём с собой?');
+    await page.getByRole('textbox', { name: 'Вариант 1' }).fill('Палатку');
+    await page.getByRole('textbox', { name: 'Вариант 2' }).fill('Только термос');
+  }],
   // Longer words than the Russian ones must fit too. The names start with `en-`.
   ['en-start-empty', 'new'],
   ['en-people', 'people'],

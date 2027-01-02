@@ -874,6 +874,17 @@ export const en: Texts = {
     first: 'Keep notes, links and files here. Nothing is sent anywhere.',
   },
 
+  poll: {
+    create: 'Poll',
+    title: 'New poll',
+    question: 'Question',
+    option: (n: number) => `Option ${n}`,
+    more: 'Another option',
+    hint: 'Everyone picks one option and can change their mind.',
+    send: 'Send poll',
+    votes: (n: number) => count(n, 'vote', 'votes'),
+  },
+
   me: {
     title: 'Settings',
     photo: 'Profile picture',

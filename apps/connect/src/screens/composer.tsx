@@ -12,6 +12,7 @@ import { isVoice } from '../voice';
 import { EmojiPanel } from './emoji';
 import { isPicture } from './file';
 import { LaterDialog } from './later';
+import { PollDialog } from './poll';
 import { quoteText } from './message';
 import { RecordButton, RecordingPanel, VoiceBar } from './voice';
 import { isJpeg, isShrinkable, lighter } from '../photo';
@@ -41,6 +42,8 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
   const [isShrinking, setShrinking] = useState(() => localStorage.getItem(SHRINK_KEY) !== '0');
   const input = useRef<HTMLTextAreaElement>(null);
   const members = useValue((state) => (talk.isGroup ? state.overview?.groups.find((group) => groupKey(group.id) === key)?.members : undefined));
+  const isSaved = useValue((state) => talk.isGroup && state.overview?.groups.find((group) => groupKey(group.id) === key)?.saved === true);
+  const [isPolling, setPolling] = useState(false);
   // Read from the field itself: every letter that is typed draws the composer again.
   const caret = input.current?.selectionStart ?? text.length;
   const called = /(^|\s)@([^\s@]*)$/u.exec(text.slice(0, caret));
@@ -293,6 +296,10 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
           ) : (
             <>
               {!editing && <IconButton icon="attach" label={t.chat.attach} onClick={() => void attach()} />}
+              {/* Several people can be asked; there is room while nothing is written. */}
+              {talk.isGroup && !isSaved && isEmpty && !editing && !replyTo && (
+                <IconButton icon="poll" class="plain" label={t.poll.create} onClick={() => setPolling(true)} />
+              )}
               <textarea
                 ref={input}
                 rows={1}
@@ -336,6 +343,7 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
         </div>
       </form>
       {/* A dialog has a form of its own, which must not be inside that of the composer. */}
+      {isPolling && <PollDialog talk={talk} onSent={onSent} onClose={() => setPolling(false)} />}
       {isPlanning && (
         <LaterDialog talk={key} text={text.trim()} onPlanned={() => store.compose(key, emptyComposition)} onClose={() => setPlanning(false)} />
       )}
