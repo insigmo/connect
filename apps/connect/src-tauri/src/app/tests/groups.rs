@@ -14,7 +14,11 @@ impl Computer {
 
     async fn group_conversation(&self, group: &str) -> Vec<Value> {
         let start = PageStartDto::Newest;
-        let messages = self.app.group_messages(group, start, 50).await.unwrap();
+        let messages = self
+            .app
+            .group_messages(group, None, start, 50)
+            .await
+            .unwrap();
         let shown = serde_json::to_value(messages).unwrap();
         shown.as_array().unwrap().clone()
     }
@@ -105,6 +109,7 @@ async fn the_rules_of_a_group_reach_everyone_and_bind_them() {
     let rules = |words: &[&str]| RulesInput {
         words: words.iter().map(|&word| word.to_owned()).collect(),
         welcome: " Здравствуйте ".to_owned(),
+        channels: vec![" Еда ".to_owned(), "Еда".to_owned()],
         ..RulesInput::default()
     };
     let denied = oleg.app.set_group_rules(&group, rules(&[])).await;
@@ -122,6 +127,21 @@ async fn the_rules_of_a_group_reach_everyone_and_bind_them() {
         oleg.group().await.unwrap()["rules"]["welcome"],
         "Здравствуйте"
     );
+    assert_eq!(
+        oleg.group().await.unwrap()["rules"]["channels"],
+        json!(["Еда"])
+    );
+    let mut soup = draft("суп");
+    soup.channel = Some("Еда".to_owned());
+    oleg.app.send_to_group(&group, soup).await.unwrap();
+    until("the channel", async || {
+        let start = PageStartDto::Newest;
+        let food = Some("Еда".to_owned());
+        let found = ira.app.group_messages(&group, food, start, 10).await;
+        let found = serde_json::to_value(found.unwrap()).unwrap();
+        found[0]["text"] == "суп" && found[0]["channel"] == "Еда"
+    })
+    .await;
     let refused = oleg.app.send_to_group(&group, draft("Казино тут")).await;
     assert_eq!(refused, Err(Code::WordAgainstRules));
     oleg.app

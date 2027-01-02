@@ -304,6 +304,9 @@ small { font-size: .8125rem; color: var(--muted); }
 .link { min-height: var(--tap); color: var(--accent-ink); font-weight: 600; font-size: .9375rem; text-align: left; }
 .link:active { opacity: .6; }
 .seg { display: flex; gap: 2px; padding: 3px; border-radius: var(--round-button); background: var(--raised); border: var(--border); }
+.seg.channels { margin: 8px var(--gutter) 0; flex: none; overflow-x: auto; }
+.seg.channels button { flex: 1 0 auto; padding: 0 12px; }
+.m .channel { font-size: .8125rem; font-weight: 600; }
 .seg button { flex: 1; min-height: var(--tap); padding: 0 8px; border-radius: calc(var(--round-button) - 4px); display: flex; justify-content: center; align-items: center; gap: 6px; font-size: .9375rem; line-height: 1.2; }
 .seg button:active { background: var(--pressed); }
 .seg [aria-pressed="true"], .seg [aria-selected="true"] { background: var(--chosen); font-weight: 600; color: var(--on-chosen); }

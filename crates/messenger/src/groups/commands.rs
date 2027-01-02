@@ -29,6 +29,8 @@ pub struct GroupDraft {
     pub reply_to: Option<EntryHash>,
     /// It is to make no sound where it arrives.
     pub quiet: bool,
+    /// The channel it is written in.
+    pub channel: Option<String>,
 }
 
 impl GroupDraft {
@@ -219,6 +221,7 @@ impl Messenger {
             files: outgoing,
             reply_to,
             quiet,
+            channel,
         } = draft;
         // The name of the message is known only when it is signed, and what is signed names
         // the files. Until then something else has to keep them.
@@ -235,6 +238,7 @@ impl Messenger {
             text,
             attachments,
             reply_to,
+            channel,
         };
         let sent = self
             .store_group_message(group, content, quiet, hashes.clone())

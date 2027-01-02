@@ -941,6 +941,9 @@ pub(crate) struct DraftDto {
     /// It is to make no sound where it arrives.
     #[serde(default)]
     pub(crate) quiet: bool,
+    /// Only in a group: the channel it is written in.
+    #[serde(default)]
+    pub(crate) channel: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

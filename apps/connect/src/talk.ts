@@ -9,6 +9,8 @@ export interface Talk {
   /** Names the conversation among all others. */
   key: string;
   isGroup: boolean;
+  /** The channel of a group that is shown alone. */
+  channel?: string | null;
   messages: Read;
   send(draft: Draft): Promise<void>;
   edit(message: string, text: string): Promise<void>;
@@ -37,16 +39,19 @@ const GROUP = 'group:';
 
 export const groupKey = (group: string) => GROUP + group;
 
-export const talkIn = (backend: Backend, group: string): Talk => ({
+/** With a channel named: what was written in it, and what is written goes there. */
+export const talkIn = (backend: Backend, group: string, channel: string | null = null): Talk => ({
   key: groupKey(group),
   isGroup: true,
-  messages: (start, limit) => backend.groupMessages(group, start, limit),
-  send: (draft) => backend.sendToGroup(group, draft),
+  channel,
+  messages: (start, limit) => backend.groupMessages(group, start, limit, channel),
+  send: (draft) => backend.sendToGroup(group, channel ? { ...draft, channel } : draft),
   edit: (message, text) => backend.editInGroup(group, message, text),
   remove: (message) => backend.deleteInGroup(group, message),
   react: (message, reaction) => backend.reactInGroup(group, message.id, reaction),
   pin: (message) => backend.pinInGroup(group, message?.id ?? null),
-  markRead: (through) => backend.markGroupRead(group, through),
+  // A channel shows a part: the rest stays unread.
+  markRead: (through) => (channel ? Promise.resolve() : backend.markGroupRead(group, through)),
   requestFile: (message, hash) => backend.requestGroupFile(group, message, hash),
 });
 

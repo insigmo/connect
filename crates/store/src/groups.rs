@@ -19,7 +19,7 @@ pub use membership::{Group, GroupMember, GroupStanding, OfferOutcome};
 pub use messages::{GroupMessage, UnusedGroupFiles};
 pub use people::SignedCard;
 pub use rules::{
-    GroupRules, MAX_BANNED, MAX_RULE_WORD_LEN, MAX_RULE_WORDS, MAX_SLOW_SECONDS, MAX_WELCOME_LEN,
-    Withheld,
+    GroupRules, MAX_BANNED, MAX_CHANNEL_LEN, MAX_CHANNELS, MAX_RULE_WORD_LEN, MAX_RULE_WORDS,
+    MAX_SLOW_SECONDS, MAX_WELCOME_LEN, Withheld,
 };
 pub use sync::{Accepted, GroupItem, GroupLimits, GroupNews, Wanted, WantedEntries};

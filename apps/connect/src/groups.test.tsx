@@ -35,7 +35,7 @@ const group: Group = {
   addedAt: 2,
   saved: false,
   pinned: null,
-  rules: { slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [] },
+  rules: { slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [], channels: [] },
 };
 const from = (author: Member, change: Partial<Message> = {}): Message => ({
   ...message,
@@ -209,7 +209,7 @@ describe('groups', () => {
 });
 
 describe('group rules', () => {
-  const rules = { slowSeconds: 60, maxFileBytes: 5 * 1024 * 1024, words: ['реклама'], welcome: HOSTILE, banned: [] };
+  const rules = { slowSeconds: 60, maxFileBytes: 5 * 1024 * 1024, words: ['реклама'], welcome: HOSTILE, banned: [], channels: [] };
 
   it('shows a member what is asked of them and lets only an administrator change it', async () => {
     await openInfo({}, { rules, role: 'member' });
@@ -266,6 +266,24 @@ describe('group log', () => {
     expect(lines).toEqual([t.log.removed('Марина', HOSTILE), t.log.renamed(t.chat.me, 'Поход')]);
     expect(document.querySelectorAll('img')).toHaveLength(0);
     expect(sent('groupHistory')).toEqual([[group.id]]);
+  });
+});
+
+describe('channels', () => {
+  const rules = { ...group.rules, channels: ['Еда', HOSTILE] };
+
+  it('shows one channel and writes into it', async () => {
+    const { sent } = await open([from(vera, { text: 'суп', channel: 'Еда' })], {}, { rules });
+    expect(document.querySelector('.m .channel')!.textContent).toBe('#Еда');
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+    await press('Еда');
+    expect(sent('groupMessages').at(-1)![3]).toBe('Еда');
+    expect(document.querySelector('.m .channel')).toBeNull();
+    await write('textarea', 'каша');
+    await press(t.chat.send);
+    expect(sent('sendToGroup')).toEqual([[group.id, { text: 'каша', files: [], replyTo: null, channel: 'Еда' }]]);
+    await press(t.rules.everything);
+    expect(sent('groupMessages').at(-1)![3]).toBeNull();
   });
 });
 

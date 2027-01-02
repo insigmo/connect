@@ -75,7 +75,7 @@ const message = (mine: boolean, text: string, at: number, more: Partial<Message>
 
 const pastCall = (mine: boolean, at: number, call: CallRecord) => message(mine, '', at, { call, delivery: 'read' });
 
-const noRules = () => ({ slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [] });
+const noRules = () => ({ slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [], channels: [] });
 
 const quoteOf = (original: Message) => ({
   mine: original.mine,
@@ -226,6 +226,7 @@ let groups: Group[] = scene.startsWith('group')
           words: ['реклама', 'казино'],
           welcome: 'Здравствуйте! Здесь договариваемся о походах. Фото выкладываем после.',
           banned: [author(id('7'), 'Прохожий')],
+          channels: ['Снаряжение', 'Фото'],
         },
       },
       {
@@ -246,7 +247,7 @@ let groups: Group[] = scene.startsWith('group')
   : [];
 const groupMessages: Record<string, Message[]> = {
   [HIKING]: [
-    inGroup(timur, 'Куда идём?', today(17, 0)),
+    inGroup(timur, 'Куда идём?', today(17, 0), { channel: 'Снаряжение' }),
     idea,
     inGroup(me, 'Я за! Электричка в 8:40', today(17, 5), {
       replyTo: { ...quoteOf(idea), author: author(VERA, 'Вера') },

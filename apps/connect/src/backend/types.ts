@@ -282,6 +282,8 @@ export interface GroupRules {
   welcome: string;
   /** Who is not let in again. */
   banned: Author[];
+  /** What messages can be sorted into. */
+  channels: string[];
 }
 
 /** One thing that was done to a group. */
@@ -357,6 +359,8 @@ export interface Message extends MessageRef {
   hidden?: boolean;
   /** Only in a group: why its rules hold the message back. */
   withheld?: 'tooSoon' | 'fileTooLarge' | 'word' | null;
+  /** Only in a group. */
+  channel?: string | null;
   /** Of the user's own message: how many of the `recipients` have it. */
   received?: number;
   recipients?: number;
@@ -389,6 +393,8 @@ export interface Draft {
   replyTo: MessageRef | null;
   /** It is to make no sound where it arrives. */
   quiet?: boolean;
+  /** Only in a group: the channel it is written in. */
+  channel?: string | null;
 }
 
 /** A copy of a file that the user has saved. */
@@ -727,7 +733,8 @@ export interface Backend {
   /** Only after leaving. */
   deleteGroup(group: string): Promise<void>;
   /** Oldest first. */
-  groupMessages(group: string, start: PageStart, limit: number): Promise<Message[]>;
+  /** Only those of `channel`, if one is named. */
+  groupMessages(group: string, start: PageStart, limit: number, channel?: string | null): Promise<Message[]>;
   sendToGroup(group: string, draft: Draft): Promise<void>;
   editInGroup(group: string, id: string, text: string): Promise<void>;
   deleteInGroup(group: string, id: string): Promise<void>;

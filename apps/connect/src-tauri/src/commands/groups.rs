@@ -76,10 +76,11 @@ pub(crate) async fn delete_group(app: Shared<'_>, group: String) -> Result<(), C
 pub(crate) async fn group_messages(
     app: Shared<'_>,
     group: String,
+    channel: Option<String>,
     start: PageStartDto,
     limit: usize,
 ) -> Result<Vec<GroupMessageDto>, Code> {
-    app.group_messages(&group, start, limit).await
+    app.group_messages(&group, channel, start, limit).await
 }
 
 #[tauri::command]

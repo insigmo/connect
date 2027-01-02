@@ -232,7 +232,10 @@ export function GroupChat({ group: id, at }: { group: string; at?: number | unde
   const store = useStore();
   const group = useOpenGroup(id);
   const isLocked = useLocked();
-  const talk = useMemo(() => talkIn(store.backend, id), [id]);
+  const [picked, setPicked] = useState<string | null>(null);
+  // A channel that the rules no longer have is not shown on its own.
+  const channel = picked !== null && group?.rules.channels.includes(picked) ? picked : null;
+  const talk = useMemo(() => talkIn(store.backend, id, channel), [id, channel]);
   const [shown, setShown] = useState<Message | null>(null);
   if (!group) return null;
   const name = groupName(group);
@@ -244,13 +247,19 @@ export function GroupChat({ group: id, at }: { group: string; at?: number | unde
   return (
     <>
       <Thread
+        key={channel ?? ''}
         talk={talk}
         name={name}
         isOnline={false}
-        unread={group.unread}
-        at={at}
-        head={<Head group={group} />}
-        pinned={group.pinned}
+        unread={channel ? 0 : group.unread}
+        at={channel ? undefined : at}
+        head={
+          <>
+            <Head group={group} />
+            {group.rules.channels.length > 0 && <ChannelTabs channels={group.rules.channels} chosen={channel} onChoose={setPicked} />}
+          </>
+        }
+        pinned={channel ? null : group.pinned}
         first={group.saved ? t.saved.first : plain(group.rules.welcome) || t.group.first}
         note={() => (hasNobody && !group.saved ? t.group.alone : null)}
         canRead={!isLocked}
@@ -265,6 +274,28 @@ export function GroupChat({ group: id, at }: { group: string; at?: number | unde
       />
       {shown && <RecipientsDialog group={id} message={shown.id} onClose={() => setShown(null)} />}
     </>
+  );
+}
+
+function ChannelTabs({ channels, chosen, onChoose }: { channels: string[]; chosen: string | null; onChoose: (channel: string | null) => void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const all = [null, ...channels];
+  const move = (event: KeyboardEvent) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = (all.indexOf(chosen) + step + all.length) % all.length;
+    onChoose(all[next]!);
+    list.current?.querySelectorAll('button')[next]?.focus();
+  };
+  return (
+    <div class="seg channels" role="tablist" aria-label={t.rules.channelTabs} ref={list} onKeyDown={move}>
+      {all.map((one) => (
+        <button key={one ?? ''} type="button" role="tab" aria-selected={one === chosen} tabIndex={one === chosen ? 0 : -1} onClick={() => onChoose(one)}>
+          <bdi>{one === null ? t.rules.everything : plain(one)}</bdi>
+        </button>
+      ))}
+    </div>
   );
 }
 

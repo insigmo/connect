@@ -73,6 +73,7 @@ async fn send_one(messenger: &Messenger, message: &ScheduledDto) -> Result<(), C
             files: Vec::new(),
             reply_to: None,
             quiet: false,
+            channel: None,
         };
         messenger.send_to_group(parse_group(group)?, draft).await?;
     } else {

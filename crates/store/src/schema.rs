@@ -23,11 +23,12 @@ const MIGRATIONS: &[Migration] = &[
     |tx| Ok(tx.execute_batch(VERSION_10)?),
     |tx| Ok(tx.execute_batch(VERSION_11)?),
     |tx| Ok(tx.execute_batch(VERSION_12)?),
+    |tx| Ok(tx.execute_batch(VERSION_13)?),
 ];
 
 /// Version of the tables that this crate makes. It reads the pieces of an
 /// [`export`](crate::Store::export) up to this one.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
 ///
@@ -291,6 +292,11 @@ ALTER TABLE contacts ADD COLUMN about TEXT NOT NULL DEFAULT '';
 /// `pin` is the id of the pinned message of a contact, `pin_mine` whether the owner
 /// wrote it and `pin_setter` whether the owner pinned it. In a group everyone keeps
 /// their last change, and the one with the highest revision counts.
+/// The channel a message of a group was written in.
+const VERSION_13: &str = "
+ALTER TABLE group_messages ADD COLUMN channel TEXT;
+";
+
 /// The rules of groups, one row for each administrator who has set some.
 const VERSION_12: &str = "
 CREATE TABLE group_rules (

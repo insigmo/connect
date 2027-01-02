@@ -100,8 +100,9 @@ pub use followed::{FollowState, FollowedInvite};
 pub use groups::{
     Accepted, Deed, Group, GroupContent, GroupEvent, GroupFileUse, GroupItem, GroupLimits,
     GroupMember, GroupMessage, GroupNews, GroupRules, GroupSigner, GroupStanding, MAX_BANNED,
-    MAX_GROUP_VERSIONS, MAX_RULE_WORD_LEN, MAX_RULE_WORDS, MAX_SLOW_SECONDS, MAX_WELCOME_LEN,
-    OfferOutcome, SignedCard, UnusedGroupFiles, Wanted, WantedEntries, WantedGroupFile, Withheld,
+    MAX_CHANNEL_LEN, MAX_CHANNELS, MAX_GROUP_VERSIONS, MAX_RULE_WORD_LEN, MAX_RULE_WORDS,
+    MAX_SLOW_SECONDS, MAX_WELCOME_LEN, OfferOutcome, SignedCard, UnusedGroupFiles, Wanted,
+    WantedEntries, WantedGroupFile, Withheld,
 };
 pub use messages::{
     MAX_PAGE_LEN, Message, MessageStatus, PageStart, Position, Reaction, ReceiveOutcome, Rejection,

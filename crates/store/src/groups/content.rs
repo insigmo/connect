@@ -5,7 +5,7 @@ use std::fmt;
 use connect_core::group_log::EntryHash;
 use serde::{Deserialize, Serialize};
 
-use super::rules::GroupRules;
+use super::rules::{GroupRules, is_channel_name};
 use crate::{
     Attachment, InvalidContent, MAX_ATTACHMENTS, MAX_REACTION_LEN, MAX_TEXT_LEN, StoreError,
     event::{Redacted, is_file_name},
@@ -23,6 +23,10 @@ pub struct GroupContent {
     pub attachments: Vec<Attachment>,
     /// The message that this one answers.
     pub reply_to: Option<EntryHash>,
+    /// The channel it was written in, or nothing. It follows the change it is part
+    /// of, which older versions pass over.
+    #[serde(skip)]
+    pub channel: Option<String>,
 }
 
 impl GroupContent {
@@ -42,6 +46,7 @@ impl fmt::Debug for GroupContent {
             .field("text", &Redacted(&self.text))
             .field("attachments", &self.attachments)
             .field("reply_to", &self.reply_to)
+            .field("channel", &self.channel.as_deref().map(Redacted))
             .finish()
     }
 }
@@ -114,8 +119,17 @@ impl GroupChange {
     pub(crate) fn encode(&self) -> Vec<u8> {
         // As for the events of conversations: nothing can go wrong in memory.
         let mut bytes = postcard::to_stdvec(self).expect("in-memory types always serialise");
-        if self.quiet {
-            bytes.push(1);
+        let channel = match &self.action {
+            GroupAction::Message(content) => content.channel.as_ref(),
+            _ => None,
+        };
+        // What follows: whether it is quiet, and then the channel.
+        if self.quiet || channel.is_some() {
+            bytes.push(u8::from(self.quiet));
+        }
+        if let Some(channel) = channel {
+            let name = postcard::to_stdvec(channel).expect("in-memory types always serialise");
+            bytes.extend(name);
         }
         bytes
     }
@@ -125,6 +139,13 @@ impl GroupChange {
     pub(crate) fn decode(payload: &[u8]) -> Option<Self> {
         let (mut change, later_fields) = postcard::take_from_bytes::<Self>(payload).ok()?;
         change.quiet = later_fields.first() == Some(&1);
+        if let GroupAction::Message(content) = &mut change.action {
+            let name = later_fields.get(1..).filter(|rest| !rest.is_empty());
+            let name = name.and_then(|rest| postcard::take_from_bytes::<String>(rest).ok());
+            content.channel = name
+                .map(|(name, _)| name)
+                .filter(|name| is_channel_name(name));
+        }
         change.action.validate().is_ok().then_some(change)
     }
 }
@@ -171,6 +192,7 @@ impl GroupAction {
 
 #[cfg(test)]
 mod tests {
+    use super::super::rules::MAX_CHANNEL_LEN;
     use connect_core::{content_store::ContentHash, group_log::MAX_PAYLOAD_LEN};
 
     use super::*;
@@ -188,6 +210,7 @@ mod tests {
             text: "x".repeat(MAX_TEXT_LEN),
             attachments: vec![file(1); MAX_ATTACHMENTS],
             reply_to: Some(hash),
+            channel: Some("x".repeat(MAX_CHANNEL_LEN)),
         });
         let delete = GroupAction::Delete {
             target: hash,
@@ -198,6 +221,22 @@ mod tests {
             let payload = change.encode();
             assert!(payload.len() <= MAX_PAYLOAD_LEN);
             assert!(GroupChange::decode(&payload) == Some(change));
+        }
+    }
+
+    #[test]
+    fn the_channel_follows_where_older_versions_do_not_look() {
+        let content = GroupContent {
+            channel: Some("News".to_owned()),
+            ..GroupContent::text("hello")
+        };
+        let mut change = GroupChange::new(GroupAction::Message(content), 1).unwrap();
+        for quiet in [false, true] {
+            change.quiet = quiet;
+            let payload = change.encode();
+            assert!(GroupChange::decode(&payload).as_ref() == Some(&change));
+            let (_, later) = postcard::take_from_bytes::<GroupChange>(&payload).unwrap();
+            assert_eq!(later.first(), Some(&u8::from(quiet)));
         }
     }
 

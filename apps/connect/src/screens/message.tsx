@@ -99,6 +99,11 @@ export function MessageRow(props: MessageRowProps) {
         ) : (
           <span class="vh">{author} </span>
         )}
+        {message.channel && !talk.channel && (
+          <p class="channel">
+            <bdi>#{plain(message.channel)}</bdi>
+          </p>
+        )}
         {replyTo && (
           <button
             type="button"

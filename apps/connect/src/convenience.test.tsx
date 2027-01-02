@@ -21,7 +21,7 @@ const GROUP: Group = {
   addedAt: 5,
   saved: false,
   pinned: null,
-  rules: { slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [] },
+  rules: { slowSeconds: 0, maxFileBytes: 0, words: [], welcome: '', banned: [], channels: [] },
 };
 const own: Message = { ...message, id: '02', position: 2, mine: true, text: 'Моё' };
 const picture = (hash: string) => ({ hash, name: `${hash}.png`, size: 10, state: 'present' as const });

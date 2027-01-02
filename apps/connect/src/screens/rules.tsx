@@ -19,6 +19,7 @@ const summary = ({ rules }: Group): string[] =>
     rules.slowSeconds > 0 && t.rules.slowIs(t.rules.pause(rules.slowSeconds)),
     rules.maxFileBytes > 0 && t.rules.fileIs(t.rules.megabytes(Math.round(rules.maxFileBytes / MB))),
     rules.words.length > 0 && t.rules.wordsAre(rules.words.length),
+    rules.channels.length > 0 && t.rules.channelsAre(rules.channels.map(plain).join(', ')),
   ].filter((line): line is string => !!line);
 
 export function RulesBox({ group, canManage }: { group: Group; canManage: boolean }) {
@@ -43,11 +44,13 @@ function RulesDialog({ group, onClose }: { group: Group; onClose: () => void }) 
   const store = useStore();
   const [rules, setRules] = useState(() => asNew(group));
   const [words, setWords] = useState(group.rules.words.join('\n'));
+  const [channels, setChannels] = useState(group.rules.channels.join('\n'));
   const change = (part: Partial<NewRules>) => setRules((now) => ({ ...now, ...part }));
   const save = async (event: Event) => {
     event.preventDefault();
-    const lines = words.split('\n').map((word) => word.trim());
-    const done = await store.attempt(store.backend.setGroupRules(group.id, { ...rules, words: lines.filter(Boolean) }));
+    const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean);
+    const changed = { ...rules, words: lines(words), channels: lines(channels) };
+    const done = await store.attempt(store.backend.setGroupRules(group.id, changed));
     if (!done) return;
     store.toast(t.rules.saved);
     onClose();
@@ -83,6 +86,10 @@ function RulesDialog({ group, onClose }: { group: Group; onClose: () => void }) 
         <label class="stack tight">
           {t.rules.welcome}
           <textarea class="field" rows={3} value={rules.welcome} onInput={(event) => change({ welcome: event.currentTarget.value })} />
+        </label>
+        <label class="stack tight">
+          {t.rules.channels}
+          <textarea class="field" rows={3} value={channels} onInput={(event) => setChannels(event.currentTarget.value)} />
         </label>
         {banned.length > 0 && (
           <>

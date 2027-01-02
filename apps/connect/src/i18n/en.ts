@@ -313,6 +313,10 @@ export const en: Texts = {
     rules: (by: string, _who: string) => `${by}: changed the rules`,
   },
   rules: {
+    channelTabs: 'Channels',
+    channels: 'Channels, one on each line',
+    channelsAre: (names: string) => `Channels: ${names}.`,
+    everything: 'Everything',
     title: 'Group rules',
     none: 'There are no rules.',
     edit: 'Change the rules',
@@ -877,6 +881,7 @@ export const en: Texts = {
       'You can find each other after changing devices: switch it on under Network.',
       'Group rules: a pause, a file size, words not allowed, a welcome.',
       'An action log for groups, and messages that repeat on a schedule.',
+      'Channels within a group: they are set in the rules of the group.',
     ],
   },
 

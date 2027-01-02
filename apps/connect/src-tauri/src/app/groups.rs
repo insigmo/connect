@@ -142,6 +142,7 @@ pub(crate) struct RulesDto {
     words: Vec<String>,
     welcome: String,
     banned: Vec<AuthorDto>,
+    channels: Vec<String>,
 }
 
 /// New rules, as the interface hands them over.
@@ -153,6 +154,7 @@ pub(crate) struct RulesInput {
     pub(crate) words: Vec<String>,
     pub(crate) welcome: String,
     pub(crate) banned: Vec<String>,
+    pub(crate) channels: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -195,6 +197,8 @@ pub(crate) struct GroupMessageDto {
     hidden: bool,
     /// Why the rules of the group hold it back, if they do.
     withheld: Option<WithheldDto>,
+    /// The channel it was written in.
+    channel: Option<String>,
     delivery: DeliveryDto,
     received: usize,
     recipients: usize,
@@ -244,6 +248,17 @@ pub(crate) enum DeedDto {
     Dismissed,
     Left,
     Rules,
+}
+
+/// The channels as the user typed them, without what is empty or twice there.
+fn named_channels(typed: &[String]) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for name in typed.iter().map(|name| name.trim()) {
+        if !name.is_empty() && !named.iter().any(|known| known == name) {
+            named.push(name.to_owned());
+        }
+    }
+    named
 }
 
 /// What people are called in one group.
@@ -334,6 +349,7 @@ impl GroupDto {
             words: rules.words,
             welcome: rules.welcome,
             banned: rules.banned.into_iter().map(|one| names.of(one)).collect(),
+            channels: rules.channels,
         };
         Ok(Self {
             rules,
@@ -397,6 +413,7 @@ impl GroupMessageDto {
             deleted: message.deleted,
             hidden,
             withheld: message.withheld.filter(|_| !hidden).map(Into::into),
+            channel: message.content.channel.clone().filter(|_| !hidden),
             // Alone in a group there is nobody to wait for.
             delivery: if message.received == 0 && message.recipients > 0 {
                 DeliveryDto::Waiting
@@ -574,6 +591,7 @@ impl App {
     pub(crate) async fn group_messages(
         &self,
         group: &str,
+        channel: Option<String>,
         start: PageStartDto,
         limit: usize,
     ) -> Result<Vec<GroupMessageDto>, Code> {
@@ -581,7 +599,9 @@ impl App {
         let read = move |store: &Store| {
             let group = store.group(&id)?.ok_or(StoreError::UnknownGroup)?;
             let names = Names::read(store, &group)?;
-            let messages = store.group_messages(&id, start.into(), limit)?.into_iter();
+            let messages = store
+                .group_channel_messages(&id, channel.as_deref(), start.into(), limit)?
+                .into_iter();
             messages
                 .map(|message| GroupMessageDto::read(store, &id, &names, message))
                 .collect()
@@ -597,6 +617,7 @@ impl App {
             files: self.paths.outgoing(&draft.files)?,
             reply_to: reply_to.transpose()?,
             quiet: draft.quiet,
+            channel: draft.channel,
         };
         self.messenger()?.send_to_group(group, outgoing).await?;
         self.paths.forget(&draft.files);
@@ -625,6 +646,7 @@ impl App {
             words: words.filter(|word| !word.is_empty()).collect(),
             welcome: rules.welcome.trim().to_owned(),
             banned: banned.collect::<Result<_, _>>()?,
+            channels: named_channels(&rules.channels),
         };
         Ok(self.messenger()?.set_group_rules(group, rules).await?)
     }
@@ -818,7 +840,7 @@ mod tests {
                 "deleted": false, "hidden": false, "at": 7,
             },
             "addedAt": 5, "saved": false, "pinned": null,
-            "rules": { "slowSeconds": 0, "maxFileBytes": 0, "words": [], "welcome": "", "banned": [] },
+            "rules": { "slowSeconds": 0, "maxFileBytes": 0, "words": [], "welcome": "", "banned": [], "channels": [] },
         });
         assert_eq!(to_value(group).unwrap(), expected);
     }
@@ -841,6 +863,7 @@ mod tests {
             deleted: false,
             hidden: false,
             withheld: None,
+            channel: None,
             delivery: DeliveryDto::Delivered,
             received: 2,
             recipients: 4,
@@ -864,7 +887,7 @@ mod tests {
         let who = json!({ "id": "aa", "name": null });
         let expected = json!({
             "mine": true, "id": "01", "author": who, "position": 7, "text": "text",
-            "sentAt": 1, "storedAt": 2, "edited": false, "deleted": false, "hidden": false, "withheld": null,
+            "sentAt": 1, "storedAt": 2, "edited": false, "deleted": false, "hidden": false, "withheld": null, "channel": null,
             "delivery": "delivered", "received": 2, "recipients": 4,
             "replyTo": {
                 "mine": false, "id": "02", "author": who, "state": "known", "text": "quote",

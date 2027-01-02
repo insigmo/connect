@@ -30,6 +30,15 @@ pub const MAX_WELCOME_LEN: usize = 2000;
 /// Most people who can be kept out.
 pub const MAX_BANNED: usize = 256;
 
+/// Most channels of a group.
+pub const MAX_CHANNELS: usize = 20;
+/// Longest name of a channel, in bytes.
+pub const MAX_CHANNEL_LEN: usize = 64;
+
+pub(super) fn is_channel_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_CHANNEL_LEN && !name.contains(char::is_control)
+}
+
 /// The rules of a group. Zero and nothing mean that there is no such rule.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupRules {
@@ -43,6 +52,19 @@ pub struct GroupRules {
     pub welcome: String,
     /// Who is not to be let in again.
     pub banned: Vec<ProfileId>,
+    /// Channels that messages can be sorted into. This field came later than the
+    /// ones above, and has to stay behind them.
+    pub channels: Vec<String>,
+}
+
+/// The rules as the first version wrote them.
+#[derive(Deserialize)]
+struct FirstRules {
+    slow_seconds: u32,
+    max_file_bytes: u64,
+    words: Vec<String>,
+    welcome: String,
+    banned: Vec<ProfileId>,
 }
 
 /// A message as far as the rules look at it.
@@ -77,7 +99,11 @@ impl GroupRules {
         let fits = words_fit
             && self.slow_seconds <= MAX_SLOW_SECONDS
             && self.welcome.len() <= MAX_WELCOME_LEN
-            && self.banned.len() <= MAX_BANNED;
+            && self.banned.len() <= MAX_BANNED
+            && self.channels.len() <= MAX_CHANNELS
+            && self.channels.iter().enumerate().all(|(index, name)| {
+                is_channel_name(name) && !self.channels[..index].contains(name)
+            });
         if fits {
             Ok(())
         } else {
@@ -89,9 +115,23 @@ impl GroupRules {
         postcard::to_allocvec(self).expect("plain data always encodes")
     }
 
-    /// Fields that a later version adds are passed over.
+    /// Fields that a later version adds are passed over, and those that an earlier
+    /// one did not write are empty.
     pub(super) fn decode(bytes: &[u8]) -> Option<Self> {
-        let (rules, _) = postcard::take_from_bytes::<Self>(bytes).ok()?;
+        let (first, later) = postcard::take_from_bytes::<FirstRules>(bytes).ok()?;
+        let channels = if later.is_empty() {
+            Vec::new()
+        } else {
+            postcard::take_from_bytes::<Vec<String>>(later).ok()?.0
+        };
+        let rules = Self {
+            slow_seconds: first.slow_seconds,
+            max_file_bytes: first.max_file_bytes,
+            words: first.words,
+            welcome: first.welcome,
+            banned: first.banned,
+            channels,
+        };
         rules.validate().is_ok().then_some(rules)
     }
 

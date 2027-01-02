@@ -239,6 +239,7 @@ fn everybody_has_everything_and_knows_who_wrote_it() {
         text: "To the lake".into(),
         attachments: vec![attachment("Map.pdf")],
         reply_to: Some(first),
+        channel: None,
     };
     let reply = members[2].try_send(&group, reply).unwrap();
     meet(&mut members, &group);
@@ -1085,6 +1086,7 @@ fn the_rules_of_an_administrator_hold_back_what_members_write_against_them() {
         words: vec!["Реклама".to_owned()],
         welcome: "Здравствуйте".to_owned(),
         banned: vec![profile(3)],
+        channels: Vec::new(),
     };
     // Written before the rules arrived, and held back by them all the same.
     let spam = members[2].say(&group, "тут реклама");
@@ -1163,4 +1165,39 @@ fn the_log_tells_what_was_done_and_by_whom() {
     assert_eq!(history.len(), 5);
     let theirs = members[1].person.store.group_history(&group).unwrap();
     assert_eq!(theirs.len(), 5);
+}
+
+#[test]
+fn a_channel_holds_what_was_written_in_it() {
+    let (group, mut members) = group_of(3);
+    let rules = GroupRules {
+        channels: vec!["Объявления".to_owned(), "Еда".to_owned()],
+        ..GroupRules::default()
+    };
+    members[0]
+        .act(|store, signer| store.set_group_rules(signer, &group, &rules, NOW))
+        .unwrap();
+    meet(&mut members, &group);
+    assert_eq!(members[1].person.store.group_rules(&group).unwrap(), rules);
+    let common = members[1].say(&group, "everywhere");
+    let content = GroupContent {
+        channel: Some("Еда".to_owned()),
+        ..GroupContent::text("soup")
+    };
+    let soup = members[1].try_send(&group, content).unwrap();
+    meet(&mut members, &group);
+    let read = |channel| {
+        let store = &members[2].person.store;
+        let found = store
+            .group_channel_messages(&group, channel, PageStart::Newest, 10)
+            .unwrap();
+        found.iter().map(|message| message.id).collect::<Vec<_>>()
+    };
+    assert_eq!(read(None), [common, soup]);
+    assert_eq!(read(Some("Еда")), [soup]);
+    assert!(read(Some("Объявления")).is_empty());
+    assert_eq!(
+        members[2].message(&group, soup).content.channel.as_deref(),
+        Some("Еда")
+    );
 }

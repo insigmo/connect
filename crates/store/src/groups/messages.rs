@@ -230,6 +230,16 @@ pub(crate) fn apply(
             }
             let sent_at = change.sent_at;
             let message = add_message(conn, group.number, placed, Some(content), sent_at, now)?;
+            if let GroupAction::Message(GroupContent {
+                channel: Some(channel),
+                ..
+            }) = &change.action
+            {
+                conn.execute(
+                    "UPDATE group_messages SET channel = ?2 WHERE id = ?1",
+                    params![message, channel],
+                )?;
+            }
             if change.quiet {
                 conn.execute(
                     "UPDATE group_messages SET quiet = 1 WHERE id = ?1",
@@ -805,6 +815,22 @@ impl Store {
         start: PageStart,
         limit: usize,
     ) -> Result<Vec<GroupMessage>, StoreError> {
+        self.group_channel_messages(group, None, start, limit)
+    }
+
+    /// As [`group_messages`](Self::group_messages), but only those of a channel if
+    /// one is named.
+    ///
+    /// # Errors
+    ///
+    /// As there.
+    pub fn group_channel_messages(
+        &self,
+        group: &GroupId,
+        channel: Option<&str>,
+        start: PageStart,
+        limit: usize,
+    ) -> Result<Vec<GroupMessage>, StoreError> {
         let group = self.known_group(group)?;
         let (condition, order, position) = match start {
             PageStart::Newest => ("<=", "DESC", i64::MAX),
@@ -813,8 +839,11 @@ impl Store {
         };
         let mut messages = self.load_group_messages(
             &group,
-            &format!("AND position {condition} ?2 ORDER BY position {order} LIMIT ?3"),
-            params![group.number, position, page_len(limit)],
+            &format!(
+                "AND position {condition} ?2 AND (?4 IS NULL OR group_messages.channel = ?4)
+                 ORDER BY position {order} LIMIT ?3"
+            ),
+            params![group.number, position, page_len(limit), channel],
         )?;
         if order == "DESC" {
             messages.reverse();
@@ -898,6 +927,11 @@ impl Store {
                 text: newer.unwrap_or(original),
                 attachments,
                 reply_to: reply_to.map(EntryHash::from_bytes),
+                channel: self.conn.query_row(
+                    "SELECT channel FROM group_messages WHERE id = ?1",
+                    [row.get::<_, i64>(0)?],
+                    |row| row.get(0),
+                )?,
             },
             sent_at: time_from_db(row.get(6)?)?,
             stored_at: time_from_db(row.get(7)?)?,
