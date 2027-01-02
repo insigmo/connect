@@ -304,6 +304,18 @@ export const ru = {
     first: 'Это начало переписки. Она хранится только на ваших двух устройствах.',
   },
 
+  log: {
+    title: 'Журнал действий',
+    hint: 'Время — когда запись дошла до этого устройства: тому, кто вступил позже, всё прежнее приходит сразу. Об изменении правил известно только последнее у каждого администратора.',
+    created: (by: string, _who: string) => `${by}: группа создана`,
+    renamed: (by: string, name: string) => `${by}: новое название «${name}»`,
+    added: (by: string, who: string) => `${by}: добавлен(а) ${who}`,
+    removed: (by: string, who: string) => `${by}: удалён(а) ${who}`,
+    appointed: (by: string, who: string) => `${by}: ${who} теперь администратор`,
+    dismissed: (by: string, who: string) => `${by}: ${who} больше не администратор`,
+    left: (by: string, _who: string) => `${by}: выход из группы`,
+    rules: (by: string, _who: string) => `${by}: изменены правила`,
+  },
   rules: {
     title: 'Правила группы',
     none: 'Правил нет.',

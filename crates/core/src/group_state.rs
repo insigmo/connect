@@ -467,6 +467,77 @@ fn control_stop(stops: &Stops, generation: u64) -> u64 {
     stops.get(&generation).map_or(0, |(control, _)| *control)
 }
 
+/// The operations that the one who wrote them had the right to, in the order in
+/// which they are applied, and the changes of roles.
+fn counted(creator: ProfileId, operations: &Operations) -> (Vec<Order<'_>>, Roles) {
+    let is_authority = |chain: &ChainId| chain.author == creator && chain.period == 1;
+    let control = || {
+        let all = operations.iter();
+        all.filter(|(chain, _)| chain.kind == ChainKind::Control)
+    };
+
+    // First what the creator says, which depends on nobody else.
+    let mut orders = Vec::new();
+    for (chain, own) in control().filter(|(chain, _)| is_authority(chain)) {
+        orders.extend(until_leaving(own).map(|(number, operation)| Order {
+            place: (*chain, *number),
+            operation,
+        }));
+    }
+    let mut roles = Roles::default();
+    let mut dismissals: BTreeMap<(ProfileId, u32), Stops> = BTreeMap::new();
+    for Order { place, operation } in &orders {
+        let place = *place;
+        match operation {
+            Operation::Appoint {
+                member,
+                period,
+                change,
+                from: lengths,
+            } if change % 2 == 1 && *member != creator && *period > 0 => {
+                let lengths = lengths.iter().copied().collect();
+                roles.add((*member, *period), *change, RoleChange { place, lengths });
+            }
+            Operation::Dismiss {
+                member,
+                period,
+                change,
+                to: lengths,
+            } if change.is_multiple_of(2) && *change > 0 => {
+                let lengths = lengths.iter().copied().collect();
+                roles.add((*member, *period), *change, RoleChange { place, lengths });
+            }
+            Operation::Remove {
+                member,
+                period,
+                stops,
+                ..
+            } => extend(dismissals.entry((*member, *period)).or_default(), stops),
+            _ => {}
+        }
+    }
+
+    // Then what administrators say, which depends only on the creator.
+    for (chain, own) in control().filter(|(chain, _)| !is_authority(chain)) {
+        let (author, period, generation) = (chain.author, chain.period, chain.generation);
+        let tenures = roles.tenures(author, period);
+        let stops = dismissals.get(&(author, period));
+        let counts = |number: u64| {
+            tenures.iter().any(|t| t.covers(generation, number))
+                && stops.is_none_or(|stops| number < control_stop(stops, generation))
+        };
+        let counting = until_leaving(own).filter(|(number, _)| counts(*number));
+        orders.extend(counting.map(|(number, operation)| Order {
+            place: (*chain, *number),
+            operation,
+        }));
+    }
+    // Where only one can win, the creator does, and else always the same one.
+    orders.sort_by_key(|order| (!is_authority(&order.place.0), order.place));
+
+    (orders, roles)
+}
+
 /// Operations up to the one with which the author leaves.
 fn until_leaving(operations: &[(u64, Operation)]) -> impl Iterator<Item = &(u64, Operation)> {
     let mut has_left = false;
@@ -481,70 +552,11 @@ impl GroupState {
     /// Works out the state of the group `group` that `creator` has made.
     #[must_use]
     pub fn evaluate(group: GroupId, creator: ProfileId, operations: &Operations) -> Self {
-        let is_authority = |chain: &ChainId| chain.author == creator && chain.period == 1;
+        let (orders, roles) = counted(creator, operations);
         let control = || {
             let all = operations.iter();
             all.filter(|(chain, _)| chain.kind == ChainKind::Control)
         };
-
-        // First what the creator says, which depends on nobody else.
-        let mut orders = Vec::new();
-        for (chain, own) in control().filter(|(chain, _)| is_authority(chain)) {
-            orders.extend(until_leaving(own).map(|(number, operation)| Order {
-                place: (*chain, *number),
-                operation,
-            }));
-        }
-        let mut roles = Roles::default();
-        let mut dismissals: BTreeMap<(ProfileId, u32), Stops> = BTreeMap::new();
-        for Order { place, operation } in &orders {
-            let place = *place;
-            match operation {
-                Operation::Appoint {
-                    member,
-                    period,
-                    change,
-                    from: lengths,
-                } if change % 2 == 1 && *member != creator && *period > 0 => {
-                    let lengths = lengths.iter().copied().collect();
-                    roles.add((*member, *period), *change, RoleChange { place, lengths });
-                }
-                Operation::Dismiss {
-                    member,
-                    period,
-                    change,
-                    to: lengths,
-                } if change.is_multiple_of(2) && *change > 0 => {
-                    let lengths = lengths.iter().copied().collect();
-                    roles.add((*member, *period), *change, RoleChange { place, lengths });
-                }
-                Operation::Remove {
-                    member,
-                    period,
-                    stops,
-                    ..
-                } => extend(dismissals.entry((*member, *period)).or_default(), stops),
-                _ => {}
-            }
-        }
-
-        // Then what administrators say, which depends only on the creator.
-        for (chain, own) in control().filter(|(chain, _)| !is_authority(chain)) {
-            let (author, period, generation) = (chain.author, chain.period, chain.generation);
-            let tenures = roles.tenures(author, period);
-            let stops = dismissals.get(&(author, period));
-            let counts = |number: u64| {
-                tenures.iter().any(|t| t.covers(generation, number))
-                    && stops.is_none_or(|stops| number < control_stop(stops, generation))
-            };
-            let counting = until_leaving(own).filter(|(number, _)| counts(*number));
-            orders.extend(counting.map(|(number, operation)| Order {
-                place: (*chain, *number),
-                operation,
-            }));
-        }
-        // Where only one can win, the creator does, and else always the same one.
-        orders.sort_by_key(|order| (!is_authority(&order.place.0), order.place));
 
         let mut state = Self {
             creator,
@@ -559,6 +571,57 @@ impl GroupState {
         state.introduce(control());
         state.count();
         state
+    }
+
+    /// The entries that tell what was done to the group, as far as it counts:
+    /// its making, its names, who came and went, and who got another role.
+    #[must_use]
+    pub fn history(
+        group: GroupId,
+        creator: ProfileId,
+        operations: &Operations,
+    ) -> Vec<(ChainId, u64)> {
+        let state = Self::evaluate(group, creator, operations);
+        let (orders, _) = counted(creator, operations);
+        let counting = orders.iter().filter(|order| match order.operation {
+            Operation::Create { .. } => order.author() == creator,
+            Operation::Remove {
+                member,
+                period,
+                role_change,
+                ..
+            } => state.removes(order, *member, *period, *role_change),
+            Operation::Card(_) | Operation::Leave { .. } => false,
+            _ => true,
+        });
+        let mut all: Vec<_> = counting.map(|order| order.place).collect();
+        for (chain, own) in operations {
+            let period = state.members.get(&chain.author);
+            let period = period.and_then(|member| member.periods.get(&chain.period));
+            let is_removed = period.is_none_or(|period| {
+                period
+                    .closing
+                    .as_ref()
+                    .is_some_and(|closing| closing.removal.is_some())
+            });
+            if chain.kind != ChainKind::Control || is_removed {
+                continue;
+            }
+            let leaving = own
+                .iter()
+                .find(|(_, operation)| matches!(operation, Operation::Leave { .. }));
+            all.extend(leaving.map(|(number, _)| (*chain, *number)));
+        }
+        all
+    }
+
+    /// Whether this removal is one that its author may make.
+    fn removes(&self, order: &Order<'_>, member: ProfileId, period: u32, role_change: u32) -> bool {
+        let is_first_of_creator = member == self.creator && period == 1;
+        let is_by_creator = order.author() == self.creator && order.place.0.period == 1;
+        let last_change = self.roles.last(member, period);
+        let is_ordinary = last_change.is_multiple_of(2) && role_change == last_change;
+        !is_first_of_creator && member != order.author() && (is_by_creator || is_ordinary)
     }
 
     /// Finds out who was ever let in.
@@ -638,11 +701,7 @@ impl GroupState {
             else {
                 continue;
             };
-            let is_first_of_creator = *member == self.creator && *number == 1;
-            let is_by_creator = order.author() == self.creator && order.place.0.period == 1;
-            let last_change = self.roles.last(*member, *number);
-            let is_ordinary = last_change.is_multiple_of(2) && *role_change == last_change;
-            if is_first_of_creator || *member == order.author() || !(is_by_creator || is_ordinary) {
+            if !self.removes(order, *member, *number, *role_change) {
                 continue;
             }
             let known = self.members.get_mut(member);

@@ -251,3 +251,21 @@ describe('group rules', () => {
     expect(document.body.textContent).toContain('купите слона');
   });
 });
+
+describe('group log', () => {
+  it('tells who did what, as text', async () => {
+    const by = (id: string, name: string) => ({ id, name });
+    const { sent } = await openInfo({
+      groupHistory: async () => [
+        { by: by(marina.id, 'Марина'), mine: false, at: 20, kind: 'removed', who: by(vera.id, HOSTILE), name: null },
+        { by: by(me.id, 'Ира'), mine: true, at: 10, kind: 'renamed', who: null, name: 'Поход' },
+      ],
+    });
+    await press(t.log.title);
+    const lines = [...document.querySelectorAll('dialog li bdi')].map((line) => line.textContent);
+    expect(lines).toEqual([t.log.removed('Марина', HOSTILE), t.log.renamed(t.chat.me, 'Поход')]);
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+    expect(sent('groupHistory')).toEqual([[group.id]]);
+  });
+});
+

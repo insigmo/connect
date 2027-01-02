@@ -12,7 +12,7 @@ import { authorName, groupKey, talkIn } from '../talk';
 import { MenuItem } from '../menu';
 import { Confirm, Dialog, Face, Icon, IconButton, PageHead } from '../ui';
 import { ChatRow, Preview, State } from './people';
-import { asNew, RulesBox } from './rules';
+import { asNew, LogDialog, RulesBox } from './rules';
 import { NameField } from './person';
 import { NAME_LENGTH } from './start';
 import { Thread } from './thread';
@@ -351,7 +351,7 @@ export function GroupPage({ group: id }: { group: string }) {
   const group = useOpenGroup(id);
   const isLocked = useLocked();
   const [opened, setOpened] = useState<string | null>(null);
-  const [asked, setAsked] = useState<'leave' | 'delete' | 'add' | null>(null);
+  const [asked, setAsked] = useState<'leave' | 'delete' | 'add' | 'log' | null>(null);
   const [gaps, setGaps] = useState<Gap[]>([]);
   useEffect(() => {
     void backend.groupGaps(id).then(setGaps, () => {});
@@ -413,6 +413,11 @@ export function GroupPage({ group: id }: { group: string }) {
             </section>
           )}
           {!group.saved && group.standing === 'joined' && <RulesBox group={group} canManage={canManage} />}
+          {!group.saved && (
+            <button type="button" class="big quiet" onClick={() => setAsked('log')}>
+              {t.log.title}
+            </button>
+          )}
           {!isLocked && group.standing === 'joined' && (
             <button type="button" class="big quiet" onClick={() => setAsked('leave')}>
               {t.group.leave}
@@ -444,6 +449,7 @@ export function GroupPage({ group: id }: { group: string }) {
         />
       )}
       {asked === 'add' && <AddDialog group={group} onClose={close} />}
+      {asked === 'log' && <LogDialog group={group} onClose={close} />}
       {member && <MemberDialog group={group} member={member} isLocked={isLocked} onClose={() => setOpened(null)} />}
     </>
   );

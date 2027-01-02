@@ -9,7 +9,7 @@ use connect_core::{
     identity::{InviteAddressProof, ProfileId},
 };
 use connect_store::{
-    Accepted, Attachment, FileState, GroupContent, GroupItem, GroupLimits, GroupMessage,
+    Accepted, Attachment, Deed, FileState, GroupContent, GroupItem, GroupLimits, GroupMessage,
     GroupRules, GroupSigner, GroupStanding, InvalidContent, OfferOutcome, PageStart, Position,
     Store, StoreError, Withheld,
 };
@@ -1139,4 +1139,28 @@ fn the_rules_of_an_administrator_hold_back_what_members_write_against_them() {
         members[0].message(&group, spam).withheld,
         Some(Withheld::Word)
     );
+}
+
+#[test]
+fn the_log_tells_what_was_done_and_by_whom() {
+    let (group, mut members) = group_of(3);
+    members[0].set_admin(&group, 2, true);
+    meet(&mut members, &group);
+    members[1].remove(&group, 3);
+    meet(&mut members, &group);
+    let history = members[0].person.store.group_history(&group).unwrap();
+    let done = |deed: &Deed, by: u8| {
+        history
+            .iter()
+            .any(|event| event.deed == *deed && event.author == profile(by))
+    };
+    assert!(done(&Deed::Created, 1));
+    assert!(done(&Deed::Added(profile(2)), 1));
+    assert!(done(&Deed::Added(profile(3)), 1));
+    assert!(done(&Deed::Appointed(profile(2)), 1));
+    assert!(done(&Deed::Removed(profile(3)), 2));
+    // Nobody else has more to tell.
+    assert_eq!(history.len(), 5);
+    let theirs = members[1].person.store.group_history(&group).unwrap();
+    assert_eq!(theirs.len(), 5);
 }

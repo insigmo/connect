@@ -1,6 +1,6 @@
-import { useState } from 'preact/hooks';
-import type { Group, NewRules } from '../backend/types';
-import { plain } from '../format';
+import { useEffect, useState } from 'preact/hooks';
+import type { Group, LogEntry, NewRules } from '../backend/types';
+import { plain, dateAndTime } from '../format';
 import { t } from '../i18n';
 import { useStore } from '../store';
 import { authorName } from '../talk';
@@ -106,6 +106,34 @@ function RulesDialog({ group, onClose }: { group: Group; onClose: () => void }) 
           {t.common.save}
         </button>
       </form>
+    </Dialog>
+  );
+}
+
+export function LogDialog({ group, onClose }: { group: Group; onClose: () => void }) {
+  const store = useStore();
+  const [entries, setEntries] = useState<LogEntry[] | null>(null);
+  useEffect(() => {
+    void store.backend.groupHistory(group.id).then(setEntries, () => setEntries([]));
+  }, [group]);
+  const told = (entry: LogEntry) => {
+    const by = entry.mine ? t.chat.me : authorName(entry.by);
+    const who = entry.who ? authorName(entry.who) : '';
+    return t.log[entry.kind](by, entry.kind === 'renamed' ? plain(entry.name ?? '') : who);
+  };
+  return (
+    <Dialog title={t.log.title} onClose={onClose}>
+      <ul class="links">
+        {entries?.map((entry, number) => (
+          <li key={number}>
+            <span>
+              <bdi>{told(entry)}</bdi>
+              <small class="meta"> {dateAndTime(entry.at)}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p class="hint">{t.log.hint}</p>
     </Dialog>
   );
 }

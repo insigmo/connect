@@ -300,6 +300,18 @@ export const en: Texts = {
     first: 'This is the beginning of the conversation. It is kept only on your two devices.',
   },
 
+  log: {
+    title: 'Action log',
+    hint: 'The time is when the entry came to this device: whoever joins later gets all that was done before at once. Of changes of the rules only the last one of each administrator is known.',
+    created: (by: string, _who: string) => `${by}: made the group`,
+    renamed: (by: string, name: string) => `${by}: renamed it to "${name}"`,
+    added: (by: string, who: string) => `${by}: added ${who}`,
+    removed: (by: string, who: string) => `${by}: removed ${who}`,
+    appointed: (by: string, who: string) => `${by}: made ${who} an administrator`,
+    dismissed: (by: string, who: string) => `${by}: ${who} is no longer an administrator`,
+    left: (by: string, _who: string) => `${by}: left the group`,
+    rules: (by: string, _who: string) => `${by}: changed the rules`,
+  },
   rules: {
     title: 'Group rules',
     none: 'There are no rules.',

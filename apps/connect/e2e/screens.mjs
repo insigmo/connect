@@ -224,6 +224,11 @@ const screens = [
     await open('Участники: Поход в субботу')(page);
     await open('Изменить правила')(page);
   }],
+  ['group-log', 'groups', async (page) => {
+    await open('Поход в субботу')(page);
+    await open('Участники: Поход в субботу')(page);
+    await open('Журнал действий')(page);
+  }],
   ['group-member', 'groups', async (page) => {
     await open('Поход в субботу')(page);
     await open('Участники: Поход в субботу')(page);

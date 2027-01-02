@@ -14,8 +14,8 @@ use connect_core::{
 };
 use connect_messenger::GroupDraft;
 use connect_store::{
-    ContactState, Group, GroupMember, GroupMessage, GroupRules, GroupStanding, Position, Store,
-    StoreError, Withheld,
+    ContactState, Deed, Group, GroupMember, GroupMessage, GroupRules, GroupStanding, Position,
+    Store, StoreError, Withheld,
 };
 use serde::{Deserialize, Serialize};
 
@@ -218,6 +218,32 @@ pub(crate) struct GapDto {
     #[serde(flatten)]
     who: AuthorDto,
     count: u64,
+}
+
+/// One thing that was done to a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct LogEntryDto {
+    by: AuthorDto,
+    mine: bool,
+    at: u64,
+    kind: DeedDto,
+    /// Whom it was done to.
+    who: Option<AuthorDto>,
+    /// The new name.
+    name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DeedDto {
+    Created,
+    Renamed,
+    Added,
+    Removed,
+    Appointed,
+    Dismissed,
+    Left,
+    Rules,
 }
 
 /// What people are called in one group.
@@ -601,6 +627,42 @@ impl App {
             banned: banned.collect::<Result<_, _>>()?,
         };
         Ok(self.messenger()?.set_group_rules(group, rules).await?)
+    }
+
+    /// What was done to the group, newest first.
+    pub(crate) async fn group_history(&self, group: &str) -> Result<Vec<LogEntryDto>, Code> {
+        let group = parse_group(group)?;
+        let messenger = self.messenger()?;
+        messenger
+            .read(move |store| {
+                let found = store.group(&group)?.ok_or(StoreError::UnknownGroup)?;
+                let names = Names::read(store, &found)?;
+                let owner = store.owner();
+                let history = store.group_history(&group)?.into_iter();
+                let shown = history.map(|event| {
+                    let (kind, who, name) = match event.deed {
+                        Deed::Created => (DeedDto::Created, None, None),
+                        Deed::Renamed(name) => (DeedDto::Renamed, None, Some(name)),
+                        Deed::Added(who) => (DeedDto::Added, Some(who), None),
+                        Deed::Removed(who) => (DeedDto::Removed, Some(who), None),
+                        Deed::Appointed(who) => (DeedDto::Appointed, Some(who), None),
+                        Deed::Dismissed(who) => (DeedDto::Dismissed, Some(who), None),
+                        Deed::Left => (DeedDto::Left, None, None),
+                        Deed::Rules => (DeedDto::Rules, None, None),
+                    };
+                    LogEntryDto {
+                        by: names.of(event.author),
+                        mine: event.author == owner,
+                        at: event.at,
+                        kind,
+                        who: who.map(|who| names.of(who)),
+                        name,
+                    }
+                });
+                Ok(shown.collect())
+            })
+            .await
+            .map_err(Into::into)
     }
 
     pub(crate) async fn edit_in_group(

@@ -2,8 +2,8 @@
 
 use super::Shared;
 use crate::{
-    app::groups::RulesInput,
     app::groups::{GapDto, GroupMessageDto, RecipientDto},
+    app::groups::{LogEntryDto, RulesInput},
     dto::{DraftDto, PageStartDto},
     error::Code,
 };
@@ -118,6 +118,14 @@ pub(crate) async fn react_in_group(
     reaction: Option<String>,
 ) -> Result<(), Code> {
     app.react_in_group(&group, &id, reaction).await
+}
+
+#[tauri::command]
+pub(crate) async fn group_history(
+    app: Shared<'_>,
+    group: String,
+) -> Result<Vec<LogEntryDto>, Code> {
+    app.group_history(&group).await
 }
 
 #[tauri::command]

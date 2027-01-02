@@ -2,6 +2,7 @@
 
 mod content;
 mod files;
+mod history;
 mod log;
 mod membership;
 mod messages;
@@ -12,6 +13,7 @@ mod sync;
 pub use content::{GroupContent, MAX_GROUP_VERSIONS};
 pub(crate) use files::raise_limit as raise_file_limit;
 pub use files::{GroupFileUse, WantedGroupFile};
+pub use history::{Deed, GroupEvent};
 pub use log::GroupSigner;
 pub use membership::{Group, GroupMember, GroupStanding, OfferOutcome};
 pub use messages::{GroupMessage, UnusedGroupFiles};

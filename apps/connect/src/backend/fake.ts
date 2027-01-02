@@ -17,6 +17,7 @@ import {
   type Invite,
   type Member,
   type Message,
+  type LogEntry,
   type Network,
   type OutgoingMove,
   type Overview,
@@ -678,6 +679,24 @@ export const backend: Backend = {
     const names = (id: string) => ({ id, name: people.find((one) => one.id === id)?.name ?? null });
     findGroup(group).rules = { ...rules, banned: rules.banned.map(names) };
     groupChanged(group);
+  },
+  async groupHistory() {
+    const did = (by: Member, kind: LogEntry['kind'], at: number, who: Member | null = null, name: string | null = null) => ({
+      by: author(by.id, by.name),
+      mine: by.mine,
+      at,
+      kind,
+      who: who && author(who.id, who.name),
+      name,
+    });
+    return [
+      did(timur, 'rules', today(12, 0)),
+      did(me, 'appointed', now - 3_600 * 5, timur),
+      did(me, 'renamed', now - 86_000, null, 'Поход в субботу'),
+      did(me, 'added', now - 86_100, vera),
+      did(me, 'added', now - 86_200, timur),
+      did(me, 'created', now - 86_400),
+    ];
   },
   async pinInGroup(group, id) {
     const found = id && (groupMessages[group] ?? []).find((entry) => entry.id === id);

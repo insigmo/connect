@@ -284,6 +284,17 @@ export interface GroupRules {
   banned: Author[];
 }
 
+/** One thing that was done to a group. */
+export interface LogEntry {
+  by: Author;
+  mine: boolean;
+  /** When it came to this device. */
+  at: number;
+  kind: 'created' | 'renamed' | 'added' | 'removed' | 'appointed' | 'dismissed' | 'left' | 'rules';
+  who: Author | null;
+  name: string | null;
+}
+
 export type NewRules = Omit<GroupRules, 'banned'> & { banned: string[] };
 
 /** Who should have a message, and whether they do. */
@@ -696,6 +707,8 @@ export interface Backend {
   pinInGroup(group: string, id: string | null): Promise<void>;
   /** Only for an administrator. */
   setGroupRules(group: string, rules: NewRules): Promise<void>;
+  /** Newest first. */
+  groupHistory(group: string): Promise<LogEntry[]>;
   markRead(contact: string, through: number): Promise<void>;
 
   /** Returns the id of the new group. */
