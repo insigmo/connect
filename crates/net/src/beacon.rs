@@ -168,7 +168,7 @@ impl Beacon {
     }
 }
 
-fn seal(secret: &[u8; 32], public: &[u8; 32], text: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn seal(secret: &[u8; 32], public: &[u8; 32], text: &[u8]) -> Option<Vec<u8>> {
     let mut nonce = [0; NONCE_LEN];
     getrandom::fill(&mut nonce).ok()?;
     let payload = Payload {
@@ -181,7 +181,7 @@ fn seal(secret: &[u8; 32], public: &[u8; 32], text: &[u8]) -> Option<Vec<u8>> {
     (note.len() <= MAX_NOTE_LEN).then_some(note)
 }
 
-fn open(secret: &[u8; 32], public: &[u8; 32], note: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn open(secret: &[u8; 32], public: &[u8; 32], note: &[u8]) -> Option<Vec<u8>> {
     if note.len() > MAX_NOTE_LEN {
         return None;
     }

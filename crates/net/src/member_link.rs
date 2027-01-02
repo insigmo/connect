@@ -24,10 +24,10 @@ pub const MAX_GREETING_LEN: usize = 2048;
 const MAX_OPENING_LEN: usize = MAX_GREETING_LEN + 256;
 
 #[derive(Serialize, Deserialize)]
-struct OpeningWire<'a> {
+pub(crate) struct OpeningWire<'a> {
     #[serde(borrow)]
-    proof: &'a [u8],
-    greeting: &'a [u8],
+    pub(crate) proof: &'a [u8],
+    pub(crate) greeting: &'a [u8],
 }
 
 /// A connection between two people who are in a group together and are no contacts of

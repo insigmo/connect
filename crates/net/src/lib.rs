@@ -60,6 +60,8 @@ mod quantum;
 mod relay;
 
 #[cfg(test)]
+mod frozen_tests;
+#[cfg(test)]
 mod invite_tests;
 #[cfg(test)]
 mod member_tests;

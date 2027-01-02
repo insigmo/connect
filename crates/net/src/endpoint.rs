@@ -38,11 +38,11 @@ const MAX_RECORD_LEN: usize = 256;
 const MAX_PROOF_LEN: usize = 5300;
 
 /// What the two ends of a connection derive their shared secret for proofs with.
-const PROOF_LABEL: &[u8] = b"connect/quantum-proof";
+pub(crate) const PROOF_LABEL: &[u8] = b"connect/quantum-proof";
 
 /// Tells the app in a local network from other programs that use iroh.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-const LOCAL_SERVICE: &str = "connect-p2p";
+pub(crate) const LOCAL_SERVICE: &str = "connect-p2p";
 
 /// Which relay servers to use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -509,7 +509,7 @@ impl fmt::Debug for Incoming {
 }
 
 /// The protocols this device accepts, the preferred one first.
-fn protocols() -> Vec<Vec<u8>> {
+pub(crate) fn protocols() -> Vec<Vec<u8>> {
     vec![PROVEN_ALPN.to_vec(), ALPN.to_vec()]
 }
 

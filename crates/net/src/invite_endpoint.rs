@@ -103,7 +103,7 @@ pub struct Introduction {
 }
 
 #[derive(Serialize, Deserialize)]
-struct IntroductionWire {
+pub(crate) struct IntroductionWire {
     record: Vec<u8>,
     relays: Vec<String>,
 }
@@ -134,14 +134,17 @@ impl Introduction {
         PeerAddress::new(self.record.node(), self.relays.clone(), Vec::new())
     }
 
-    fn to_wire(&self) -> IntroductionWire {
+    pub(crate) fn to_wire(&self) -> IntroductionWire {
         IntroductionWire {
             record: self.record.encode(),
             relays: self.relays.iter().map(ToString::to_string).collect(),
         }
     }
 
-    fn from_wire(wire: &IntroductionWire, sender: ProfileId) -> Result<Self, ContactError> {
+    pub(crate) fn from_wire(
+        wire: &IntroductionWire,
+        sender: ProfileId,
+    ) -> Result<Self, ContactError> {
         let record = DeviceRecord::decode(&wire.record).map_err(ConnectError::from)?;
         if record.profile() != sender {
             return Err(ContactError::WrongProfile);
@@ -174,15 +177,15 @@ pub enum Answer {
 }
 
 #[derive(Serialize, Deserialize)]
-struct RequestWire<'a> {
-    secret: InviteSecret,
+pub(crate) struct RequestWire<'a> {
+    pub(crate) secret: InviteSecret,
     #[serde(borrow)]
-    proof: &'a [u8],
-    name: &'a str,
+    pub(crate) proof: &'a [u8],
+    pub(crate) name: &'a str,
 }
 
 #[derive(Serialize, Deserialize)]
-enum ReplyWire {
+pub(crate) enum ReplyWire {
     Waiting,
     Approved(IntroductionWire),
 }

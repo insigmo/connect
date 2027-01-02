@@ -35,13 +35,13 @@ const MAX_HEADER_LEN: usize = 512;
 /// How long the taker may look at the name and size before deciding.
 const DECISION_TIME: Duration = Duration::from_mins(5);
 /// What the taker says to have the content.
-const SEND: &[u8] = b"send";
+pub(crate) const SEND: &[u8] = b"send";
 /// What the taker says once the whole file is there.
-const RECEIVED: &[u8] = b"received";
+pub(crate) const RECEIVED: &[u8] = b"received";
 
 #[derive(Serialize, Deserialize)]
-struct AskWire {
-    secret: InviteSecret,
+pub(crate) struct AskWire {
+    pub(crate) secret: InviteSecret,
 }
 
 /// What a file is.
