@@ -21,7 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Computer, exited, fail, program, start, startRelay, stopAll, until } from './people.mjs';
+import { Computer, exited, fail, program, sleep, start, startRelay, stopAll, until } from './people.mjs';
 
 const here = import.meta.dirname;
 const runs = join(here, '.run');
@@ -110,6 +110,8 @@ async function run() {
     step('messages both ways, delivered and read');
 
     const field = (person) => person.page.getByRole('textbox', { name: 'Сообщение' });
+    // The other side is told once in three seconds, and was with the message before.
+    await sleep(3_000);
     await field(oleg).fill('Я ещё не допи');
     await ira.page.locator('.chead').getByText('печатает…').waitFor();
     await ira.page.locator('.card').getByText('печатает…').waitFor();
@@ -315,7 +317,8 @@ async function run() {
     await until('the end of the call', async () => (await screen(ira).count()) === 0, 10_000);
     step('a call is declined, another one missed');
 
-    await Promise.all([ira, oleg].map((person) => person.button('Позвонить').click()));
+    // A click that waits until the button is free would find the call of the other on it.
+    await Promise.all([ira, oleg].map((person) => person.button('Позвонить').dispatchEvent('click')));
     for (const person of people) await screen(person).getByText('Напрямую').waitFor();
     await ira.button('Завершить').click();
     await screen(oleg).getByText('Собеседник завершил разговор').waitFor();

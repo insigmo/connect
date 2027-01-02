@@ -175,10 +175,11 @@ export class Person {
 
 /** Someone with the app for computers and a profile in `folder`. */
 export class Computer extends Person {
-  constructor(name, { folder, relay, pictures, loopback = true }) {
+  constructor(name, { folder, relay, pictures, loopback = true, app = program }) {
     super(name, pictures);
     this.relay = relay;
     this.loopback = loopback;
+    this.app = app;
     this.folder = join(folder, name);
     this.saved = join(folder, `${name}-saved`);
     mkdirSync(this.saved);
@@ -190,7 +191,7 @@ export class Computer extends Person {
 
   async start(picked = '') {
     const port = await freePort();
-    this.child = start(program, this.arguments(), {
+    this.child = start(this.app, this.arguments(), {
       stdio: ['ignore', 'inherit', 'inherit'],
       env: {
         ...process.env,

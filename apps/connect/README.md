@@ -75,6 +75,7 @@ that do are marked `#[ignore = "opens the real …"]` in `crates/windows`.
 contrast, names and sizes. `npm run screens -- <folder> iphone` takes those of one device, and the three can run side by
 side. `e2e` runs two real apps
 with new profiles against a relay on this computer, on Windows only; see the top of `e2e/two-profiles.mjs`.
+`npm run e2e:old-and-new -- <earlier connect-app.exe>` has an earlier version and this one talk, call and update.
 
 ## Releases
 
