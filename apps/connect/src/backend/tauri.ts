@@ -35,6 +35,7 @@ export const backend: Backend = {
   waiting: () => call('waiting'),
   readText: (hash) => call('read_text', { hash }),
   setPhoto: (jpeg) => call('set_photo', jpeg),
+  setAbout: (about) => call('set_about', { about }),
   stickers: () => call('stickers'),
   addSticker: (id) => call('add_sticker', { id }),
   removeSticker: (name) => call('remove_sticker', { name }),

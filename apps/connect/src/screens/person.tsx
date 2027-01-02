@@ -151,6 +151,11 @@ export function PersonPage({ contact }: { contact: string }) {
               <p class={person.online ? 'meta on' : 'meta'}>{presence(person, nowSeconds())}</p>
             </div>
           </div>
+          {person.about && (
+            <p class="said">
+              <bdi>{plain(person.about)}</bdi>
+            </p>
+          )}
           <div class="quick">
             <button type="button" disabled={person.blocked} onClick={() => void store.startCall(contact, false)}>
               <Icon name="phone" />

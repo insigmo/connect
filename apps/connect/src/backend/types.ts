@@ -32,6 +32,7 @@ export type ErrorCode =
   | 'stopped'
   | 'invalidName'
   | 'invalidPhoto'
+  | 'invalidAbout'
   | 'notSticker'
   | 'tooManyStickers'
   | 'noRelay'
@@ -189,6 +190,8 @@ export interface Person {
   last: LastMessage | null;
   /** Names their picture for `pictureUrl`, if they show one. */
   photo: string | null;
+  /** What they say about themselves, often nothing. */
+  about: string;
 }
 
 export interface ContactRequest {
@@ -394,6 +397,8 @@ export interface Settings {
   publicRelays: boolean;
   /** Names one's own picture for `pictureUrl`, if there is one. */
   photo: string | null;
+  /** What one says about oneself to the contacts. */
+  about: string;
 }
 
 export interface LastBackup {
@@ -608,6 +613,8 @@ export interface Backend {
   pictureContent(id: string): Promise<Uint8Array<ArrayBuffer>>;
   /** Shows this JPEG to the contacts as one's picture, or none if it is empty. */
   setPhoto(jpeg: Uint8Array): Promise<void>;
+  /** Shows these words to the contacts about oneself, or nothing. */
+  setAbout(about: string): Promise<void>;
   /** A stored file as plain text, if it is not too long for that. */
   readText(hash: string): Promise<string>;
   /** Sends the text at this time, if the app runs then. */

@@ -28,6 +28,9 @@ pub enum Error {
     /// A picture of the owner is not a JPEG of the allowed size.
     #[error("the picture is not acceptable")]
     InvalidPhoto,
+    /// What is said about oneself is too long, or holds control characters.
+    #[error("the words about oneself are too long")]
+    InvalidAbout,
     /// Invites need a relay and none is configured.
     #[error("invites need a relay")]
     NoRelay,

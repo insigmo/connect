@@ -317,6 +317,7 @@ mod tests {
             added_at: 0,
             last: Some(LastMessageDto::for_test(text)),
             photo: None,
+            about: String::new(),
         }
     }
 

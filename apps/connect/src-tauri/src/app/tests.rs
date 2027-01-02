@@ -536,6 +536,29 @@ async fn a_profile_picture_is_seen_by_contacts() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn words_about_oneself_are_seen_by_contacts() {
+    let (relays, _server) = relay().await;
+    let (host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, _) = introduce(&host, &guest).await;
+    let refused = host.app.set_about(&"я".repeat(201)).await;
+    assert_eq!(refused, Err(Code::InvalidAbout));
+    host.app.set_about("  Играю в го  ").await.unwrap();
+    assert_eq!(host.app.settings().await.unwrap().about, "Играю в го");
+
+    let said = async || {
+        let overview = guest.app.overview().await.unwrap();
+        let host = overview.people.into_iter().find(|one| one.id == host_id);
+        host.map(|host| host.about).unwrap_or_default()
+    };
+    until("the words", async || said().await == "Играю в го").await;
+    host.app.set_about("").await.unwrap();
+    until("nothing again", async || said().await.is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_people_see_the_same_safety_number() {
     let (relays, _server) = relay().await;
     let (host, guest) = tokio::join!(

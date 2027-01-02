@@ -72,6 +72,8 @@ pub struct Contact {
     /// Tells the picture that they show of themselves from any other, if they
     /// show one. See [`Store::contact_photo`].
     pub photo: Option<[u8; 8]>,
+    /// A few words that they show about themselves, often none.
+    pub about: String,
 }
 
 /// The first bytes of the hash of a picture, which name it. Nothing for no picture.
@@ -94,6 +96,7 @@ impl fmt::Debug for Contact {
             .field("added_at", &self.added_at)
             .field("quantum", &self.quantum)
             .field("photo", &self.photo.is_some())
+            .field("about", &self.about.len())
             .finish()
     }
 }
@@ -248,6 +251,24 @@ impl Store {
             "UPDATE contacts SET photo = ?2, photo_mark = ?3
              WHERE profile = ?1 AND photo_mark IS NOT ?3",
             params![profile.as_bytes(), photo, mark],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Keeps the words that a contact shows about themselves. Returns whether that
+    /// changed anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if they cannot be stored.
+    pub fn set_contact_about(
+        &mut self,
+        profile: &ProfileId,
+        about: &str,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE contacts SET about = ?2 WHERE profile = ?1 AND about IS NOT ?2",
+            params![profile.as_bytes(), about],
         )?;
         Ok(changed > 0)
     }
@@ -459,7 +480,7 @@ fn update_record(
 
 fn select(rest: &str) -> String {
     format!(
-        "SELECT profile, name, state, device_record, added_at, quantum, photo_mark FROM contacts {rest}"
+        "SELECT profile, name, state, device_record, added_at, quantum, photo_mark, about FROM contacts {rest}"
     )
 }
 
@@ -486,6 +507,7 @@ fn read_contact(row: &Row<'_>) -> Result<Contact, StoreError> {
         added_at: time_from_db(row.get(4)?)?,
         quantum: quantum.map(QuantumId::from_bytes),
         photo,
+        about: row.get(7)?,
     })
 }
 

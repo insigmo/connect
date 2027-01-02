@@ -7,7 +7,7 @@ import { person, place, press, settle, show, standIn } from './stand-in';
 
 describe('a profile picture', () => {
   it('stands in place of the letter, and one can be taken away', async () => {
-    const mine = { id: 'cd'.repeat(32), name: 'Ира', downloadLimit: 0, photo: 'photo-me-1' };
+    const mine = { id: 'cd'.repeat(32), name: 'Ира', downloadLimit: 0, photo: 'photo-me-1', about: '' };
     let settings = { ...mine, notices: 'full' as const, version: '1', publicRelays: true } as const;
     const others = {
       settings: async () => ({ ...settings, privacy: { readReceipts: true, typing: true }, protection: { password: false, panic: false } }),

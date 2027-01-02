@@ -272,6 +272,7 @@ describe('lists', () => {
       unread: 0,
       addedAt,
       photo: null,
+      about: '',
       last: last === null ? null : { mine: false, text: '', fileName: null, deleted: false, delivery: 'read' as const, call: null, at: last },
     });
     const people = [person('old', 1, 5), person('new', 9, null), person('active', 1, 12), person('blocked', 1, 20, true)];

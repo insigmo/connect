@@ -140,12 +140,13 @@ const person = (personId: string, name: string, more: Partial<Person> = {}): Per
   addedAt: now - 86_400 * 30,
   last: null,
   photo: null,
+  about: '',
   ...more,
 });
 
 let people: Person[] = [
   person(TIMUR, 'Тимур', { online: true, unread: 1 }),
-  person(MARINA, 'Марина', { photo: 'photo-demo', seenAt: today(18, 42), quantumSafe: true }),
+  person(MARINA, 'Марина', { photo: 'photo-demo', about: 'Играю в го и «Тетрис». По выходным в лесу.', seenAt: today(18, 42), quantumSafe: true }),
   person(GRANDPA, 'Дедушка', { online: true, unread: 3 }),
   person(LENA, 'Елена Константиновна Преображенская-Заболоцкая', { addedAt: now - 60 }),
   person(BLOCKED, 'Незнакомец', { blocked: true }),
@@ -274,6 +275,7 @@ const settings: Settings = {
   version: '0.1.0',
   publicRelays: true,
   photo: null,
+  about: '',
 };
 
 // Scenes `call-incoming`, `call-ringing`, `call-active`, `call-server`,
@@ -527,6 +529,9 @@ export const backend: Backend = {
   },
   async pictureContent() {
     return new Uint8Array();
+  },
+  async setAbout(about) {
+    settings.about = about.trim();
   },
   async setPhoto(jpeg) {
     settings.photo = jpeg.length > 0 ? 'photo-me' : null;

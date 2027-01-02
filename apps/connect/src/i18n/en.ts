@@ -60,6 +60,7 @@ const errors: Partial<Record<ErrorCode, string>> = {
   invalidName: 'This name does not work. It needs 1 to 40 characters.',
   notSticker: 'A sticker can be a PNG, JPEG, GIF or WebP picture of up to 2 MB.',
   tooManyStickers: 'There are 200 stickers already. Remove some.',
+  invalidAbout: 'Too long: 200 characters at most.',
   invalidPhoto: 'This picture could not be read. Choose another.',
   noRelay: 'No servers are set up, so invites do not work.',
   badInvite: 'This is not an invite, or the link was not copied in full.',
@@ -844,6 +845,9 @@ export const en: Texts = {
     choosePhoto: 'Choose a picture',
     removePhoto: 'Remove the picture',
     photoText: 'Only your contacts see it. Where and when it was taken are not passed on.',
+    about: 'About you',
+    aboutText: 'For example your favourite games. Up to 200 characters, seen only by your contacts.',
+    aboutSaved: 'Saved',
     sections: {
       profile: 'Name and fingerprint',
       notices: 'Notifications',

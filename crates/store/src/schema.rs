@@ -19,11 +19,12 @@ const MIGRATIONS: &[Migration] = &[
     |tx| Ok(tx.execute_batch(VERSION_6)?),
     |tx| Ok(tx.execute_batch(VERSION_7)?),
     |tx| Ok(tx.execute_batch(VERSION_8)?),
+    |tx| Ok(tx.execute_batch(VERSION_9)?),
 ];
 
 /// Version of the tables that this crate makes. It reads the pieces of an
 /// [`export`](crate::Store::export) up to this one.
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
 ///
@@ -276,6 +277,10 @@ ALTER TABLE contacts ADD COLUMN quantum BLOB;
 const VERSION_8: &str = "
 ALTER TABLE contacts ADD COLUMN photo BLOB;
 ALTER TABLE contacts ADD COLUMN photo_mark BLOB;
+";
+
+const VERSION_9: &str = "
+ALTER TABLE contacts ADD COLUMN about TEXT NOT NULL DEFAULT '';
 ";
 
 pub(crate) fn version(conn: &Connection) -> Result<i64, StoreError> {

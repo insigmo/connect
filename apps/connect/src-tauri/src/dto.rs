@@ -555,6 +555,8 @@ pub(crate) struct PersonDto {
     pub(crate) last: Option<LastMessageDto>,
     /// Names their picture for the webview, if they show one.
     pub(crate) photo: Option<String>,
+    /// What they say about themselves, often nothing.
+    pub(crate) about: String,
 }
 
 /// Names the picture of `owner`, a contact or `me`, in an address for the webview.
@@ -581,6 +583,7 @@ impl PersonDto {
         let photo = contact.photo;
         Ok(Self {
             photo: photo.map(|mark| photo_id(&contact.profile.to_string(), mark)),
+            about: contact.about.clone(),
             id: contact.profile.to_string(),
             name: contact.name,
             blocked: contact.state == ContactState::Blocked,
@@ -975,6 +978,8 @@ pub(crate) struct SettingsDto {
     pub(crate) public_relays: bool,
     /// Names the picture of the owner for the webview, if they show one.
     pub(crate) photo: Option<String>,
+    /// What the owner says about themselves.
+    pub(crate) about: String,
 }
 
 #[cfg(test)]

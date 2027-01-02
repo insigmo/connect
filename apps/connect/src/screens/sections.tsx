@@ -90,11 +90,37 @@ function Profile({ settings }: { settings: Settings }) {
         )}
         <p class="hint">{t.me.photoText}</p>
       </section>
+      <Words settings={settings} />
       <section class="box">
         <h2>{t.me.fingerprint}</h2>
         <p class="print">{fingerprint(settings.id)}</p>
       </section>
     </>
+  );
+}
+
+/** A few words that contacts see beside the name. */
+function Words({ settings }: { settings: Settings }) {
+  const store = useStore();
+  const [text, setText] = useState(settings.about);
+  const save = async (event: Event) => {
+    event.preventDefault();
+    const about = text.trim();
+    if (!(await store.attempt(store.backend.setAbout(about)))) return;
+    store.set({ settings: { ...settings, about } });
+    store.toast(t.me.aboutSaved);
+  };
+  return (
+    <form class="box" onSubmit={(event) => void save(event)}>
+      <h2>
+        <label for="about">{t.me.about}</label>
+      </h2>
+      <textarea id="about" class="field" rows={3} maxLength={200} value={text} onInput={(event) => setText(event.currentTarget.value)} />
+      <p class="hint">{t.me.aboutText}</p>
+      <button type="submit" class="big quiet" disabled={text.trim() === settings.about}>
+        {t.common.save}
+      </button>
+    </form>
   );
 }
 

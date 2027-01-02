@@ -52,6 +52,12 @@ fn body(request: &Request<'_>) -> Result<Vec<u8>, Code> {
     }
 }
 
+/// What the owner says about themselves to the contacts.
+#[tauri::command]
+pub(crate) async fn set_about(app: Shared<'_>, about: String) -> Result<(), Code> {
+    app.set_about(&about).await
+}
+
 /// The picture of the owner, as the webview has made it from a file.
 #[tauri::command]
 pub(crate) async fn set_photo(app: Shared<'_>, request: Request<'_>) -> Result<(), Code> {

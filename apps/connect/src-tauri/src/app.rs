@@ -918,6 +918,7 @@ impl App {
             version: env!("CARGO_PKG_VERSION"),
             public_relays: self.options.relays == Relays::PublicForDevelopment,
             photo: connect_store::photo_mark(&messenger.photo()).map(|mark| photo_id("me", mark)),
+            about: messenger.about(),
         })
     }
 
@@ -938,6 +939,15 @@ impl App {
             return Err(Error::Locked.into());
         }
         Ok(messenger.set_photo(jpeg).await?)
+    }
+
+    /// Shows these words to the contacts about the owner from now on.
+    pub(crate) async fn set_about(&self, about: &str) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        if messenger.is_locked() {
+            return Err(Error::Locked.into());
+        }
+        Ok(messenger.set_about(about).await?)
     }
 
     /// The picture that the owner or a contact shows of themselves.

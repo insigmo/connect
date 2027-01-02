@@ -36,7 +36,7 @@ use crate::{
     },
     peers::{Dial, Session},
     protocol::{
-        Acknowledgement, ConversationEvent, FIRST_WITH_GROUPS, Hello, MAX_FILE_REQUESTS,
+        Acknowledgement, Card, ConversationEvent, FIRST_WITH_GROUPS, Hello, MAX_FILE_REQUESTS,
         MAX_UNACKNOWLEDGED, Message, Outdated, Photo, Signal, VERSION, Violation,
     },
     transfer::{self, Answer},
@@ -382,7 +382,7 @@ async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: imp
         group_inbox,
     };
     let is_greeted_too = is_greeted.clone();
-    let is_greeted_for_photo = is_greeted.clone();
+    let is_greeted_for_profile = is_greeted.clone();
     let result = select! {
         () = session.is_outdated.notified() => Err(End::Outdated),
         result = write(&session.conn, urgent_queue, part_queue) => result,
@@ -390,7 +390,7 @@ async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: imp
         result = read_signals(context, session, is_greeted) => result,
         result = reader.run(establish) => result,
         result = send_events(context, session, &outbound) => result,
-        result = show_photo(context, &outbound, is_greeted_for_photo) => result,
+        result = show_profile(context, &outbound, is_greeted_for_profile) => result,
         result = transfer::serve(context, session, &outbound, request_queue) => result,
         result = transfer::fetch(context, session, &outbound, answer_queue) => result,
         result = talk_about_groups(context, session, &outbound, is_greeted_too, group_queues) => {
@@ -481,8 +481,9 @@ async fn talk_about_groups(
     }
 }
 
-/// Shows the contact the picture of the owner, and again whenever it changes.
-async fn show_photo(
+/// Shows the contact the picture of the owner and what they say about themselves,
+/// and either again whenever it changes.
+async fn show_profile(
     context: &Context,
     outbound: &Outbound,
     mut is_greeted: watch::Receiver<bool>,
@@ -490,13 +491,29 @@ async fn show_photo(
     // Nothing goes ahead of the greeting.
     if is_greeted.wait_for(|greeted| *greeted).await.is_ok() {
         let mut photo = context.photo.subscribe();
+        let mut about = context.about.subscribe();
+        photo.mark_changed();
+        about.mark_changed();
         loop {
-            let shown = photo.borrow_and_update().clone();
-            if let Some(jpeg) = shown {
-                outbound.reply(&Message::Photo(Photo { jpeg }))?;
-            }
-            if photo.changed().await.is_err() {
-                break;
+            select! {
+                changed = photo.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    let shown = photo.borrow_and_update().clone();
+                    if let Some(jpeg) = shown {
+                        outbound.reply(&Message::Photo(Photo { jpeg }))?;
+                    }
+                }
+                changed = about.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    let said = about.borrow_and_update().clone();
+                    if let Some(about) = said {
+                        outbound.reply(&Message::Card(Card { about }))?;
+                    }
+                }
             }
         }
     }
@@ -569,8 +586,23 @@ impl Reader<'_> {
                 }
                 Message::Group(message) => self.group_inbox.put(message)?,
                 Message::Photo(photo) => self.photo(photo.jpeg).await?,
+                Message::Card(card) => self.card(card.about).await?,
             }
         }
+    }
+
+    /// Keeps what the contact says about themselves.
+    async fn card(&self, about: String) -> Result<(), End> {
+        let contact = self.session.contact;
+        let is_new = self
+            .context
+            .db
+            .run(move |store| store.set_contact_about(&contact, &about))
+            .await??;
+        if is_new {
+            self.context.reporter.report(Event::ContactsChanged);
+        }
+        Ok(())
     }
 
     /// Keeps the picture that the contact shows of themselves.

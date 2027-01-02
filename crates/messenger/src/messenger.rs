@@ -35,12 +35,14 @@ use crate::{
     moving::{Moves, Outgoing},
     network,
     peers::Peers,
-    protocol::{FIRST_WITH_CALLS, Signal, is_photo},
+    protocol::{FIRST_WITH_CALLS, Signal, is_about, is_photo},
     worker::Worker,
 };
 
 /// The setting that holds the picture of the owner.
 const PHOTO: &str = "photo";
+/// The setting that holds what the owner says about themselves.
+const ABOUT: &str = "about";
 
 /// Everything a [`Messenger`] needs.
 #[derive(Debug)]
@@ -204,8 +206,12 @@ impl Messenger {
             reporter.report(Event::Locked);
         }
         let photo = watch::Sender::new(store.setting(PHOTO)?);
+        let about = store.setting(ABOUT)?;
+        let about =
+            watch::Sender::new(about.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()));
         let context = Arc::new(Context {
             photo,
+            about,
             profile,
             name: RwLock::new(name),
             record,
@@ -357,6 +363,30 @@ impl Messenger {
         // Those who are not connected get it now, not with the next message.
         self.context.greet(self.read(approved_contacts).await?);
         Ok(())
+    }
+
+    /// Shows these words to the contacts about the owner from now on, or nothing
+    /// if they are empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidAbout`] for more than 200 characters or control
+    /// characters, or another [`Error`] if they cannot be stored.
+    pub async fn set_about(&self, about: &str) -> Result<(), Error> {
+        let about = about.trim();
+        if !is_about(about) {
+            return Err(Error::InvalidAbout);
+        }
+        self.save_setting(ABOUT, about.as_bytes().to_vec()).await?;
+        self.context.about.send_replace(Some(about.to_owned()));
+        self.context.greet(self.read(approved_contacts).await?);
+        Ok(())
+    }
+
+    /// What the owner says about themselves, often nothing.
+    #[must_use]
+    pub fn about(&self) -> String {
+        self.context.about.borrow().clone().unwrap_or_default()
     }
 
     /// The picture of the owner, empty if they show none.

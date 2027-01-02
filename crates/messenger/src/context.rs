@@ -38,6 +38,8 @@ pub(crate) struct Context {
     /// The picture of the owner, empty once they have taken it away, and nothing
     /// if they never had one.
     pub(crate) photo: watch::Sender<Option<Vec<u8>>>,
+    /// What the owner says about themselves, like the picture.
+    pub(crate) about: watch::Sender<Option<String>>,
     pub(crate) record: DeviceRecord,
     /// The owner's word that the invite address of this device is theirs.
     pub(crate) invite_proof: InviteAddressProof,

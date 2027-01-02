@@ -85,6 +85,22 @@ const END: u16 = 0x0303;
 const SOURCES: u16 = 0x0304;
 const TYPING: u16 = 0x0500;
 const PHOTO: u16 = 0x0600;
+const CARD: u16 = 0x0601;
+
+/// The most characters that somebody says about themselves.
+pub const MAX_ABOUT_CHARS: usize = 200;
+
+/// What the sender says about themselves.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Card {
+    /// Nothing if they no longer say anything.
+    pub about: String,
+}
+
+/// Whether this may be said about oneself, or nothing.
+pub(crate) fn is_about(text: &str) -> bool {
+    text.chars().count() <= MAX_ABOUT_CHARS && !text.chars().any(|c| c.is_control() && c != '\n')
+}
 
 /// The largest picture of oneself that is sent or kept.
 const MAX_PHOTO_LEN: usize = 48 * 1024;
@@ -159,6 +175,7 @@ pub(crate) enum Message {
     FilePart(FilePart),
     FileUnavailable(FileUnavailable),
     Photo(Photo),
+    Card(Card),
     Group(GroupWire),
 }
 
@@ -279,6 +296,7 @@ impl Message {
             Self::FilePart(body) => frame(FILE_PART, body),
             Self::FileUnavailable(body) => frame(FILE_UNAVAILABLE, body),
             Self::Photo(body) => frame(PHOTO, body),
+            Self::Card(body) => frame(CARD, body),
             Self::Group(message) => message.encode(),
         }
     }
@@ -306,6 +324,14 @@ impl Message {
                 Self::FilePart(part)
             }
             FILE_UNAVAILABLE => Self::FileUnavailable(read(body)?),
+            CARD => {
+                let card: Card = read(body)?;
+                // A newer version may allow more.
+                if !is_about(&card.about) {
+                    return Ok(None);
+                }
+                Self::Card(card)
+            }
             PHOTO => {
                 let photo: Photo = read(body)?;
                 // Another kind of picture may be what a newer version sends.
