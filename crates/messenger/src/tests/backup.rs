@@ -53,13 +53,14 @@ pub(super) async fn replacement(disk: &TempDir, device: u8, relay: &RelayUrl) ->
     let (seed, generation, name) = (1, record.generation(), "Alice");
     let calls = Some(CallSupport::default());
     let parts = (seed, device, generation, name);
-    let (messenger, events) = launch(parts, calls.clone(), relay, &dir).await;
+    let (messenger, events) = launch(parts, calls.clone(), None, relay, &dir).await;
     Phone {
         seed,
         device,
         generation,
         name,
         calls,
+        beacon: None,
         relay: relay.clone(),
         dir,
         messenger,

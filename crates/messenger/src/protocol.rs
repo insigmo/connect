@@ -20,6 +20,7 @@
 //! | `0x0201` | [`FilePart`] | The answer |
 //! | `0x0202` | [`FileUnavailable`] | The other answer, without a reason |
 //! | `0x04..` | [`GroupWire`] | What concerns [groups](crate::groups) |
+//! | `0x0602` | [`Whereabouts`] | How to find the sender after a change of device |
 //!
 //! The control of calls follows the same rules, but travels as signals, see
 //! [`Connection::send_signal`], so that it does not wait behind files:
@@ -50,7 +51,11 @@ use crate::groups::wire::GroupWire;
 
 /// Number of this protocol. It grows when a new kind or field appears that the
 /// other side should know about before it is used.
-pub(crate) const VERSION: u16 = 4;
+pub(crate) const VERSION: u16 = 5;
+
+/// The first version that keeps what it takes to find a contact who has moved.
+/// An older one is not given it.
+pub(crate) const FIRST_WITH_WHEREABOUTS: u16 = 5;
 
 /// The first version that knows a pinned message. A pin is not sent to an older one.
 pub(crate) const FIRST_WITH_PINS: u16 = 4;
@@ -89,6 +94,7 @@ const SOURCES: u16 = 0x0304;
 const TYPING: u16 = 0x0500;
 const PHOTO: u16 = 0x0600;
 const CARD: u16 = 0x0601;
+const WHEREABOUTS: u16 = 0x0602;
 
 /// The most characters that somebody says about themselves.
 pub const MAX_ABOUT_CHARS: usize = 200;
@@ -172,6 +178,41 @@ pub(crate) struct FileUnavailable {
     pub hash: ContentHash,
 }
 
+/// What finds the notes that the sender writes for the recipient, see
+/// [`connect_net::BeaconPointer`].
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Whereabouts {
+    pub key: [u8; 32],
+    pub secret: [u8; 32],
+}
+
+impl Whereabouts {
+    pub(crate) fn pointer(&self) -> [u8; 64] {
+        let mut pointer = [0; 64];
+        pointer[..32].copy_from_slice(&self.key);
+        pointer[32..].copy_from_slice(&self.secret);
+        pointer
+    }
+}
+
+impl From<[u8; 64]> for Whereabouts {
+    fn from(pointer: [u8; 64]) -> Self {
+        let mut told = Self {
+            key: [0; 32],
+            secret: [0; 32],
+        };
+        told.key.copy_from_slice(&pointer[..32]);
+        told.secret.copy_from_slice(&pointer[32..]);
+        told
+    }
+}
+
+impl std::fmt::Debug for Whereabouts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Whereabouts").finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Message {
     Hello(Hello),
@@ -184,6 +225,7 @@ pub(crate) enum Message {
     Photo(Photo),
     Card(Card),
     Group(GroupWire),
+    Whereabouts(Whereabouts),
 }
 
 /// Names a call on the way. The caller picks it at random.
@@ -311,6 +353,7 @@ impl Message {
             Self::Photo(body) => frame(PHOTO, body),
             Self::Card(body) => frame(CARD, body),
             Self::Group(message) => message.encode(),
+            Self::Whereabouts(body) => frame(WHEREABOUTS, body),
         }
     }
 
@@ -342,6 +385,7 @@ impl Message {
                 Self::FilePart(part)
             }
             FILE_UNAVAILABLE => Self::FileUnavailable(read(body)?),
+            WHEREABOUTS => Self::Whereabouts(read(body)?),
             CARD => {
                 let card: Card = read(body)?;
                 // A newer version may allow more.

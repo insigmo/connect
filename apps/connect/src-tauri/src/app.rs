@@ -21,7 +21,7 @@ use std::{
 
 use connect_core::{content_store::ContentHash, identity::ProfileId, invite::Invite};
 use connect_messenger::{CallState, Draft, Error, Event, Events, Messenger, call::Call};
-use connect_net::{RelayState, Relays};
+use connect_net::{Bootstrap, RelayState, Relays};
 use connect_store::{ContactState, MessageRef, Period, Position, Store};
 use tokio::{
     sync::Notify,
@@ -264,6 +264,7 @@ impl App {
         }
         self.state().relays = config.network.relays.clone();
         config.network.local_discovery = network::looks_locally(&config.store);
+        config.beacon = network::finds_moved(&config.store).then_some(Bootstrap::Public);
         let (messenger, events) = Messenger::start(config).await?;
         let locked = messenger.is_locked();
         self.recall_last_seen(&messenger).await;

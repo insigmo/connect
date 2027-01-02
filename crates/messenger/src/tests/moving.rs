@@ -118,13 +118,14 @@ impl Empty {
         let (device, generation) = (self.device, record.generation());
         let calls = Some(CallSupport::default());
         let parts = (seed, device, generation, name);
-        let (messenger, events) = launch(parts, calls.clone(), &self.relay, &self.dir).await;
+        let (messenger, events) = launch(parts, calls.clone(), None, &self.relay, &self.dir).await;
         Phone {
             seed,
             device,
             generation,
             name,
             calls,
+            beacon: None,
             relay: self.relay,
             dir: self.dir,
             messenger,

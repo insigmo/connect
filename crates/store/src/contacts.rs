@@ -349,6 +349,41 @@ impl Store {
             .ok_or(StoreError::UnknownContact)
     }
 
+    /// Keeps what the contact gave to find their notes in the public hash table.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn set_contact_beacon(
+        &mut self,
+        profile: &ProfileId,
+        pointer: &[u8; 64],
+    ) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE contacts SET beacon = ?2 WHERE profile = ?1",
+            params![profile.as_bytes(), pointer.as_slice()],
+        )?;
+        require_contact(changed)
+    }
+
+    /// What [`set_contact_beacon`](Self::set_contact_beacon) kept, if anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn contact_beacon(&self, profile: &ProfileId) -> Result<Option<[u8; 64]>, StoreError> {
+        let stored: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT beacon FROM contacts WHERE profile = ?1",
+                [profile.as_bytes()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownContact)?;
+        Ok(stored.and_then(|bytes| bytes.try_into().ok()))
+    }
+
     /// Remembers that the owner's profile has moved on to the device in
     /// `record`, so that this one must not act for the profile any more.
     ///

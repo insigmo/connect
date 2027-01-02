@@ -21,6 +21,7 @@ use crate::{
     messenger::approved_contacts,
     moving::drive,
     session::{self, is_conflict},
+    whereabouts,
 };
 
 /// Longest sleep, in case the clock was changed or the device was suspended.
@@ -90,6 +91,7 @@ fn serve(context: &Arc<Context>, network: &Network) -> JoinSet<()> {
     tasks.spawn(accept(context.clone(), network.endpoint.clone()));
     tasks.spawn(deliver(context.clone()));
     tasks.spawn(calls::watch(context.clone()));
+    tasks.spawn(whereabouts::watch(context.clone()));
     if let Some(invites) = &network.invites {
         tasks.spawn(receive_strangers(context.clone(), invites.clone()));
         tasks.spawn(follow_invites(context.clone(), invites.clone()));

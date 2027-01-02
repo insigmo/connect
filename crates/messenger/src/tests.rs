@@ -12,6 +12,7 @@ mod groups;
 mod hostile;
 mod invites;
 mod moving;
+mod whereabouts;
 
 use std::{
     fs,
@@ -24,7 +25,9 @@ use connect_core::{
     content_store::{ContentHash, ContentStore},
     identity::{DeviceRecord, ProfileId, ProfileKey},
 };
-use connect_net::{Connection, DeviceKey, Endpoint, InviteKey, PeerAddress, RelayUrl, Relays};
+use connect_net::{
+    Bootstrap, Connection, DeviceKey, Endpoint, InviteKey, PeerAddress, RelayUrl, Relays,
+};
 use connect_store::{
     Change, ContactState, DatabaseKey, Event as ConversationChange, EventId, FileState,
     Message as StoredMessage, MessageContent, MessageId, MessageRef, PageStart, Store, StoreError,
@@ -77,6 +80,7 @@ struct Phone {
     name: &'static str,
     /// Used from the next start on.
     calls: Option<CallSupport>,
+    beacon: Option<Bootstrap>,
     relay: RelayUrl,
     dir: TempDir,
     messenger: Messenger,
@@ -100,13 +104,14 @@ impl Phone {
         drop(Store::create(&dir.path().join("db"), &database_key(), owner).unwrap());
         let parts = (seed, device, generation, name);
         let calls = Some(CallSupport::default());
-        let (messenger, events) = launch(parts, calls.clone(), relay, &dir).await;
+        let (messenger, events) = launch(parts, calls.clone(), None, relay, &dir).await;
         Self {
             seed,
             device,
             generation,
             name,
             calls,
+            beacon: None,
             relay: relay.clone(),
             dir,
             messenger,
@@ -122,7 +127,8 @@ impl Phone {
     async fn start(&mut self) {
         let parts = (self.seed, self.device, self.generation, self.name);
         let calls = self.calls.clone();
-        (self.messenger, self.events) = launch(parts, calls, &self.relay, &self.dir).await;
+        let beacon = self.beacon.clone();
+        (self.messenger, self.events) = launch(parts, calls, beacon, &self.relay, &self.dir).await;
     }
 
     async fn restart(&mut self) {
@@ -262,6 +268,7 @@ fn device_key(device: u8, relay: &RelayUrl) -> DeviceKey {
 async fn launch(
     (seed, device, generation, name): (u8, u8, u64, &str),
     calls: Option<CallSupport>,
+    beacon: Option<Bootstrap>,
     relay: &RelayUrl,
     dir: &TempDir,
 ) -> (Messenger, Events) {
@@ -273,6 +280,7 @@ async fn launch(
         device_key,
         invite_key: InviteKey::from_secret_bytes(&device_secret(device.wrapping_add(200), relay)),
         network: network(relay),
+        beacon,
         store: Store::open(&dir.path().join("db"), &database_key(), profile.public()).unwrap(),
         files: ContentStore::open(dir.path().join("files")).unwrap(),
         downloads: dir.path().join("downloads"),

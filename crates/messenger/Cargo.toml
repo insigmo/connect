@@ -25,6 +25,8 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 
 [dev-dependencies]
 connect-call = { path = "../call", features = ["synthetic"] }
+# A hash table of a few nodes on this computer. Same version as in connect-net.
+n0-mainline = "0.8.1"
 # The same version as iroh itself. Only for a relay on this computer.
 iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"] }
 tempfile = "3.27.0"

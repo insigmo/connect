@@ -14,6 +14,14 @@ use crate::{
 const OWN_RELAYS: &str = "own-relays";
 /// The setting that switches the search in the local network on.
 const LOCAL: &str = "local-discovery";
+/// The setting that lets contacts who have moved be found, and the owner by them.
+const MOVED: &str = "find-moved";
+
+/// Whether the user wants to be found again after changing devices.
+pub(super) fn finds_moved(store: &Store) -> bool {
+    // Off unless it was switched on: strangers see the IP address.
+    matches!(store.setting(MOVED), Ok(Some(value)) if value == [1])
+}
 
 /// Whether the user wants to be found in the local network.
 pub(super) fn looks_locally(store: &Store) -> bool {
@@ -37,6 +45,7 @@ impl App {
         let own = messenger.read(|store| store.setting(OWN_RELAYS)).await?;
         let contacts = messenger.read(Store::contacts).await?;
         let local = messenger.read(|store| Ok(looks_locally(store))).await?;
+        let moved = messenger.read(|store| Ok(finds_moved(store))).await?;
         let links = contacts.iter().filter_map(|contact| {
             let path = messenger.path(&contact.profile)?;
             let server = (path.kind == PathKind::Relay).then(|| path.remote().to_owned());
@@ -59,6 +68,7 @@ impl App {
             own: String::from_utf8_lossy(&own.unwrap_or_default()).into_owned(),
             links,
             local,
+            moved,
         })
     }
 
@@ -66,6 +76,12 @@ impl App {
     pub(crate) async fn set_local_discovery(&self, on: bool) -> Result<(), Code> {
         let messenger = self.messenger()?;
         Ok(messenger.save_setting(LOCAL, vec![u8::from(on)]).await?)
+    }
+
+    /// Takes effect when the messenger starts again.
+    pub(crate) async fn set_find_moved(&self, on: bool) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        Ok(messenger.save_setting(MOVED, vec![u8::from(on)]).await?)
     }
 
     /// Takes effect when the messenger starts again.

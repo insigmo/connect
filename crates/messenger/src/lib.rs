@@ -84,6 +84,7 @@ mod protocol;
 mod session;
 mod snapshot;
 mod transfer;
+mod whereabouts;
 mod worker;
 
 #[cfg(test)]

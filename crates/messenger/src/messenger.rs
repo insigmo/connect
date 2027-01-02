@@ -16,7 +16,9 @@ use connect_core::{
     invite::{Invite, InviteKind, InviteSecret},
     quantum::safety_number,
 };
-use connect_net::{DeviceKey, Endpoint, InviteEndpoint, InviteKey, PathInfo, RelayState, Relays};
+use connect_net::{
+    Bootstrap, DeviceKey, Endpoint, InviteEndpoint, InviteKey, PathInfo, RelayState, Relays,
+};
 use connect_store::{
     Attachment, ContactState, MessageContent, MessageId, MessageRef, Position, Store, StoreError,
 };
@@ -36,6 +38,7 @@ use crate::{
     network,
     peers::Peers,
     protocol::{FIRST_WITH_CALLS, Signal, is_about, is_photo},
+    whereabouts,
     worker::Worker,
 };
 
@@ -60,6 +63,10 @@ pub struct Config {
     pub invite_key: InviteKey,
     /// Relays and paths. Without relays there are no invites.
     pub network: connect_net::Config,
+    /// Whether contacts are to find this device through the public hash table
+    /// after it and theirs have both changed, and by which nodes it is entered.
+    /// Its nodes see the IP address of this device.
+    pub beacon: Option<Bootstrap>,
     /// The owner's database.
     pub store: Store,
     /// The files of the owner.
@@ -155,6 +162,7 @@ impl Messenger {
             record,
             invite_key,
             network: net,
+            beacon,
             mut store,
             mut files,
             downloads,
@@ -188,6 +196,7 @@ impl Messenger {
         };
         let has_relays = !relays.is_empty() || net.relays == Relays::PublicForDevelopment;
         let patience = net.connect_timeout;
+        let net_paths = net.paths;
         let invite_proof = InviteAddressProof::issue(&profile, invite_address);
         let network = if is_locked {
             None
@@ -212,6 +221,9 @@ impl Messenger {
         let about =
             watch::Sender::new(about.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()));
         let context = Arc::new(Context {
+            beacon: whereabouts::enter(beacon, is_locked, net_paths),
+            searched: Mutex::default(),
+            whereabouts_due: Notify::new(),
             photo,
             about,
             profile,

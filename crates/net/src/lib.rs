@@ -43,9 +43,11 @@
 //! A device without a profile has no record and cannot take part in any of this. It
 //! waits at a [`MoveEndpoint`] for the device from which the profile comes.
 //!
-//! This crate publishes nothing: the caller passes a [`PeerAddress`] around.
+//! The caller passes a [`PeerAddress`] around. The crate publishes one only
+//! through a [`Beacon`], and only when the caller asks for it.
 
 mod address;
+mod beacon;
 mod connection;
 mod endpoint;
 mod invite_endpoint;
@@ -66,6 +68,7 @@ mod move_tests;
 mod tests;
 
 pub use address::{InvalidAddress, MAX_ADDRESS_TEXT_LEN, PeerAddress};
+pub use beacon::{Beacon, BeaconKey, BeaconPointer, Bootstrap};
 pub use bytes::Bytes;
 pub use connection::{
     CloseReason, Connection, DatagramError, MAX_MESSAGE_LEN, MAX_SIGNAL_LEN, MessageError,

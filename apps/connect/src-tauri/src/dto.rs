@@ -108,6 +108,10 @@ pub(crate) enum Status {
 /// Which servers are in use and how the contacts are reached now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts for the interface"
+)]
 pub(crate) struct NetworkReportDto {
     /// The addresses of the relays in use, none with the public ones.
     pub(crate) relays: Vec<String>,
@@ -120,6 +124,8 @@ pub(crate) struct NetworkReportDto {
     pub(crate) links: Vec<LinkDto>,
     /// The user wants to be found in the local network.
     pub(crate) local: bool,
+    /// Whether contacts who have changed devices are looked for.
+    pub(crate) moved: bool,
 }
 
 /// The path to one contact who is connected.

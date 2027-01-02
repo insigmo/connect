@@ -28,6 +28,11 @@ export function NetworkSection() {
     setReport({ ...report, local });
     store.toast(t.net.saved);
   };
+  const findMoved = async (moved: boolean) => {
+    if (!(await store.attempt(store.backend.setFindMoved(moved)))) return;
+    setReport({ ...report, moved });
+    store.toast(t.net.saved);
+  };
   const name = (contact: string) => plain(people?.find((person) => person.id === contact)?.name ?? '');
   return (
     <>
@@ -70,6 +75,13 @@ export function NetworkSection() {
           <p class="hint">{t.net.localText}</p>
         </section>
       )}
+      <section class="box">
+        <label class="toggle">
+          <span>{t.net.moved}</span>
+          <input type="checkbox" checked={report.moved} onChange={(event) => void findMoved(event.currentTarget.checked)} />
+        </label>
+        <p class="hint">{t.net.movedText}</p>
+      </section>
       <form class="box" onSubmit={(event) => void save(event)}>
         <h2>
           <label for="relays">{t.net.own}</label>

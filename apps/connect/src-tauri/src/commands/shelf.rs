@@ -65,6 +65,11 @@ pub(crate) async fn network_report(app: Shared<'_>) -> Result<NetworkReportDto, 
 
 /// Whether to look for contacts in the local network, from the next start on.
 #[tauri::command]
+pub(crate) async fn set_find_moved(app: Shared<'_>, on: bool) -> Result<(), Code> {
+    app.set_find_moved(on).await
+}
+
+#[tauri::command]
 pub(crate) async fn set_local_discovery(app: Shared<'_>, on: bool) -> Result<(), Code> {
     app.set_local_discovery(on).await
 }

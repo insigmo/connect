@@ -562,6 +562,11 @@ async fn own_relays_are_used_from_the_next_start_on() {
 
     assert!(!before.local);
     host.app.set_local_discovery(true).await.unwrap();
+    // Switched off again before the restart, which would enter the public table.
+    assert!(!before.moved);
+    host.app.set_find_moved(true).await.unwrap();
+    assert!(host.app.network_report().await.unwrap().moved);
+    host.app.set_find_moved(false).await.unwrap();
 
     host.app.stop().await;
     host.start_again().await;

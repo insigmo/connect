@@ -481,6 +481,8 @@ export interface NetworkReport {
   links: { contact: string; server: string | null; delay: number }[];
   /** The user wants to be found in the local network. */
   local: boolean;
+  /** Whether contacts who have changed devices are looked for. */
+  moved: boolean;
 }
 
 /**
@@ -648,6 +650,8 @@ export interface Backend {
   setRelays(relays: string): Promise<void>;
   /** Whether to look for contacts in the local network, from the next start on. */
   setLocalDiscovery(on: boolean): Promise<void>;
+  /** Takes effect after a restart. */
+  setFindMoved(on: boolean): Promise<void>;
   /** The id of the group for saved messages, which is made if there is none. */
   savedMessages(): Promise<string>;
   /** Opens a conversation in a window of its own. Only on computers. */

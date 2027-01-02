@@ -11,7 +11,7 @@ use connect_core::{
     identity::{DeviceRecord, ProfileId, RecordDecision},
     quantum::QuantumId,
 };
-use connect_net::{Connection, MAX_INTRODUCTION_RELAYS, MessageError, PeerAddress};
+use connect_net::{BeaconKey, Connection, MAX_INTRODUCTION_RELAYS, MessageError, PeerAddress};
 use connect_store::{
     AddContactOutcome, Change, ContactState, Event as ConversationChange, EventId, FollowState,
     MessageRef, ReceiveOutcome, Store, StoreError,
@@ -36,11 +36,12 @@ use crate::{
     },
     peers::{Dial, Session},
     protocol::{
-        Acknowledgement, Card, ConversationEvent, FIRST_WITH_GROUPS, FIRST_WITH_PINS, Hello,
-        MAX_FILE_REQUESTS, MAX_UNACKNOWLEDGED, Message, Outdated, Photo, Signal, VERSION,
-        Violation,
+        Acknowledgement, Card, ConversationEvent, FIRST_WITH_GROUPS, FIRST_WITH_PINS,
+        FIRST_WITH_WHEREABOUTS, Hello, MAX_FILE_REQUESTS, MAX_UNACKNOWLEDGED, Message, Outdated,
+        Photo, Signal, VERSION, Violation, Whereabouts,
     },
     transfer::{self, Answer},
+    whereabouts,
 };
 
 /// Messages that wait to be sent. An honest peer can cause at most
@@ -391,7 +392,7 @@ async fn converse(context: &Arc<Context>, session: &Arc<Session>, establish: imp
         result = read_signals(context, session, is_greeted) => result,
         result = reader.run(establish) => result,
         result = send_events(context, session, &outbound) => result,
-        result = show_profile(context, &outbound, is_greeted_for_profile) => result,
+        result = show_profile(context, session, &outbound, is_greeted_for_profile) => result,
         result = transfer::serve(context, session, &outbound, request_queue) => result,
         result = transfer::fetch(context, session, &outbound, answer_queue) => result,
         result = talk_about_groups(context, session, &outbound, is_greeted_too, group_queues) => {
@@ -486,11 +487,19 @@ async fn talk_about_groups(
 /// and either again whenever it changes.
 async fn show_profile(
     context: &Context,
+    session: &Session,
     outbound: &Outbound,
     mut is_greeted: watch::Receiver<bool>,
 ) -> Endless {
     // Nothing goes ahead of the greeting.
     if is_greeted.wait_for(|greeted| *greeted).await.is_ok() {
+        // What the contact needs to find this device again.
+        if context.beacon.is_some() && session.version() >= FIRST_WITH_WHEREABOUTS {
+            let secret = context.profile.secret_bytes();
+            let pointer = BeaconKey::derive(&secret, &session.contact).pointer();
+            let told = Whereabouts::from(pointer.to_bytes());
+            outbound.reply(&Message::Whereabouts(told))?;
+        }
         let mut photo = context.photo.subscribe();
         let mut about = context.about.subscribe();
         photo.mark_changed();
@@ -605,6 +614,7 @@ impl Reader<'_> {
                 Message::Group(message) => self.group_inbox.put(message)?,
                 Message::Photo(photo) => self.photo(photo.jpeg).await?,
                 Message::Card(card) => self.card(card.about).await?,
+                Message::Whereabouts(told) => self.whereabouts(&told).await?,
             }
         }
     }
@@ -620,6 +630,17 @@ impl Reader<'_> {
         if is_new {
             self.context.reporter.report(Event::ContactsChanged);
         }
+        Ok(())
+    }
+
+    /// Keeps what the contact gave to find their device again.
+    async fn whereabouts(&self, told: &Whereabouts) -> Result<(), End> {
+        let contact = self.session.contact;
+        let pointer = told.pointer();
+        self.context
+            .db
+            .run(move |store| store.set_contact_beacon(&contact, &pointer))
+            .await??;
         Ok(())
     }
 
@@ -804,6 +825,10 @@ pub(crate) async fn dial(context: &Arc<Context>, contact: ProfileId, dial: Dial)
         Ok(Some(conn)) => return run(context, conn, Some(dial)).await,
         Ok(None) => {}
         Err(error) => context.report_failure(&error),
+    }
+    // They may have moved to another device, and this one too.
+    if let Some(conn) = Box::pin(whereabouts::seek(context, contact)).await {
+        return run(context, conn, Some(dial)).await;
     }
     postpone(context, contact).await;
 }

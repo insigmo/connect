@@ -1,7 +1,7 @@
 //! What all tasks of a messenger share.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -12,7 +12,7 @@ use connect_core::{
     identity::{DeviceRecord, InviteAddressProof, ProfileId, ProfileKey},
 };
 use connect_net::{
-    Endpoint, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS, PeerAddress, RelayUrl,
+    Beacon, Endpoint, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS, PeerAddress, RelayUrl,
 };
 use connect_store::{ContactState, Store};
 use tokio::sync::{Notify, Semaphore, watch};
@@ -49,6 +49,13 @@ pub(crate) struct Context {
     pub(crate) patience: Duration,
     /// Nothing if the messenger was locked from the start.
     pub(crate) network: Option<Network>,
+    /// Writes and reads the notes of where devices are, if the user has asked
+    /// for it.
+    pub(crate) beacon: Option<Beacon>,
+    /// When the note of a contact was last looked for.
+    pub(crate) searched: Mutex<HashMap<ProfileId, tokio::time::Instant>>,
+    /// Someone new may be owed a note.
+    pub(crate) whereabouts_due: Notify,
     pub(crate) db: Worker<Store>,
     pub(crate) files: Worker<ContentStore>,
     pub(crate) downloads: PathBuf,
@@ -126,6 +133,7 @@ impl Context {
     pub(crate) fn report_new_contact(&self) {
         self.reporter.report(Event::ContactsChanged);
         self.reporter.report(Event::FollowedInvitesChanged);
+        self.whereabouts_due.notify_one();
     }
 
     /// Connects to these contacts soon, whether or not something waits.

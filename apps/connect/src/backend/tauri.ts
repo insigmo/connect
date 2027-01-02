@@ -39,6 +39,7 @@ export const backend: Backend = {
   networkReport: () => call('network_report'),
   setRelays: (relays) => call('set_relays', { relays }),
   setLocalDiscovery: (on) => call('set_local_discovery', { on }),
+  setFindMoved: (on) => call('set_find_moved', { on }),
   openChatWindow: (talk, title) => call('open_chat_window', { talk, title }),
   savedMessages: () => call('saved_messages'),
   pinMessage: (contact, message) => call('pin_message', { contact, message }),

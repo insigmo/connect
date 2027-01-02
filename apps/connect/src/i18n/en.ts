@@ -829,6 +829,7 @@ export const en: Texts = {
       'The page "Network": your own servers and the path to each contact.',
       'A chat in a window of its own, and finding contacts in the local network.',
       'Saved messages, polls in groups, a pinned message and sending without sound.',
+      'You can find each other after changing devices: switch it on under Network.',
     ],
   },
 
@@ -872,6 +873,8 @@ export const en: Texts = {
     saved: 'Saved. Restart the app.',
     local: 'Look for contacts in the local network',
     localText: 'Then you are connected without the internet too, if both have this on. Others in the same network can see that the app is here and a lasting number of this device, but not your name. Used after a restart.',
+    moved: 'Find each other after changing devices',
+    movedText: 'If you both changed phones or computers, the connection comes back by itself, without a new invitation. Both need this on. The app leaves an encrypted note for every contact in the public BitTorrent network, which only that contact can read. Nodes of that network see your IP address. Used after a restart.',
   },
 
   saved: {

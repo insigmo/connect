@@ -239,6 +239,7 @@ impl Profile {
             record: self.record,
             invite_key: self.keys.invite,
             network,
+            beacon: None,
             store: self.store,
             files: self.files,
             downloads: self.downloads,
