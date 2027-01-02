@@ -2,6 +2,7 @@
 
 import { useEffect } from 'preact/hooks';
 import { conversations, keyOf, keyOfPage, pageOf } from './shelf';
+import { ACTIONS, chordOf } from './shortcuts';
 import { type Store, useStore } from './store';
 
 const isTyping = (target: EventTarget | null) =>
@@ -29,15 +30,22 @@ function press(store: Store, event: KeyboardEvent): boolean {
   const { key, altKey, shiftKey } = event;
   const isCommand = event.ctrlKey || event.metaKey;
   if (key === 'Escape') return store.closeLast();
-  if (altKey && !isCommand && (key === 'ArrowDown' || key === 'ArrowUp')) {
-    step(store, key === 'ArrowDown' ? 1 : -1);
+  // The combinations that the user can choose come first.
+  const chord = chordOf(event);
+  const action = chord && ACTIONS.find((one) => store.state.shortcuts[one] === chord);
+  if (action === 'next' || action === 'previous') {
+    step(store, action === 'next' ? 1 : -1);
     return true;
   }
-  if (!isCommand || altKey) return false;
-  if (event.code === 'KeyL' && store.state.settings?.protection.password) {
+  if (action === 'search') {
+    focusSearch(store);
+    return true;
+  }
+  if (action === 'lock' && store.state.settings?.protection.password) {
     void store.lock();
     return true;
   }
+  if (!isCommand || altKey) return false;
   if (key === 'Tab' || key === 'PageDown' || key === 'PageUp') {
     step(store, key === 'PageUp' || shiftKey ? -1 : 1);
     return true;
@@ -46,7 +54,7 @@ function press(store: Store, event: KeyboardEvent): boolean {
     store.set({ isFinding: true });
     return true;
   }
-  if (event.code === 'KeyF' || event.code === 'KeyK') {
+  if (event.code === 'KeyF') {
     focusSearch(store);
     return true;
   }

@@ -7,6 +7,7 @@ import { PasswordBoxes } from './password';
 import { fileSize, fingerprint, plain } from '../format';
 import { chooseLanguage, chosenLanguage, type Language, t } from '../i18n';
 import { shrunk } from '../photo';
+import { type Action, ACTIONS, chordOf, DEFAULTS, rebind, spell as spellChord } from '../shortcuts';
 import { type Section, useStore, useValue } from '../store';
 import { Choice, Face, PageHead } from '../ui';
 import { BackupBox } from './backup';
@@ -163,6 +164,7 @@ function PrivacySection({ settings }: { settings: Settings }) {
   const store = useStore();
   const { backend } = store;
   const { privacy } = settings;
+  const keepCopies = useValue((state) => state.keepCopies);
   const set = async (next: Privacy) => {
     if (await store.attempt(backend.setPrivacy(next))) store.set({ settings: { ...settings, privacy: next } });
   };
@@ -183,6 +185,13 @@ function PrivacySection({ settings }: { settings: Settings }) {
         {toggle('readReceipts')}
         {toggle('typing')}
         <p class="hint">{t.privacy.text}</p>
+      </section>
+      <section class="box">
+        <label class="toggle">
+          <span>{t.copies.keep}</span>
+          <input type="checkbox" checked={keepCopies} onChange={(event) => store.setKeepCopies(event.currentTarget.checked)} />
+        </label>
+        <p class="hint">{t.copies.text}</p>
       </section>
       <PasswordBoxes settings={settings} />
     </>
@@ -267,6 +276,7 @@ function Keys() {
   const spell = (key = '') => (isMac ? key.replace(/Ctrl(?! Tab)/, '⌘').replace('Alt', '⌥').replace('Shift', '⇧') : key);
   return (
     <>
+      <OwnKeys isMac={isMac} />
       {t.keys.map(({ title, keys }) => (
         <section key={title} class="box">
           <h2>{title}</h2>
@@ -283,6 +293,48 @@ function Keys() {
         </section>
       ))}
     </>
+  );
+}
+
+/** The combinations that can be changed: press the button, then the keys. */
+function OwnKeys({ isMac }: { isMac: boolean }) {
+  const store = useStore();
+  const shortcuts = useValue((state) => state.shortcuts);
+  const [waiting, setWaiting] = useState<Action | null>(null);
+  useEffect(() => {
+    if (!waiting) return;
+    // Before the app takes the keys as commands.
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') return setWaiting(null);
+      const chord = chordOf(event);
+      if (!chord) return;
+      store.setShortcuts(rebind(store.state.shortcuts, waiting, chord));
+      setWaiting(null);
+    };
+    addEventListener('keydown', onKey, true);
+    return () => removeEventListener('keydown', onKey, true);
+  }, [waiting]);
+  return (
+    <section class="box">
+      <h2>{t.shortcuts.title}</h2>
+      <dl class="keys own">
+        {ACTIONS.map((action) => (
+          <div key={action}>
+            <dt>
+              <button type="button" aria-label={t.shortcuts.change(t.shortcuts[action])} onClick={() => setWaiting(action)}>
+                <kbd>{waiting === action ? t.shortcuts.press : shortcuts[action] ? spellChord(shortcuts[action], isMac) : t.shortcuts.none}</kbd>
+              </button>
+            </dt>
+            <dd>{t.shortcuts[action]}</dd>
+          </div>
+        ))}
+      </dl>
+      <button type="button" class="link" onClick={() => store.setShortcuts(DEFAULTS)}>
+        {t.shortcuts.reset}
+      </button>
+    </section>
   );
 }
 
@@ -376,8 +428,20 @@ function Blocked() {
 }
 
 function About({ settings }: { settings: Settings }) {
-  const { backend } = useStore();
+  const store = useStore();
+  const { backend } = store;
+  // Whoever is here has seen what is new.
+  useEffect(() => store.sawNews(), []);
   return (
+    <>
+    <section class="box">
+      <h2>{t.news.title}</h2>
+      <ul class="news">
+        {t.news.items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </section>
     <section class="box">
       <h2>{t.me.servers}</h2>
       <p class="hint">{settings.publicRelays ? t.me.publicServers : t.me.ownServers}</p>
@@ -386,5 +450,6 @@ function About({ settings }: { settings: Settings }) {
         {t.me.version} {settings.version}
       </p>
     </section>
+    </>
   );
 }

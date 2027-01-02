@@ -446,11 +446,8 @@ export const en: Texts = {
     {
       title: 'Chats',
       keys: [
-        ['Alt ↓ ↑', 'next and previous chat'],
         ['Ctrl Tab', 'next chat'],
         ['Ctrl 1…9', 'chat by its place, pinned first'],
-        ['Ctrl K', 'search chats and messages'],
-        ['Ctrl L', 'lock, if a password is set'],
         ['Esc', 'close menu, search, reply, then the chat'],
       ],
     },
@@ -807,6 +804,38 @@ export const en: Texts = {
     quit: 'Quit',
     keep: 'Keep running when the window is closed',
     keepText: 'The window hides, and messages and calls still arrive. Open it again or quit through the icon beside the clock.',
+  },
+
+  /** What the app can do now that it could not before. Newest first. */
+  news: {
+    title: 'What is new',
+    card: 'The app has been updated. What is new?',
+    hide: 'Hide',
+    items: [
+      'English and a choice of the language, a colour of your own and a compact list of chats.',
+      'An icon beside the clock with a counter; the window can hide without quitting.',
+      'Your own stickers, a profile picture, playing sound and video, reading texts.',
+      'Protection of messages and calls against quantum computers, safety numbers, a password to get in.',
+      'Folders of chats, search by dates, mentions, sending later, saving a conversation.',
+    ],
+  },
+
+  shortcuts: {
+    title: 'You can change these',
+    next: 'Next chat',
+    previous: 'Previous chat',
+    search: 'Search chats and messages',
+    lock: 'Lock, if a password is set',
+    change: (action: string) => `Change the keys for: ${action}`,
+    press: 'Press the keys…',
+    none: 'not set',
+    reset: 'Back to the first ones',
+  },
+
+  copies: {
+    title: 'Copied',
+    keep: 'Remember what is copied in the app',
+    text: 'It appears in the emoji panel, to paste it again. Kept in memory only, and gone when the app closes or locks.',
   },
 
   me: {

@@ -23,6 +23,21 @@ export function lastText(last: LastMessage | null): string {
   return (last.mine ? t.people.you : '') + plain(text);
 }
 
+/** Says once after an update that there is something to read. */
+function News() {
+  const store = useStore();
+  const hasNews = useValue((state) => state.hasNews);
+  if (!hasNews) return null;
+  return (
+    <div class="news-card">
+      <button type="button" class="link" onClick={() => store.open({ kind: 'settings', section: 'about' })}>
+        {t.news.card}
+      </button>
+      <IconButton icon="close" label={t.news.hide} onClick={() => store.sawNews()} />
+    </div>
+  );
+}
+
 export function PeoplePage() {
   const store = useStore();
   const overview = useValue((state) => state.overview);
@@ -86,6 +101,7 @@ export function PeoplePage() {
         <Results chats={cards(found)} query={query} />
       ) : (
         <>
+          <News />
           <FolderRow view={view} onView={setView} />
           {view !== 'all' && inView(chats, view, folders).length === 0 && (
             <p class="hint views-empty">{view === 'online' ? t.folders.nobody : t.folders.empty}</p>

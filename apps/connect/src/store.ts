@@ -28,6 +28,8 @@ import type {
 import { errorText, t } from './i18n';
 import { unstyled } from './links';
 import { plain } from './format';
+import { NEWS } from './news';
+import { saveShortcuts, savedShortcuts, type Shortcuts } from './shortcuts';
 import { emptyShelf, keyOfPage, toggle, withEmoji, without, withFolder } from './shelf';
 import { groupKey } from './talk';
 import { Player, type Playing, voiceName } from './voice';
@@ -112,6 +114,12 @@ export interface State {
   /** A colour of one's own in place of that of the look. */
   accent: string | null;
   denseList: boolean;
+  shortcuts: Shortcuts;
+  /** The app is newer than what the user has been told about. */
+  hasNews: boolean;
+  keepCopies: boolean;
+  /** What was copied while the app runs, the latest first. Never written down. */
+  copied: string[];
   /** Closing the window leaves the app running, with its icon beside the clock. */
   closeToTray: boolean;
   calls: Calls;
@@ -148,6 +156,9 @@ const LOOK_KEY = 'look';
 const ACCENT_KEY = 'accent';
 const DENSE_KEY = 'denseList';
 const TRAY_KEY = 'closeToTray';
+const NEWS_KEY = 'seenNews';
+const COPIES_KEY = 'keepCopies';
+const MAX_COPIED = 20;
 
 function savedAccent(): string | null {
   const saved = localStorage.getItem(ACCENT_KEY);
@@ -189,6 +200,10 @@ export class Store {
     accent: savedAccent(),
     denseList: localStorage.getItem(DENSE_KEY) === '1',
     closeToTray: localStorage.getItem(TRAY_KEY) === '1',
+    shortcuts: savedShortcuts(),
+    hasNews: false,
+    keepCopies: localStorage.getItem(COPIES_KEY) === '1',
+    copied: [],
     calls: 'unavailable',
     call: null,
     isCallHidden: false,
@@ -263,6 +278,8 @@ export class Store {
     for (const type of ['blur', 'pagehide']) addEventListener(type, () => this.saveShelf());
     document.addEventListener('visibilitychange', () => this.saveShelf());
     history.replaceState(0, '');
+    // Also what is copied by selecting it, not only with the buttons of the app.
+    document.addEventListener('copy', () => this.remember(String(getSelection() ?? '')));
     await this.backend.listen((event) => this.handle(event));
     await this.setStatus(await this.backend.status());
   }
@@ -279,7 +296,8 @@ export class Store {
       ]);
       await this.#readShelf();
       await this.refresh();
-      this.set({ settings, network, calls, move, canRecord, arrival: null });
+      const hasNews = Number(localStorage.getItem(NEWS_KEY)) < NEWS;
+      this.set({ settings, network, calls, move, canRecord, hasNews, arrival: null });
       if (call) this.#showCall(call);
       if (status.locked) this.notify('locked', t.notice.locked);
     } else if (status.phase === 'password') {
@@ -287,6 +305,8 @@ export class Store {
     } else if (status.phase === 'new') {
       // Also after the profile was erased.
       this.#forget();
+      // Whoever begins now has nothing to be told about.
+      this.sawNews();
       this.set({ arrival: await this.backend.arrival() });
     }
     this.set({ status });
@@ -297,6 +317,7 @@ export class Store {
   }
 
   #forget() {
+    this.set({ copied: [] });
     this.closePages();
     clearTimeout(this.#shelfTimer);
     this.#shelfTimer = undefined;
@@ -791,6 +812,7 @@ export class Store {
   async copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
+      this.remember(text);
       this.toast(t.common.copied);
     } catch {
       this.toast(t.common.copyFailed);
@@ -822,6 +844,29 @@ export class Store {
     else localStorage.removeItem(DENSE_KEY);
     this.set({ denseList });
     this.applyTheme();
+  }
+
+  setShortcuts(shortcuts: Shortcuts) {
+    saveShortcuts(shortcuts);
+    this.set({ shortcuts });
+  }
+
+  sawNews() {
+    localStorage.setItem(NEWS_KEY, String(NEWS));
+    if (this.state.hasNews) this.set({ hasNews: false });
+  }
+
+  setKeepCopies(keepCopies: boolean) {
+    if (keepCopies) localStorage.setItem(COPIES_KEY, '1');
+    else localStorage.removeItem(COPIES_KEY);
+    this.set({ keepCopies, copied: [] });
+  }
+
+  /** Keeps what was copied, if the user wants that. */
+  remember(text: string) {
+    const { keepCopies, copied } = this.state;
+    if (!keepCopies || !text.trim()) return;
+    this.set({ copied: [text, ...copied.filter((one) => one !== text)].slice(0, MAX_COPIED) });
   }
 
   setCloseToTray(closeToTray: boolean) {

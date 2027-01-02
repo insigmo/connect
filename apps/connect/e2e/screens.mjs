@@ -310,6 +310,11 @@ const screens = [
     await page.getByRole('button', { name: 'Зелёный' }).click();
     await page.reload();
   }],
+  ['own-news', 'people', async (page) => {
+    await page.evaluate(() => localStorage.setItem('seenNews', '0'));
+    await page.reload();
+    await page.locator('.news-card').waitFor();
+  }],
   // Longer words than the Russian ones must fit too. The names start with `en-`.
   ['en-start-empty', 'new'],
   ['en-people', 'people'],
@@ -360,6 +365,8 @@ const contextOf = (device, { look, colorScheme }, name) => {
   const open = async () => {
     const context = await browser.newContext({ ...devices[device], colorScheme, reducedMotion: 'reduce', locale: 'ru' });
     await context.addInitScript((value) => localStorage.setItem('look', value), look);
+    // The card about an update would cover every list; one scene shows it.
+    await context.addInitScript(() => localStorage.getItem('seenNews') ?? localStorage.setItem('seenNews', '999'));
     if (english) await context.addInitScript(() => localStorage.setItem('language', 'en'));
     return context;
   };

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { EMOJI, type EmojiGroup } from '../emoji';
+import { plain } from '../format';
 import { t } from '../i18n';
 import { isPicture } from './file';
 import { useCloser } from '../menu';
-import { useStore } from '../store';
+import { useStore, useValue } from '../store';
 
 interface EmojiPanelProps {
   stickersOnly: boolean;
@@ -66,6 +67,22 @@ function Stickers({ onSticker }: { onSticker: (name: string) => void }) {
   );
 }
 
+/** What was copied while the app runs, if the user has it remembered. */
+function Copied({ onChoose }: { onChoose: (text: string) => void }) {
+  const copied = useValue((state) => state.copied);
+  if (copied.length === 0) return null;
+  return (
+    <section class="copied">
+      <h3>{t.copies.title}</h3>
+      {copied.map((text) => (
+        <button key={text} type="button" onClick={() => onChoose(text)}>
+          {plain(text)}
+        </button>
+      ))}
+    </section>
+  );
+}
+
 /** Stays open, because several often follow each other. */
 export function EmojiPanel({ stickersOnly, onChoose, onSticker, onClose }: EmojiPanelProps) {
   const store = useStore();
@@ -104,6 +121,7 @@ export function EmojiPanel({ stickersOnly, onChoose, onSticker, onClose }: Emoji
   return (
     <div class={stickersOnly ? 'emoji only' : 'emoji'} ref={element} role="group" aria-label={stickersOnly ? t.stickers.title : t.emoji.title}>
       <Stickers onSticker={onSticker} />
+      <Copied onChoose={onChoose} />
       {!stickersOnly && recent.length > 0 && section(t.emoji.recent, recent)}
       {!stickersOnly && (Object.keys(EMOJI) as EmojiGroup[]).map((group) => section(t.emoji.groups[group], EMOJI[group]))}
     </div>
