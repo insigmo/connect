@@ -67,6 +67,8 @@ const errors: Partial<Record<ErrorCode, string>> = {
   badInvite: 'This is not an invite, or the link was not copied in full.',
   inviteTooNew: 'The invite was made by another version of the app. Update the app on both sides.',
   ownInvite: 'This is your own invite.',
+  fileCodeDead: 'This code has been used, withdrawn or is too old. Ask for a new one.',
+  fileNotFetched: 'The file did not arrive. Ask the sender to keep the screen with the code open, and try again.',
   unknownRequest: 'This request is no longer there.',
   unknownContact: 'This person is no longer in your list.',
   notApproved: 'You cannot write to this person now.',
@@ -786,6 +788,28 @@ export const en: Texts = {
     known: (name: string) => `This person is in your list already: ${name}.`,
     openChat: 'Open the conversation',
     asked: 'The request is on its way. Once you are approved, the person appears in the list.',
+    connecting: 'Connecting…',
+    fileTitle: 'You are being given a file',
+    fileText:
+      'Whoever gave you the code is handing you this file. You do not become contacts. Open files only from people you trust.',
+    take: 'Take it',
+    taking: 'Taking the file…',
+    taken: 'The file is in Saved messages.',
+  },
+
+  give: {
+    entry: 'Send a file without a contact',
+    title: 'File by code',
+    text: 'Choose a file and show the code to whoever needs it. You do not become contacts. It goes through a server, so neither of you learns the other’s IP address.',
+    choose: 'Choose a file',
+    qrLabel: 'QR code of the file',
+    scan: 'The other person picks “I have an invite” and scans the code or pastes the link.',
+    once: 'The code works once, and only while this screen is open.',
+    waiting: 'Waiting for the other person…',
+    sending: 'The other person is connected…',
+    delivered: 'The file has arrived.',
+    gone: 'The code no longer works.',
+    again: 'Send another file',
   },
 
   safety: {
@@ -892,6 +916,7 @@ export const en: Texts = {
       'Channels within a group: they are set in the rules of the group.',
       'A call shows lost packets, and on a computer it can be a small window on top.',
       'A call can be recorded: the other side sees it, and the file goes to Saved messages.',
+      'A file can be handed over by a QR code or a link, without adding the person as a contact.',
     ],
   },
 

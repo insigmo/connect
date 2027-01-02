@@ -9,6 +9,7 @@ mod connections;
 mod delivery;
 mod files;
 mod groups;
+mod handover;
 mod hostile;
 mod invites;
 mod moving;

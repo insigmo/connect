@@ -50,12 +50,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- An invite. The app asks before it does anything with it. -->
+            <!-- An invite, or the code of a file. The app asks before it does anything
+                 with either. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="connect" android:host="invite" />
+                <data android:scheme="connect" android:host="file" />
             </intent-filter>
         </activity>
         <!-- The call screen. Other apps cannot open it. -->

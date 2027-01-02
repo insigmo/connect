@@ -18,6 +18,7 @@ use crate::{
     Event, calls,
     context::{Context, Network, now},
     groups::link,
+    handover,
     messenger::approved_contacts,
     moving::drive,
     session::{self, is_conflict},
@@ -226,6 +227,7 @@ async fn meet_stranger(context: &Arc<Context>, incoming: IncomingRequest) {
     match incoming.meet().await {
         Ok(Stranger::Request(request)) => receive_stranger(context, request).await,
         Ok(Stranger::Member(member)) => link::receive(context, member).await,
+        Ok(Stranger::File(ask)) => handover::give(context, ask).await,
         Err(_) => {}
     }
 }

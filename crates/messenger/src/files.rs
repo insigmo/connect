@@ -55,7 +55,7 @@ pub(crate) fn new_message_owner_id() -> Result<OwnerId, StoreError> {
 }
 
 /// Up to 24 bytes as text.
-fn short_hex(bytes: &[u8]) -> String {
+pub(crate) fn short_hex(bytes: &[u8]) -> String {
     let mut text = String::new();
     for byte in bytes.iter().take(24) {
         let _ = write!(text, "{byte:02x}");

@@ -40,6 +40,8 @@ export type ErrorCode =
   | 'badInvite'
   | 'inviteTooNew'
   | 'ownInvite'
+  | 'fileCodeDead'
+  | 'fileNotFetched'
   | 'unknownRequest'
   | 'unknownContact'
   | 'notApproved'
@@ -404,6 +406,20 @@ export interface Draft {
   /** Only in a group: the channel it is written in. */
   channel?: string | null;
 }
+
+/** The code of an offered file. It holds a secret, which is there to be shown. */
+export interface FileCode {
+  link: string;
+  expiresAt: number | null;
+}
+
+/** What the file of somebody's code is. */
+export interface IncomingFile {
+  name: string;
+  size: number;
+}
+
+export type OfferState = 'waiting' | 'sending' | 'delivered' | 'gone';
 
 /** A copy of a file that the user has saved. */
 export interface Saved {
@@ -788,6 +804,17 @@ export interface Backend {
   followInvite(text: string, name: string | null): Promise<void>;
   /** The invite with which the app was opened, once. */
   takeOpenedInvite(): Promise<string | null>;
+
+  /** Offers a picked file to whoever is shown the code, until it is withdrawn. */
+  offerFile(token: string): Promise<FileCode>;
+  offerState(link: string): Promise<OfferState>;
+  /** Takes the code back and forgets the picked file. */
+  withdrawFile(link: string, token: string): Promise<void>;
+  /** Asks whoever shows a code what their file is. Nothing of it comes yet. */
+  askForFile(link: string): Promise<IncomingFile>;
+  /** Takes the file that was asked about into the saved messages: their group. */
+  takeFile(): Promise<string>;
+  leaveFile(): Promise<void>;
 
   calls(): Promise<Calls>;
   /** The call that is going on. */

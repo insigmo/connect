@@ -18,8 +18,8 @@ use connect_store::{ContactState, Store};
 use tokio::sync::{Notify, Semaphore, watch};
 
 use crate::{
-    Error, Event, calls::Calls, events::Reporter, groups::Groups, moving::Moves, peers::Peers,
-    worker::Worker,
+    Error, Event, calls::Calls, events::Reporter, groups::Groups, handover::Offers, moving::Moves,
+    peers::Peers, worker::Worker,
 };
 
 /// Connection attempts at the same time.
@@ -62,6 +62,8 @@ pub(crate) struct Context {
     pub(crate) reporter: Arc<Reporter>,
     pub(crate) peers: Arc<Peers>,
     pub(crate) calls: Calls,
+    /// Files that wait for whoever shows their code.
+    pub(crate) offers: Offers,
     pub(crate) groups: Groups,
     pub(crate) dials: Semaphore,
     /// Someone may have become due in the delivery queue.

@@ -3,6 +3,7 @@
 
 mod backup;
 mod groups;
+mod handover;
 mod moving;
 mod password;
 mod shelf;

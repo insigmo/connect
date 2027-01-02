@@ -24,9 +24,10 @@ use iroh::{
 use tokio::time::timeout;
 
 use crate::{
-    ALPN, Answer, BindError, Config, ConnectError, ContactError, DeviceKey, Endpoint, INVITE_ALPN,
-    IncomingRequest, Introduction, InviteEndpoint, InviteKey, MAX_INTRODUCTION_RELAYS,
-    MessageError, PeerAddress, ReceivedRequest, RelayUrl, Relays, Stranger,
+    ALPN, Answer, BindError, CloseReason, Config, ConnectError, ContactError, DeviceKey, Endpoint,
+    FILE_PIECE, FileHeader, INVITE_ALPN, IncomingRequest, Introduction, InviteEndpoint, InviteKey,
+    MAX_INTRODUCTION_RELAYS, MessageError, PeerAddress, ReceivedRequest, RelayUrl, Relays,
+    Stranger,
     connection::{read_part, write_frame, write_part},
     key,
     tests::classical_only,
@@ -48,6 +49,7 @@ async fn read(incoming: IncomingRequest) -> Result<ReceivedRequest, ContactError
     match incoming.meet().await? {
         Stranger::Request(request) => Ok(request),
         Stranger::Member(_) => panic!("nobody here is in a group"),
+        Stranger::File(_) => panic!("nobody here asks for a file"),
     }
 }
 
@@ -848,4 +850,70 @@ async fn a_stranger_without_post_quantum_keys_is_not_heard() {
         Err(ContactError::Connection(ConnectError::NotPostQuantum))
     );
     assert!(refused, "{:?}", answer.map(drop));
+}
+
+/// A file goes to whoever shows the code, without a request and without a contact.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_goes_to_whoever_shows_its_code() {
+    let (_, relay, _server) = run_relay_server().await.unwrap();
+    let (giver, taker) = tokio::join!(
+        Person::new("Ира", std::slice::from_ref(&relay)),
+        Person::new("Олег", std::slice::from_ref(&relay))
+    );
+    let (address, hint) = (giver.endpoint.address(), giver.endpoint.relay_hint());
+    let code = Invite::one_time(&giver.profile, address, hint, NOW).unwrap();
+    let code = Invite::parse(&code.to_text()).unwrap();
+    // Several pieces, and not all of the same length.
+    let content: Vec<u8> = (0..3 * FILE_PIECE + 1_000)
+        .map(|i| u8::try_from(i % 251).unwrap())
+        .collect();
+    let header = FileHeader {
+        name: "photo.jpg".into(),
+        size: content.len() as u64,
+        hash: *blake3::hash(&content).as_bytes(),
+    };
+
+    let secret = code.secret().clone();
+    let (sent, announced) = (content.clone(), header.clone());
+    let endpoint = giver.endpoint.clone();
+    let serving = tokio::spawn(async move {
+        // The first one is refused, the second gets the file.
+        for refuses in [true, false] {
+            let incoming = endpoint.receive().await.unwrap();
+            let Stranger::File(mut ask) = incoming.meet().await.unwrap() else {
+                panic!("a file was asked for");
+            };
+            assert_eq!(*ask.secret(), secret);
+            if refuses {
+                ask.refuse();
+                continue;
+            }
+            ask.begin(&announced).await.unwrap();
+            for piece in sent.chunks(FILE_PIECE) {
+                ask.piece(piece).await.unwrap();
+            }
+            ask.finish().await.unwrap();
+        }
+    });
+
+    let refused = taker.endpoint.fetch_file(&code).await.unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            ContactError::Connection(ConnectError::Closed(CloseReason::Refused))
+        ),
+        "{refused:?}"
+    );
+    let mut download = taker.endpoint.fetch_file(&code).await.unwrap();
+    assert_eq!(*download.header(), header);
+    let mut arrived = Vec::new();
+    while let Some(piece) = download.piece().await.unwrap() {
+        arrived.extend(piece);
+    }
+    assert_eq!(arrived, content);
+    download.received().await;
+    timeout(SOON, serving).await.unwrap().unwrap();
+    // One's own code leads nowhere.
+    let own = giver.endpoint.fetch_file(&code).await.unwrap_err();
+    assert!(matches!(own, ContactError::OwnInvite), "{own:?}");
 }

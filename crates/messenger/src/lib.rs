@@ -76,6 +76,7 @@ mod error;
 mod events;
 mod files;
 mod groups;
+mod handover;
 mod messenger;
 mod moving;
 mod network;
@@ -99,6 +100,7 @@ pub use connect_call as call;
 pub use error::Error;
 pub use events::{Event, Events};
 pub use groups::commands::{GroupDraft, GroupGap};
+pub use handover::{IncomingFile, OfferState};
 pub use messenger::{Config, Draft, Messenger, OutgoingFile};
 pub use moving::{
     Arrival, ArrivalConfig, ArrivalPhase, ArrivalState, Arrived, Confirmation, InvalidMoveCode,

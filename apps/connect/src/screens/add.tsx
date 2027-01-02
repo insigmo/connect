@@ -1,17 +1,25 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ReadInvite } from '../backend/types';
-import { fingerprint, plain } from '../format';
+import type { IncomingFile, ReadInvite } from '../backend/types';
+import { fileSize, fingerprint, plain } from '../format';
 import { errorText, t } from '../i18n';
 import { canScan, isRefusal, scan } from '../scan';
 import { useStore } from '../store';
 import { Face, Icon, PageHead } from '../ui';
 import { NAME_LENGTH } from './start';
 
-/** Opens an invite. Nothing goes to its author before the user agrees. */
+/** What the code of a file starts with. */
+const FILE_LINK = 'connect://file/';
+
+/**
+ * Opens an invite, or the code of a file. Nothing goes to the author of an invite
+ * before the user agrees, and no file comes before that either.
+ */
 export function AddPage({ link }: { link: string }) {
   const store = useStore();
   const [text, setText] = useState(link);
   const [invite, setInvite] = useState<ReadInvite | null>(null);
+  const [file, setFile] = useState<IncomingFile | null>(null);
+  const [isAsking, setAsking] = useState(false);
   const [error, setError] = useState('');
   const [isScanning, setScanning] = useState(false);
 
@@ -20,12 +28,19 @@ export function AddPage({ link }: { link: string }) {
     try {
       // People copy links with spaces and line breaks around them.
       const trimmed = candidate.trim();
-      const found = await store.backend.readInvite(trimmed);
-      setText(trimmed);
-      setInvite(found);
+      if (trimmed.startsWith(FILE_LINK)) {
+        setText(trimmed);
+        setAsking(true);
+        setFile(await store.backend.askForFile(trimmed));
+      } else {
+        const found = await store.backend.readInvite(trimmed);
+        setText(trimmed);
+        setInvite(found);
+      }
     } catch (failure) {
       setError(errorText(failure));
     }
+    setAsking(false);
   };
   useEffect(() => {
     if (link) void read(link);
@@ -33,10 +48,12 @@ export function AddPage({ link }: { link: string }) {
 
   return (
     <>
-      <PageHead title={t.add.title} />
+      <PageHead title={file ? t.add.fileTitle : t.add.title} />
       <div class="scroll">
         <div class="pad">
-          {invite ? (
+          {file ? (
+            <Take file={file} onFailed={() => setFile(null)} />
+          ) : invite ? (
             <Agree invite={invite} text={text} />
           ) : (
             <form
@@ -63,9 +80,10 @@ export function AddPage({ link }: { link: string }) {
               <p id="invite-error" class="error" role="alert">
                 {error}
               </p>
-              <button type="submit" class="big go" disabled={!text.trim()}>
+              <button type="submit" class="big go" disabled={!text.trim() || isAsking}>
                 {t.add.next}
               </button>
+              {isAsking && <p role="status">{t.add.connecting}</p>}
               {canScan() && !isScanning && (
                 <button type="button" class="big quiet" onClick={() => setScanning(true)}>
                   <Icon name="camera" />
@@ -91,6 +109,44 @@ export function AddPage({ link }: { link: string }) {
         </div>
       </div>
     </>
+  );
+}
+
+function Take({ file, onFailed }: { file: IncomingFile; onFailed: () => void }) {
+  const store = useStore();
+  const [isBusy, setBusy] = useState(false);
+  // Leaving the screen leaves the file where it is.
+  useEffect(() => () => void store.backend.leaveFile().catch(() => {}), []);
+  const take = async (event: Event) => {
+    event.preventDefault();
+    setBusy(true);
+    const isTaken = await store.attempt(
+      store.backend.takeFile().then(async (group) => {
+        // The list must know the saved messages before their page opens.
+        await store.refresh();
+        store.open({ kind: 'group', group });
+        store.toast(t.add.taken);
+      }),
+    );
+    // Whoever gave it has to be asked again.
+    if (!isTaken) onFailed();
+  };
+  return (
+    <form class="stack" onSubmit={take}>
+      <p>
+        <strong dir="auto">{plain(file.name)}</strong> · {fileSize(file.size)}
+      </p>
+      <p>{t.add.fileText}</p>
+      {isBusy && <p role="status">{t.add.taking}</p>}
+      <div class="two">
+        <button type="button" class="big quiet" onClick={() => store.back()}>
+          {t.common.cancel}
+        </button>
+        <button type="submit" class="big go" disabled={isBusy}>
+          {t.add.take}
+        </button>
+      </div>
+    </form>
   );
 }
 

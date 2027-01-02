@@ -370,6 +370,21 @@ async function run() {
     await ira.page.locator('.pinned-bar').getByText('Заметка себе').waitFor();
     step('a note is saved for oneself and pinned in its group');
 
+    await ira.button('Новый чат').click();
+    await ira.button('Передать файл без контакта').click();
+    await ira.button('Выбрать файл').click();
+    const offered = await ira.page.locator('.url').innerText();
+    await ira.picture('give');
+    await oleg.button('Новый чат').click();
+    await oleg.button('У меня есть приглашение').click();
+    await oleg.page.getByRole('textbox').fill(offered);
+    await oleg.button('Дальше').click();
+    await oleg.button('Получить').click();
+    await oleg.page.getByText('Файл сохранён в «Избранном».').waitFor();
+    await ira.page.getByText('Файл получен.').waitFor();
+    await oleg.button('Сохранить файл Смета.txt').last().waitFor();
+    step('a file is handed over by its code and lands in the saved messages');
+
     await ira.page.getByRole('navigation').getByRole('button', { name: 'Звонки', exact: true }).click();
     await until('all calls in the list', async () => (await ira.page.locator('.calls li').count()) === 4);
     await ira.picture('calls');

@@ -25,6 +25,7 @@ export function NewChatPage() {
   const ways: { icon: IconName; label: string; run: () => void }[] = [
     { icon: 'qr', label: t.people.add, run: () => store.push({ kind: 'share' }) },
     { icon: 'link', label: t.people.haveInvite, run: () => store.push({ kind: 'add', link: '' }) },
+    { icon: 'file', label: t.give.entry, run: () => store.push({ kind: 'give' }) },
     { icon: 'people', label: t.group.create, run: () => store.push({ kind: 'newGroup' }) },
     { icon: 'bookmark', label: t.saved.title, run: () => void openSaved() },
   ];

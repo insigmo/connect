@@ -5,6 +5,7 @@
 
 pub(crate) mod backup;
 pub(crate) mod groups;
+pub(crate) mod handover;
 pub(crate) mod moving;
 pub(crate) mod notice;
 pub(crate) mod shelf;
@@ -116,6 +117,12 @@ macro_rules! handler {
             crate::commands::read_invite,
             crate::commands::follow_invite,
             crate::commands::take_opened_invite,
+            crate::commands::handover::offer_file,
+            crate::commands::handover::offer_state,
+            crate::commands::handover::withdraw_file,
+            crate::commands::handover::ask_for_file,
+            crate::commands::handover::take_file,
+            crate::commands::handover::leave_file,
             crate::commands::settings,
             crate::commands::set_name,
             crate::commands::set_download_limit,

@@ -4,6 +4,7 @@
 pub(crate) mod backup;
 pub(crate) mod export;
 pub(crate) mod groups;
+mod handover;
 pub(crate) mod moving;
 mod network;
 pub(crate) mod notice;
@@ -20,7 +21,9 @@ use std::{
 };
 
 use connect_core::{content_store::ContentHash, identity::ProfileId, invite::Invite};
-use connect_messenger::{CallState, Draft, Error, Event, Events, Messenger, call::Call};
+use connect_messenger::{
+    CallState, Draft, Error, Event, Events, IncomingFile, Messenger, call::Call,
+};
 use connect_net::{Bootstrap, RelayState, Relays};
 use connect_store::{ContactState, MessageRef, Period, Position, Store};
 use tokio::{
@@ -106,6 +109,8 @@ pub(crate) struct App {
     recording: Mutex<Option<Recording>>,
     report: Report,
     paths: Paths,
+    /// The file of somebody's code that is being looked at.
+    incoming: Mutex<Option<IncomingFile>>,
     state: Mutex<State>,
     /// Held while a profile is opened, created or closed.
     changing: tokio::sync::Mutex<()>,
@@ -157,6 +162,7 @@ impl App {
             recording: Mutex::default(),
             report: Box::new(report),
             paths: Paths::default(),
+            incoming: Mutex::default(),
             state: Mutex::new(state),
             changing: tokio::sync::Mutex::new(()),
             scheduling: tokio::sync::Mutex::new(()),

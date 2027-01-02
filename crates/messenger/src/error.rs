@@ -74,6 +74,9 @@ pub enum Error {
     /// affected, so the rest can be restored without it.
     #[error("a file in the backup is missing or damaged")]
     BackupFileDamaged,
+    /// The file of a code could not be had.
+    #[error(transparent)]
+    FileCode(#[from] connect_net::ContactError),
     /// Access to a file outside of the content store failed.
     #[error("file access failed: {0}")]
     Io(#[from] std::io::Error),

@@ -893,6 +893,12 @@ export const backend: Backend = {
     emit({ type: 'followed' });
   },
   takeOpenedInvite: async () => null,
+  offerFile: async () => ({ link: 'connect://file/' + 'Q2Zk'.repeat(40), expiresAt: now + 86_400 }),
+  offerState: async () => 'waiting',
+  withdrawFile: async () => {},
+  askForFile: async () => ({ name: 'Смета.xlsx', size: 1_234_567 }),
+  takeFile: () => backend.savedMessages(),
+  leaveFile: async () => {},
 
   calls: async () => calls,
   call: async () => call,

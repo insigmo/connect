@@ -254,6 +254,18 @@ const screens = [
     await open('Дальше')(page);
     await page.getByRole('heading', { name: 'Попроситься в контакты?' }).waitFor();
   }],
+  ['give', 'people', newChat('Передать файл без контакта')],
+  ['give-code', 'people', async (page) => {
+    await newChat('Передать файл без контакта')(page);
+    await open('Выбрать файл')(page);
+    await page.getByText('Ждём получателя…').waitFor();
+  }],
+  ['take', 'people', async (page) => {
+    await newChat('У меня есть приглашение')(page);
+    await page.getByRole('textbox').fill('connect://file/Ag');
+    await open('Дальше')(page);
+    await page.getByRole('button', { name: 'Получить', exact: true }).waitFor();
+  }],
   ['calls', 'people', tab('Звонки')],
   ['calls-unavailable', 'no-calls', tab('Звонки')],
   ['calls-empty', 'empty', tab('Звонки')],

@@ -20,8 +20,8 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use crate::{
-    BindError, CloseReason, ConnectError, INVITE_ALPN, InviteKey, MEMBER_ALPN, MessageError,
-    PeerAddress, ReceivedLink, Relays,
+    BindError, CloseReason, ConnectError, FILE_ALPN, FileAsk, INVITE_ALPN, InviteKey, MEMBER_ALPN,
+    MessageError, PeerAddress, ReceivedLink, Relays,
     connection::{
         CLOSE_DONE, CLOSE_REFUSED, RECEIVE_WINDOW, read_frame, read_part, write_frame, write_part,
     },
@@ -268,7 +268,11 @@ impl InviteEndpoint {
         }
         let builder = iroh::Endpoint::builder(presets::Minimal)
             .secret_key(key.into_inner())
-            .alpns(vec![INVITE_ALPN.to_vec(), MEMBER_ALPN.to_vec()])
+            .alpns(vec![
+                INVITE_ALPN.to_vec(),
+                MEMBER_ALPN.to_vec(),
+                FILE_ALPN.to_vec(),
+            ])
             .relay_mode(relay_mode)
             .hooks(PostQuantumOnly)
             .transport_config(transport_config());
@@ -365,7 +369,7 @@ impl InviteEndpoint {
 
     /// All of this device's relays and no other: the issuer may have moved to
     /// another one since the invite was made.
-    fn route_to(&self, invite: &Invite) -> Result<EndpointAddr, ContactError> {
+    pub(crate) fn route_to(&self, invite: &Invite) -> Result<EndpointAddr, ContactError> {
         if let Some(hint) = invite.relay_hint() {
             let url: RelayUrl = hint.parse().map_err(|_| ContactError::UnknownRelay)?;
             if !self.relays.contains(&url) {
@@ -466,6 +470,8 @@ pub enum Stranger {
     Request(ReceivedRequest),
     /// To talk about a group.
     Member(ReceivedLink),
+    /// The file of a code.
+    File(FileAsk),
 }
 
 impl IncomingRequest {
@@ -488,6 +494,14 @@ impl IncomingRequest {
                 conn.close(CLOSE_REFUSED, b"");
             }
             return result.map(Stranger::Member);
+        }
+        if conn.alpn() == FILE_ALPN {
+            let reading = FileAsk::read(conn.clone(), endpoint.clone(), self.permit);
+            let result = endpoint.within_limit(reading).await;
+            if result.is_err() {
+                conn.close(CLOSE_REFUSED, b"");
+            }
+            return result.map(Stranger::File);
         }
         let request = Self::read_request(conn, endpoint, self.permit).await;
         request.map(Stranger::Request)

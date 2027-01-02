@@ -121,6 +121,9 @@ export function SharePage() {
           <button type="button" class="big quiet" onClick={() => store.push({ kind: 'add', link: '' })}>
             {t.share.haveInvite}
           </button>
+          <button type="button" class="big quiet" onClick={() => store.push({ kind: 'give' })}>
+            {t.give.entry}
+          </button>
           {others.length > 0 && (
             <section class="box">
               <h2>{t.share.active}</h2>

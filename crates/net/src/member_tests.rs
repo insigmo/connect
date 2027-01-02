@@ -37,6 +37,7 @@ impl Member {
         match incoming.unwrap().meet().await.unwrap() {
             Stranger::Member(link) => link,
             Stranger::Request(_) => panic!("this is no request"),
+            Stranger::File(_) => panic!("nobody here asks for a file"),
         }
     }
 

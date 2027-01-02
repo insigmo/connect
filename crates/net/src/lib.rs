@@ -50,6 +50,7 @@ mod address;
 mod beacon;
 mod connection;
 mod endpoint;
+mod file_handover;
 mod invite_endpoint;
 mod key;
 mod media;
@@ -75,6 +76,7 @@ pub use connection::{
     PathChanges, PathInfo, PathKind,
 };
 pub use endpoint::{BindError, Config, ConnectError, Endpoint, Incoming, Paths, Relays};
+pub use file_handover::{FILE_PIECE, FileAsk, FileDownload, FileHeader};
 pub use invite_endpoint::{
     Answer, ContactError, IncomingRequest, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS,
     ReceivedRequest, Stranger,
@@ -106,6 +108,9 @@ pub const INVITE_ALPN: &[u8] = b"connect-invite/1";
 /// made only between two [`InviteEndpoint`]s. Its number changes independently of
 /// [`ALPN`].
 pub const MEMBER_ALPN: &[u8] = b"connect-member/1";
+
+/// Protocol name of a file handed over by its code, at an [`InviteEndpoint`].
+pub const FILE_ALPN: &[u8] = b"connect-file/1";
 
 /// Protocol name of the move of a profile to a new device, which waits at a
 /// [`MoveEndpoint`]. Its number changes independently of [`ALPN`].

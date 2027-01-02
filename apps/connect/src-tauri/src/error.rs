@@ -3,6 +3,7 @@
 
 use connect_core::{DecodeError, content_store};
 use connect_messenger::{Error, storage::Error as BackupError};
+use connect_net::{CloseReason, ConnectError, ContactError};
 use connect_store::{InvalidContent, StoreError, Withheld};
 use serde::Serialize;
 
@@ -39,6 +40,10 @@ pub(crate) enum Code {
     BadInvite,
     InviteTooNew,
     OwnInvite,
+    /// The code of a file was used, withdrawn or is too old.
+    FileCodeDead,
+    /// The file of a code did not come.
+    FileNotFetched,
     UnknownRequest,
     UnknownContact,
     NotApproved,
@@ -186,6 +191,11 @@ impl From<Error> for Code {
             Error::BackupFileDamaged => Self::BackupFilesDamaged,
             Error::Backup(error) => error.into(),
             Error::UnknownFile | Error::Files(_) | Error::Io(_) => Self::FileUnavailable,
+            Error::FileCode(ContactError::OwnInvite) => Self::OwnInvite,
+            Error::FileCode(ContactError::Connection(ConnectError::Closed(
+                CloseReason::Refused,
+            ))) => Self::FileCodeDead,
+            Error::FileCode(_) => Self::FileNotFetched,
             _ => Self::Failure(Failure::Internal),
         }
     }

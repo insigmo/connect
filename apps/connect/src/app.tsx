@@ -7,6 +7,7 @@ import { useStore, useValue, type Page, type Tab } from './store';
 import { Icon, IconButton, Unread, type IconName } from './ui';
 import { Chat } from './screens/chat';
 import { AddPage } from './screens/add';
+import { GivePage } from './screens/give';
 import { GroupChat, GroupPage, NewGroupPage } from './screens/groups';
 import { CallsPage, CallView } from './screens/call';
 import { MePage } from './screens/me';
@@ -153,6 +154,8 @@ function PageView({ page }: { page: Page }) {
       return <SearchPage key={page.contact ?? ''} contact={page.contact} />;
     case 'share':
       return <SharePage />;
+    case 'give':
+      return <GivePage />;
     case 'add':
       return <AddPage key={page.link} link={page.link} />;
     case 'newChat':

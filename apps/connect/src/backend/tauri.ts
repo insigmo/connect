@@ -110,6 +110,12 @@ export const backend: Backend = {
   readInvite: (text) => call('read_invite', { text }),
   followInvite: (text, name) => call('follow_invite', { text, name }),
   takeOpenedInvite: () => call('take_opened_invite'),
+  offerFile: (token) => call('offer_file', { token }),
+  offerState: (link) => call('offer_state', { link }),
+  withdrawFile: (link, token) => call('withdraw_file', { link, token }),
+  askForFile: (link) => call('ask_for_file', { link }),
+  takeFile: () => call('take_file'),
+  leaveFile: () => call('leave_file'),
 
   calls: () => call('calls'),
   call: () => call('call'),

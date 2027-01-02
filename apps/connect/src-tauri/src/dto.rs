@@ -13,7 +13,7 @@ use connect_core::{
     invite::{Invite, InviteKind},
 };
 use connect_messenger::{
-    CallEnd, CallId, CallPhase, CallSources, CallState,
+    CallEnd, CallId, CallPhase, CallSources, CallState, OfferState,
     call::media::{Stats, VideoTarget},
 };
 use connect_net::{PathKind, RelayState};
@@ -544,6 +544,41 @@ pub(crate) struct PickedFile {
     pub(crate) token: String,
     pub(crate) name: String,
     pub(crate) size: u64,
+}
+
+/// The code of an offered file. It holds a secret, which is there to be shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FileCodeDto {
+    pub(crate) link: String,
+    pub(crate) expires_at: Option<u64>,
+}
+
+/// What the file of somebody's code is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct IncomingFileDto {
+    pub(crate) name: String,
+    pub(crate) size: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum OfferStateDto {
+    Waiting,
+    Sending,
+    Delivered,
+    Gone,
+}
+
+impl From<OfferState> for OfferStateDto {
+    fn from(state: OfferState) -> Self {
+        match state {
+            OfferState::Waiting => Self::Waiting,
+            OfferState::Sending => Self::Sending,
+            OfferState::Delivered => Self::Delivered,
+            OfferState::Gone => Self::Gone,
+        }
+    }
 }
 
 /// A copy of a file that the user has saved.
