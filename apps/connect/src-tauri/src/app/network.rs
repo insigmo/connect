@@ -12,6 +12,14 @@ use crate::{
 
 /// The setting with the relays of the user, one address on each line.
 const OWN_RELAYS: &str = "own-relays";
+/// The setting that switches the search in the local network on.
+const LOCAL: &str = "local-discovery";
+
+/// Whether the user wants to be found in the local network.
+pub(super) fn looks_locally(store: &Store) -> bool {
+    // Off unless it was switched on: others in the network see the device.
+    matches!(store.setting(LOCAL), Ok(Some(value)) if value == [1])
+}
 
 impl App {
     /// The relays of the settings, if they count and there are any.
@@ -28,6 +36,7 @@ impl App {
         let messenger = self.messenger()?;
         let own = messenger.read(|store| store.setting(OWN_RELAYS)).await?;
         let contacts = messenger.read(Store::contacts).await?;
+        let local = messenger.read(|store| Ok(looks_locally(store))).await?;
         let links = contacts.iter().filter_map(|contact| {
             let path = messenger.path(&contact.profile)?;
             let server = (path.kind == PathKind::Relay).then(|| path.remote().to_owned());
@@ -49,7 +58,14 @@ impl App {
             fixed: self.options.fixed_relays,
             own: String::from_utf8_lossy(&own.unwrap_or_default()).into_owned(),
             links,
+            local,
         })
+    }
+
+    /// Takes effect when the messenger starts again.
+    pub(crate) async fn set_local_discovery(&self, on: bool) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        Ok(messenger.save_setting(LOCAL, vec![u8::from(on)]).await?)
     }
 
     /// Takes effect when the messenger starts again.

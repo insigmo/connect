@@ -471,6 +471,8 @@ export interface NetworkReport {
   own: string;
   /** The contacts who are connected now. */
   links: { contact: string; server: string | null; delay: number }[];
+  /** The user wants to be found in the local network. */
+  local: boolean;
 }
 
 /**
@@ -633,6 +635,8 @@ export interface Backend {
   networkReport(): Promise<NetworkReport>;
   /** Uses these relays from the next start on, or the usual ones if there are none. */
   setRelays(relays: string): Promise<void>;
+  /** Whether to look for contacts in the local network, from the next start on. */
+  setLocalDiscovery(on: boolean): Promise<void>;
   /** A stored file as plain text, if it is not too long for that. */
   readText(hash: string): Promise<string>;
   /** Sends the text at this time, if the app runs then. */

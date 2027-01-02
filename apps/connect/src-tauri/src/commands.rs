@@ -91,6 +91,7 @@ macro_rules! handler {
             crate::commands::shelf::set_about,
             crate::commands::shelf::network_report,
             crate::commands::shelf::set_relays,
+            crate::commands::shelf::set_local_discovery,
             crate::commands::shelf::shelf,
             crate::commands::shelf::save_shelf,
             crate::commands::shelf::tell_typing,

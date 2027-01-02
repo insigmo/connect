@@ -4,5 +4,11 @@
 <dict>
   <key>NSCameraUsageDescription</key>
   <string>Камера нужна, чтобы прочитать QR-код с приглашением. Изображение не покидает устройство.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Нужно, чтобы найти собеседников в вашей локальной сети и связаться с ними без интернета.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_connect-p2p._udp</string>
+  </array>
 </dict>
 </plist>

@@ -260,6 +260,7 @@ impl App {
             config.network.relays = own;
         }
         self.state().relays = config.network.relays.clone();
+        config.network.local_discovery = network::looks_locally(&config.store);
         let (messenger, events) = Messenger::start(config).await?;
         let locked = messenger.is_locked();
         self.recall_last_seen(&messenger).await;

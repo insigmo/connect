@@ -23,6 +23,11 @@ export function NetworkSection() {
     setReport({ ...report, own: own.trim() });
     store.toast(t.net.saved);
   };
+  const search = async (local: boolean) => {
+    if (!(await store.attempt(store.backend.setLocalDiscovery(local)))) return;
+    setReport({ ...report, local });
+    store.toast(t.net.saved);
+  };
   const name = (contact: string) => plain(people?.find((person) => person.id === contact)?.name ?? '');
   return (
     <>
@@ -55,6 +60,16 @@ export function NetworkSection() {
           {t.net.refresh}
         </button>
       </section>
+      {/* A phone cannot: see the network crate. */}
+      {!store.backend.isPhone() && (
+        <section class="box">
+          <label class="toggle">
+            <span>{t.net.local}</span>
+            <input type="checkbox" checked={report.local} onChange={(event) => void search(event.currentTarget.checked)} />
+          </label>
+          <p class="hint">{t.net.localText}</p>
+        </section>
+      )}
       <form class="box" onSubmit={(event) => void save(event)}>
         <h2>
           <label for="relays">{t.net.own}</label>

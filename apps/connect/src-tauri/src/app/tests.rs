@@ -559,11 +559,14 @@ async fn own_relays_are_used_from_the_next_start_on() {
     assert_eq!(before.own, "https://relay.example");
     assert_ne!(before.relays, ["https://relay.example/"]);
 
+    assert!(!before.local);
+    host.app.set_local_discovery(true).await.unwrap();
+
     host.app.stop().await;
     host.start_again().await;
     let after = host.app.network_report().await.unwrap();
     assert_eq!(after.relays, ["https://relay.example/"]);
-    assert!(!after.public && !after.fixed);
+    assert!(!after.public && !after.fixed && after.local);
 }
 
 #[tokio::test(flavor = "multi_thread")]

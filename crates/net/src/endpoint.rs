@@ -40,6 +40,10 @@ const MAX_PROOF_LEN: usize = 5300;
 /// What the two ends of a connection derive their shared secret for proofs with.
 const PROOF_LABEL: &[u8] = b"connect/quantum-proof";
 
+/// Tells the app in a local network from other programs that use iroh.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const LOCAL_SERVICE: &str = "connect-p2p";
+
 /// Which relay servers to use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Relays {
@@ -85,6 +89,16 @@ pub(crate) fn builder(
         .relay_mode(relay_mode)
         .hooks(PostQuantumOnly)
         .ca_tls_config(watched_check(refusals));
+    // Never where the address is to be hidden, and not for a test on one computer.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if config.local_discovery
+        && config.paths == Paths::DirectOrRelay
+        && (config.bind.is_empty() || !config.bind.iter().all(|addr| addr.ip().is_loopback()))
+    {
+        builder = builder.address_lookup(
+            iroh_mdns_address_lookup::MdnsAddressLookup::builder().service_name(LOCAL_SERVICE),
+        );
+    }
     if config.paths == Paths::RelayOnly {
         if relays.is_empty() {
             return Err(BindError::NoRelays);
@@ -128,6 +142,10 @@ pub struct Config {
     /// Time limit for one connection attempt in either direction, including the
     /// exchange of device records.
     pub connect_timeout: Duration,
+    /// Whether to look for devices in the local network and to be found there,
+    /// by multicast DNS. Everyone in that network then sees the id of this
+    /// device. Only computers can, and only with [`Paths::DirectOrRelay`].
+    pub local_discovery: bool,
 }
 
 impl Config {
@@ -139,6 +157,7 @@ impl Config {
             paths: Paths::DirectOrRelay,
             bind: Vec::new(),
             connect_timeout: Duration::from_secs(15),
+            local_discovery: false,
         }
     }
 }

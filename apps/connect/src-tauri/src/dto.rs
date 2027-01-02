@@ -118,6 +118,8 @@ pub(crate) struct NetworkReportDto {
     /// What the user has set, one address on each line.
     pub(crate) own: String,
     pub(crate) links: Vec<LinkDto>,
+    /// The user wants to be found in the local network.
+    pub(crate) local: bool,
 }
 
 /// The path to one contact who is connected.

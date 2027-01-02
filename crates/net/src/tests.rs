@@ -87,6 +87,28 @@ async fn connect_pair(dialer: &Endpoint, listener: &Endpoint) -> (Connection, Co
     (at_dialer.unwrap(), at_listener.unwrap())
 }
 
+/// Run by hand: `cargo test -p connect-net -- --ignored local_network`.
+#[tokio::test]
+#[ignore = "sends multicast into the local network"]
+async fn devices_find_each_other_in_the_local_network() {
+    let local = || Config {
+        local_discovery: true,
+        connect_timeout: SOON,
+        ..Config::new(Relays::None)
+    };
+    let (a, _) = start(local()).await;
+    let (b, _) = start(local()).await;
+    // Nothing but the id is known.
+    let address = PeerAddress::new(b.node_id(), Vec::new(), Vec::new());
+    // Without the other side the listener would wait for ever.
+    let both = async { tokio::join!(a.connect(&address), accept(&b)) };
+    let (at_a, at_b) = tokio::time::timeout(SOON, both)
+        .await
+        .expect("nobody was found");
+    at_a.unwrap();
+    at_b.unwrap();
+}
+
 /// An endpoint without our handshake, to play a hostile peer.
 async fn raw_peer(alpn: &[u8]) -> iroh::Endpoint {
     iroh::Endpoint::builder(presets::Minimal)

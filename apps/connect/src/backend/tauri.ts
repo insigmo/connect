@@ -38,6 +38,7 @@ export const backend: Backend = {
   setAbout: (about) => call('set_about', { about }),
   networkReport: () => call('network_report'),
   setRelays: (relays) => call('set_relays', { relays }),
+  setLocalDiscovery: (on) => call('set_local_discovery', { on }),
   stickers: () => call('stickers'),
   addSticker: (id) => call('add_sticker', { id }),
   removeSticker: (name) => call('remove_sticker', { name }),

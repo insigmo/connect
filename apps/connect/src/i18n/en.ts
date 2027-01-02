@@ -862,6 +862,8 @@ export const en: Texts = {
     ownText: 'Addresses with https://, one on each line. Empty means the servers of the app. Used after a restart.',
     fixed: 'The servers were named at the start, so this setting has no effect now.',
     saved: 'Saved. Restart the app.',
+    local: 'Look for contacts in the local network',
+    localText: 'Then you are connected without the internet too, if both have this on. Others in the same network can see that the app is here and a lasting number of this device, but not your name. Used after a restart.',
   },
 
   me: {

@@ -30,6 +30,11 @@ tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false }
 zeroize = "1.9.2"
 
+# Finds contacts in the local network. Computers only: a phone drops what it does
+# not expect, and iOS lets only apps with a permit of Apple ask.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+iroh-mdns-address-lookup = "=0.6.1"
+
 [dev-dependencies]
 iroh = { workspace = true, features = ["test-utils"] }
 # Makes certificates for false relays. Same version as in iroh.

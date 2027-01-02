@@ -279,6 +279,7 @@ const settings: Settings = {
 };
 
 let ownRelays = '';
+let isFoundLocally = false;
 
 // Scenes `call-incoming`, `call-ringing`, `call-active`, `call-server`,
 // `call-problems`, `call-ended` and `no-calls` show a call in this state.
@@ -537,7 +538,10 @@ export const backend: Backend = {
       { contact: TIMUR, server: null, delay: 24 },
       { contact: GRANDPA, server: 'https://relay.example.org/', delay: 137 },
     ];
-    return { relays: [], public: true, fixed: false, own: ownRelays, links };
+    return { relays: [], public: true, fixed: false, own: ownRelays, links, local: isFoundLocally };
+  },
+  async setLocalDiscovery(on) {
+    isFoundLocally = on;
   },
   async setRelays(relays) {
     ownRelays = relays.trim();

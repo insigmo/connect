@@ -63,6 +63,12 @@ pub(crate) async fn network_report(app: Shared<'_>) -> Result<NetworkReportDto, 
     app.network_report().await
 }
 
+/// Whether to look for contacts in the local network, from the next start on.
+#[tauri::command]
+pub(crate) async fn set_local_discovery(app: Shared<'_>, on: bool) -> Result<(), Code> {
+    app.set_local_discovery(on).await
+}
+
 /// The relays of the user, used from the next start on.
 #[tauri::command]
 pub(crate) async fn set_relays(app: Shared<'_>, relays: String) -> Result<(), Code> {
