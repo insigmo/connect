@@ -1,7 +1,7 @@
 // Runs the app on a phone and on this computer, with new profiles, and does what
 // two people would do, calls included. The computer only imitates camera and sound.
 //
-//   npm run e2e:phone -- --serial <serial of adb> [--clear] [--loopback] [--notices]
+//   npm run e2e:phone -- --serial <serial of adb> [--clear] [--loopback] [--notices] [--awake]
 //
 // Windows only, like two-profiles.mjs, and it needs the same programs. The phone
 // must be unlocked and have a development build of the app. The run uses the
@@ -16,7 +16,8 @@
 //
 // Both sides use a relay on this computer, which the phone reaches through
 // `adb reverse`. `--loopback` keeps the computer from connecting directly. `--notices`
-// only looks at what the phone tells while the app is not on its screen.
+// only looks at what the phone tells while the app is not on its screen. `--awake` does not
+// let it sleep: a phone with a PIN is locked afterwards, and the run waits for its owner.
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,7 +27,7 @@ import { parseArgs } from 'node:util';
 import { callScreen, Computer, config, fail, LIMIT, Person, sleep, startRelay, stopAll, until } from './people.mjs';
 
 const { values: options } = parseArgs({
-  options: { serial: { type: 'string' }, clear: { type: 'boolean' }, loopback: { type: 'boolean' }, notices: { type: 'boolean' } },
+  options: { serial: { type: 'string' }, clear: { type: 'boolean' }, loopback: { type: 'boolean' }, notices: { type: 'boolean' }, awake: { type: 'boolean' } },
 });
 if (!options.serial) fail('--serial is missing, see `adb devices`');
 
@@ -203,10 +204,19 @@ async function removeContact(person, name) {
 
 /** Notices that are on the phone now, of our app only. */
 const notices = () =>
-  shell('dumpsys notification --noredact')
+  shell(`dumpsys notification --noredact --package ${app}`)
     .split(/(?=NotificationRecord\()/)
+    // After the last one comes the history, which begins further to the left.
+    .map((part) => part.split(/\n {0,2}\S/)[0])
     .filter((part) => part.startsWith('NotificationRecord(') && part.slice(0, 200).includes(`pkg=${app} `));
 const hasNotice = (...texts) => notices().some((part) => texts.every((text) => part.includes(text)));
+
+/** Behind the lock the page has no size, and nothing there counts as read. Only the owner unlocks it. */
+async function unlocked() {
+  const isLocked = () => shell("dumpsys window | grep -c 'isKeyguardShowing=true' || true").trim() !== '0';
+  if (isLocked()) console.log('waiting until the phone is unlocked');
+  await until('the unlocked phone', () => !isLocked(), 30 * LIMIT);
+}
 
 /** What the phone tells while the app is not on its screen. */
 async function away(phone, computer) {
@@ -229,18 +239,22 @@ async function away(phone, computer) {
   await until('a notice', () => hasNotice('channel=messages', computer.name, 'В кармане'));
   step('a message arrives in the background and is shown');
 
-  shell('dumpsys battery unplug');
-  shell('input keyevent KEYCODE_SLEEP');
-  shell('dumpsys deviceidle force-idle deep');
-  try {
-    await computer.say('Во сне');
-    await until('a notice of the sleeping phone', () => hasNotice('channel=messages', 'Во сне'));
-  } finally {
-    shell('dumpsys deviceidle unforce');
-    shell('dumpsys battery reset');
-    wake();
+  if (options.awake) await computer.say('Во сне');
+  else {
+    shell('dumpsys battery unplug');
+    shell('input keyevent KEYCODE_SLEEP');
+    shell('dumpsys deviceidle force-idle deep');
+    try {
+      await computer.say('Во сне');
+      await until('a notice of the sleeping phone', () => hasNotice('channel=messages', 'Во сне'));
+    } finally {
+      shell('dumpsys deviceidle unforce');
+      shell('dumpsys battery reset');
+      wake();
+    }
+    step('a message arrives while Android sleeps deeply');
+    await unlocked();
   }
-  step('a message arrives while Android sleeps deeply');
 
   openNotice();
   await until('the app in front', () => phone.isInFront());
@@ -264,20 +278,23 @@ async function away(phone, computer) {
   step('removed from the recent apps it goes on, and gets a new window');
 
   await leave();
-  shell('input keyevent KEYCODE_SLEEP');
-  await sleep(1000);
-  await computer.button('Позвонить').click();
-  await until('a notice of the call', () => hasNotice('channel=incoming-calls', computer.name));
-  await until('the call screen of a sleeping phone', isOnCallScreen);
-  press('answer');
-  await stage('Active');
-  await until('the end of the ringing', () => !hasNotice('channel=incoming-calls'));
-  press('end');
-  await computer.button('Закрыть').click();
-  await until('the closed call screen', () => !isOnCallScreen());
-  step('a call wakes the screen, rings, and is answered');
+  if (!options.awake) {
+    shell('input keyevent KEYCODE_SLEEP');
+    await sleep(1000);
+    await computer.button('Позвонить').click();
+    await until('a notice of the call', () => hasNotice('channel=incoming-calls', computer.name));
+    await until('the call screen of a sleeping phone', isOnCallScreen);
+    press('answer');
+    await stage('Active');
+    await until('the end of the ringing', () => !hasNotice('channel=incoming-calls'));
+    press('end');
+    await computer.button('Закрыть').click();
+    await until('the closed call screen', () => !isOnCallScreen());
+    step('a call wakes the screen, rings, and is answered');
+    wake();
+    await unlocked();
+  }
 
-  wake();
   await phone.leave();
   asApp(`kill -9 ${pid}`);
   await until('the hint that the app sleeps', () => hasNotice('channel=state'));
@@ -288,14 +305,13 @@ async function away(phone, computer) {
 }
 
 async function run() {
-  // Behind the lock the page has no size. Only the owner unlocks it.
-  const isLocked = () => shell("dumpsys window | grep -c 'isKeyguardShowing=true' || true").trim() !== '0';
-  if (isLocked()) console.log('waiting until the phone is unlocked');
-  await until('the unlocked phone', () => !isLocked(), 30 * LIMIT);
+  await unlocked();
   const hasProfile = asApp('ls profile/messages.db 2>/dev/null || true').trim() !== '';
   if (hasProfile && !options.clear) fail('the app on the phone has a profile; --clear deletes it');
   shell(`am force-stop ${app}`);
   shell(`pm clear ${app}`);
+  // The run reads the Russian texts, whatever the language of the phone.
+  shell(`cmd locale set-app-locales ${app} --user 0 --locales ru-RU`);
 
   const relay = await startRelay();
   const { port } = new URL(relay);
