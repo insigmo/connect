@@ -856,6 +856,12 @@ async fn a_saved_conversation_opens_with_its_password_only() {
     );
     let (host_id, _) = introduce(&host, &guest).await;
     guest.say(&host_id, "секрет").await;
+    // Until the name has come, the export carries a short one made of the profile.
+    until("the name of the contact", async || {
+        let overview = serde_json::to_value(guest.app.overview().await.unwrap()).unwrap();
+        overview["people"][0]["name"] == "Ира"
+    })
+    .await;
 
     let plain = guest.app.export_chat(&host_id, None).await.unwrap();
     let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
