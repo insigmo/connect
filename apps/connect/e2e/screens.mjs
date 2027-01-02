@@ -316,6 +316,11 @@ const screens = [
     await page.reload();
     await page.locator('.news-card').waitFor();
   }],
+  ['own-window', 'people', async (page) => {
+    await page.addInitScript(() => (window.connectTalk = 'b4c1f07be2'.repeat(7).slice(0, 64)));
+    await page.reload();
+    await page.locator('.app.solo .chead').waitFor();
+  }],
   // Longer words than the Russian ones must fit too. The names start with `en-`.
   ['en-start-empty', 'new'],
   ['en-people', 'people'],

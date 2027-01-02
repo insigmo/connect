@@ -1,7 +1,10 @@
-//! The icon beside the clock. A phone has no such place.
+//! What concerns the windows of a computer: the icon beside the clock, and a
+//! window for one conversation. A phone has neither.
 
 use serde::Deserialize;
 use tauri::AppHandle;
+
+use crate::error::{Code, Failure};
 
 /// What the interface says about the icon. The texts are its own, so that they are in
 /// its language.
@@ -23,4 +26,20 @@ pub(crate) struct TrayState {
 pub(crate) fn tray(handle: AppHandle, state: TrayState) {
     #[cfg(desktop)]
     crate::tray::show(&handle, &state);
+}
+
+/// Opens a conversation in a window of its own. A phone has only one window.
+#[tauri::command]
+pub(crate) async fn open_chat_window(
+    app: AppHandle,
+    talk: String,
+    title: String,
+) -> Result<(), Code> {
+    #[cfg(desktop)]
+    if crate::chat_window::is_talk(&talk) {
+        return crate::chat_window::open(&app, &talk, &title).map_err(|_| Failure::Internal.into());
+    }
+    #[cfg(mobile)]
+    drop((app, talk, title));
+    Err(Failure::Internal.into())
 }

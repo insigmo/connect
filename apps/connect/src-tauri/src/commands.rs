@@ -122,6 +122,7 @@ macro_rules! handler {
             crate::commands::safety_number,
             crate::commands::set_theme,
             crate::commands::tray::tray,
+            crate::commands::tray::open_chat_window,
             crate::commands::notice::set_notices,
             crate::commands::notice::take_opened_talk,
             crate::commands::notice::notice_access,

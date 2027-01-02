@@ -33,6 +33,8 @@ function press(store: Store, event: KeyboardEvent): boolean {
   // The combinations that the user can choose come first.
   const chord = chordOf(event);
   const action = chord && ACTIONS.find((one) => store.state.shortcuts[one] === chord);
+  // A window of one conversation has no list to move in.
+  if (store.solo !== null && action !== 'lock' && event.code !== 'KeyF') return false;
   if (action === 'next' || action === 'previous') {
     step(store, action === 'next' ? 1 : -1);
     return true;

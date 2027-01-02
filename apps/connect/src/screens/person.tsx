@@ -174,6 +174,11 @@ export function PersonPage({ contact }: { contact: string }) {
               {isMuted ? t.person.muted : t.person.sound}
             </button>
           </div>
+          {!backend.isPhone() && (
+            <button type="button" class="big quiet" onClick={() => void store.popOut(contact, name)}>
+              {t.chat.popOut}
+            </button>
+          )}
           <button type="button" class="big quiet" onClick={() => store.push({ kind: 'media', talk: contact })}>
             {t.media.title}
           </button>

@@ -234,8 +234,12 @@ export class Store {
   readonly backend: Backend;
   readonly player: Player;
 
-  constructor(backend: Backend) {
+  /** The conversation to which this window is given up, nothing in the main one. */
+  readonly solo: string | null;
+
+  constructor(backend: Backend, solo: string | null = null) {
     this.backend = backend;
+    this.solo = solo;
     this.player = new Player(
       backend,
       (playing) => this.set({ playing }),
@@ -298,7 +302,8 @@ export class Store {
       await this.refresh();
       const hasNews = Number(localStorage.getItem(NEWS_KEY)) < NEWS;
       this.set({ settings, network, calls, move, canRecord, hasNews, arrival: null });
-      if (call) this.#showCall(call);
+      if (this.solo !== null) this.#showOnly(this.solo);
+      else if (call) this.#showCall(call);
       if (status.locked) this.notify('locked', t.notice.locked);
     } else if (status.phase === 'password') {
       this.#forget();
@@ -342,7 +347,7 @@ export class Store {
   /** Hides everything behind the password. */
   async lock() {
     // A call would go on unseen, with no button to end it.
-    const { call } = this.state;
+    const call = this.solo === null ? this.state.call : await this.backend.call();
     if (call && call.phase !== 'ended') return this.toast(t.password.inCall);
     // What was arranged last is stored while the app still takes it.
     this.saveShelf();
@@ -350,6 +355,8 @@ export class Store {
   }
 
   handle(event: AppEvent) {
+    // The main window rings and tells. One of a conversation only shows it.
+    if (this.solo !== null && (event.type === 'call' || event.type === 'notice' || event.type === 'talkOpened')) return;
     switch (event.type) {
       case 'status':
         void this.setStatus(event.status);
@@ -380,7 +387,7 @@ export class Store {
         if (!this.state.typing.includes(event.contact)) this.set({ typing: [...this.state.typing, event.contact] });
         break;
       case 'filesOver':
-        this.set({ isDragging: event.on });
+        if (event.window === this.solo) this.set({ isDragging: event.on });
         break;
       case 'progress':
         this.#received(event.contact, event.hash, event.received);
@@ -435,6 +442,7 @@ export class Store {
         void this.openTalk();
         break;
       case 'filesDropped': {
+        if (event.window !== this.solo) break;
         const talk = keyOfPage(this.state.pages.at(-1));
         if (talk) this.addFiles(talk, event.files);
         else void this.backend.forgetFiles(event.files.map((file) => file.token));
@@ -595,6 +603,8 @@ export class Store {
     if (this.#shelfTimer === undefined) return;
     clearTimeout(this.#shelfTimer);
     this.#shelfTimer = undefined;
+    // Only the main window writes it, or the windows would undo each other.
+    if (this.solo !== null) return;
     const written = Object.entries(this.state.compositions).filter(([, { text, editing }]) => text.trim() && !editing);
     const drafts = Object.fromEntries(written.map(([talk, { text }]) => [talk, text]));
     // A profile that has moved away keeps what it had.
@@ -700,8 +710,13 @@ export class Store {
     else history.pushState(1, '');
   }
 
+  /** The page that cannot be closed: the conversation of a window of its own. */
+  get #floor() {
+    return this.solo === null ? 0 : 1;
+  }
+
   back() {
-    if (this.state.pages.length > 0) history.back();
+    if (this.state.pages.length > this.#floor) history.back();
   }
 
   /**
@@ -713,11 +728,30 @@ export class Store {
     const closer = this.#closers.at(-1);
     if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     else if (closer) closer();
-    else if (this.state.pages.length > 0) this.back();
+    else if (this.state.pages.length > this.#floor) this.back();
     else if (this.state.query) this.set({ query: '' });
     else if (this.state.status.phase === 'ready' && this.state.tab !== 'people') this.show('people');
     else return false;
     return true;
+  }
+
+  #showOnly(talk: string) {
+    if (this.state.pages.length > 0) return;
+    const group = talk.startsWith('group:') ? talk.slice('group:'.length) : null;
+    this.set({ pages: [group === null ? { kind: 'chat', contact: talk } : { kind: 'group', group }] });
+    history.replaceState(1, '');
+  }
+
+  /** Moves a conversation into a window of its own. */
+  async popOut(talk: string, title: string) {
+    // The new window reads what was begun to write from there.
+    this.saveShelf();
+    if (!(await this.attempt(this.backend.openChatWindow(talk, title)))) return;
+    const { [talk]: moved, ...compositions } = this.state.compositions;
+    // Only plain text went over: files and an answer stay here.
+    const isText = moved && moved.files.length === 0 && !moved.replyTo && !moved.editing;
+    if (isText) this.set({ compositions });
+    this.closePages();
   }
 
   closePages() {

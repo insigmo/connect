@@ -500,8 +500,9 @@ export type AppEvent =
   | { type: 'storageFailed' }
   | { type: 'network'; network: Network }
   | { type: 'inviteOpened' }
-  | { type: 'filesDropped'; files: PickedFile[] }
-  | { type: 'filesOver'; on: boolean }
+  /** `window` is the conversation of the window where this happens, nothing for the main one. */
+  | { type: 'filesDropped'; files: PickedFile[]; window: string | null }
+  | { type: 'filesOver'; on: boolean; window: string | null }
   | { type: 'call'; call: Call }
   /** A voice message is being recorded. `level`: how loud it is now, from 0 to 100. */
   | { type: 'recording'; millis: number; level: number }
@@ -637,6 +638,8 @@ export interface Backend {
   setRelays(relays: string): Promise<void>;
   /** Whether to look for contacts in the local network, from the next start on. */
   setLocalDiscovery(on: boolean): Promise<void>;
+  /** Opens a conversation in a window of its own. Only on computers. */
+  openChatWindow(talk: string, title: string): Promise<void>;
   /** A stored file as plain text, if it is not too long for that. */
   readText(hash: string): Promise<string>;
   /** Sends the text at this time, if the app runs then. */

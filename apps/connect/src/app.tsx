@@ -23,6 +23,7 @@ import { SharePage } from './screens/share';
 import { Failed, FirstLaunch, Starting } from './screens/start';
 
 export function App() {
+  const store = useStore();
   const status = useValue((state) => state.status);
   return (
     <>
@@ -30,19 +31,15 @@ export function App() {
       {status.phase === 'new' && <FirstLaunch />}
       {status.phase === 'failed' && <Failed code={status.code} />}
       {status.phase === 'password' && <PasswordScreen />}
-      {status.phase === 'ready' && <Main />}
-      {status.phase === 'ready' && <CallView />}
+      {status.phase === 'ready' && (store.solo === null ? <Main /> : <Solo />)}
+      {status.phase === 'ready' && store.solo === null && <CallView />}
       <ToastView />
     </>
   );
 }
 
-/** A narrow window shows the list or a page, a wide one both side by side. */
-function Main() {
-  const tab = useValue((state) => state.tab);
+function useLockWhenIdle() {
   const store = useStore();
-  const page = useValue((state) => state.pages.at(-1));
-  useKeys();
   const isProtected = useValue((state) => state.settings?.protection.password ?? false);
   useEffect(() => {
     if (!isProtected) return;
@@ -52,6 +49,29 @@ function Main() {
       () => void store.lock(),
     );
   }, [isProtected]);
+}
+
+/** A window that is given up to one conversation. */
+function Solo() {
+  const store = useStore();
+  const page = useValue((state) => state.pages.at(-1));
+  useKeys();
+  useLockWhenIdle();
+  useEffect(() => store.applyTheme(), [page?.kind]);
+  return (
+    <div class="app has-page solo">
+      <main class="main">{page ? <PageView page={page} /> : <Nothing />}</main>
+    </div>
+  );
+}
+
+/** A narrow window shows the list or a page, a wide one both side by side. */
+function Main() {
+  const tab = useValue((state) => state.tab);
+  const store = useStore();
+  const page = useValue((state) => state.pages.at(-1));
+  useKeys();
+  useLockWhenIdle();
   // The strip below the clock of a phone has the colour of the heading.
   useEffect(() => store.applyTheme(), [page?.kind]);
   return (

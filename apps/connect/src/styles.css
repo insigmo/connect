@@ -260,6 +260,7 @@ small { font-size: .8125rem; color: var(--muted); }
 .app { background: linear-gradient(var(--bar) 0 0) 0 0 / 100% env(safe-area-inset-top) no-repeat; height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--bottom) env(safe-area-inset-left); }
 /* On an iPhone the bar goes on below the clock. Android draws this strip itself. */
 @media (max-width: 819px) { .app:has(.main .chead) { background-image: linear-gradient(var(--bar-chat) 0 0); } }
+.app.solo { grid-template-columns: minmax(0, 1fr); }
 .side, .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .app:not(.has-page) .main, .app.has-page .side { display: none; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; }
@@ -272,6 +273,7 @@ small { font-size: .8125rem; color: var(--muted); }
   .main > .head { padding-inline: max(8px, calc(50% - 300px)); }
   .main .pad, .main .share { width: 100%; max-width: 600px; margin-inline: auto; }
   .chead .back { display: none; }
+  .app.solo { grid-template-columns: minmax(0, 1fr); }
   .splitter { position: absolute; inset: 0 -5px 0 auto; z-index: 4; width: 9px; cursor: col-resize; touch-action: none; }
   .splitter:focus-visible { outline-offset: -3px; }
   .chead { padding-left: 16px !important; }
@@ -502,7 +504,7 @@ small { font-size: .8125rem; color: var(--muted); }
 .chead .who p { font-size: .8125rem; line-height: 1.3; color: var(--muted); }
 .chead .ready { color: var(--accent-ink); }
 /* A narrow window has no room for it. The page of the person has it as well. */
-@media (max-width: 819px) { .chead { gap: 0; } .chead .find { display: none; } }
+@media (max-width: 819px) { .chead { gap: 0; } .app:not(.solo) .chead .find { display: none; } }
 .chead.chosen-bar, .chead.find-bar { gap: 4px; padding-inline: 8px !important; }
 .chosen-bar p { flex: 1; min-width: 0; font-weight: 600; }
 .chosen-bar .sq:disabled, .find-bar .sq:disabled { opacity: .35; }

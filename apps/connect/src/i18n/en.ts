@@ -229,6 +229,7 @@ export const en: Texts = {
   },
 
   chat: {
+    popOut: 'Open in a window of its own',
     choose: 'Choose whom to talk to',
     log: (name: string) => `Conversation with ${name}`,
     today: 'Today',
@@ -821,6 +822,7 @@ export const en: Texts = {
       'Folders of chats, search by dates, mentions, sending later, saving a conversation.',
       'Key combinations of your own, a few words about yourself, what was copied.',
       'The page "Network": your own servers and the path to each contact.',
+      'A chat in a window of its own, and finding contacts in the local network.',
     ],
   },
 

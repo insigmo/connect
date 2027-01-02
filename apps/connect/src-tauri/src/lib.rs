@@ -20,6 +20,8 @@
 
 mod app;
 mod calls;
+#[cfg(desktop)]
+mod chat_window;
 mod commands;
 mod dto;
 #[cfg(target_os = "android")]
@@ -48,7 +50,7 @@ use std::{
 use connect_core::content_store::ContentHash;
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
-    WindowEvent, async_runtime,
+    Window, WindowEvent, async_runtime,
     http::{Response, StatusCode, header},
     webview::NewWindowResponse,
 };
@@ -61,6 +63,9 @@ use crate::{
 };
 
 const WINDOW: &str = "main";
+/// Begins the label of a window of one conversation. The rest names the
+/// conversation as everywhere else in the interface.
+const CHAT_WINDOW: &str = "chat-";
 /// The one event for the interface. Its payload says what happened.
 const EVENT: &str = "connect";
 /// Scheme under which the webview gets stored pictures and those about to be sent.
@@ -116,7 +121,7 @@ pub fn run() {
             });
         })
         .invoke_handler(commands::behind_the_password(commands::handler!()))
-        .on_window_event(|window, event| on_window_event(window.app_handle(), event))
+        .on_window_event(on_window_event)
         .setup(move |setup| {
             let handle = setup.handle().clone();
             let folder = match profile {
@@ -124,6 +129,8 @@ pub fn run() {
                 None => handle.path().app_local_data_dir()?.join("profile"),
             };
             let webview_data = folder.join("webview");
+            #[cfg(desktop)]
+            setup.manage(chat_window::WebviewData(webview_data.clone()));
             #[cfg(not(target_os = "android"))]
             let storage = secrets::system_storage(&service);
             #[cfg(target_os = "android")]
@@ -368,7 +375,7 @@ fn close(handle: &AppHandle) {
     if handle.state::<Closing>().0.swap(true, Ordering::Relaxed) {
         return;
     }
-    if let Some(window) = handle.get_webview_window(WINDOW) {
+    for window in handle.webview_windows().values() {
         let _ = window.hide();
     }
     let handle = handle.clone();
@@ -379,9 +386,18 @@ fn close(handle: &AppHandle) {
     });
 }
 
-fn on_window_event(handle: &AppHandle, event: &WindowEvent) {
+/// The conversation to which a window is given up, nothing for the main one.
+fn talk_of_window(label: &str) -> Option<String> {
+    label.strip_prefix(CHAT_WINDOW).map(str::to_owned)
+}
+
+fn on_window_event(window: &Window, event: &WindowEvent) {
+    let handle = window.app_handle();
     let app = handle.state::<Arc<App>>().inner().clone();
     match event {
+        // A window of one conversation just closes.
+        #[cfg(desktop)]
+        WindowEvent::CloseRequested { .. } if window.label() != WINDOW => app.set_visible(false),
         #[cfg(desktop)]
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -414,14 +430,19 @@ fn on_window_event(handle: &AppHandle, event: &WindowEvent) {
             async_runtime::spawn(async move { app.network_changed().await });
         }
         #[cfg(desktop)]
-        WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => app.files_over(true),
+        WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
+            app.files_over(talk_of_window(window.label()), true);
+        }
         #[cfg(desktop)]
-        WindowEvent::DragDrop(DragDropEvent::Leave) => app.files_over(false),
+        WindowEvent::DragDrop(DragDropEvent::Leave) => {
+            app.files_over(talk_of_window(window.label()), false);
+        }
         WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+            let talk = talk_of_window(window.label());
             #[cfg(desktop)]
-            app.files_over(false);
+            app.files_over(talk.clone(), false);
             let paths = paths.clone();
-            async_runtime::spawn(async move { app.files_dropped(paths).await });
+            async_runtime::spawn(async move { app.files_dropped(talk, paths).await });
         }
         _ => {}
     }

@@ -777,15 +777,20 @@ impl App {
 
     /// The user drags files over the window, or has stopped.
     #[cfg(desktop)]
-    pub(crate) fn files_over(&self, on: bool) {
-        (self.report)(AppEvent::FilesOver { on });
+    /// `window` is the conversation of a window of its own, nothing for the main one.
+    pub(crate) fn files_over(&self, window: Option<String>, on: bool) {
+        (self.report)(AppEvent::FilesOver { on, window });
     }
 
-    pub(crate) async fn files_dropped(self: &Arc<Self>, paths: Vec<PathBuf>) {
+    pub(crate) async fn files_dropped(
+        self: &Arc<Self>,
+        window: Option<String>,
+        paths: Vec<PathBuf>,
+    ) {
         if let Ok(files) = self.pick(paths).await
             && !files.is_empty()
         {
-            (self.report)(AppEvent::FilesDropped { files });
+            (self.report)(AppEvent::FilesDropped { files, window });
         }
     }
 

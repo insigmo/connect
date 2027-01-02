@@ -1,6 +1,8 @@
 // Locks the app by itself once nobody has touched it for a while.
 
 const KEY = 'autolock';
+/** When the app was last touched, shared by its windows. */
+const TOUCHED = 'touchedAt';
 const DEFAULT = 5;
 const LOOK_EVERY_MS = 5000;
 
@@ -19,19 +21,28 @@ export const saveAutolock = (minutes: number) => localStorage.setItem(KEY, Strin
  * `isBusy`. Returns how to stop.
  */
 export function watchIdle(isBusy: () => boolean, lock: () => void): () => void {
-  let touchedAt = Date.now();
+  let touchedAt = 0;
+  // Whoever works in another window of the app is there as well.
+  const lastTouch = () => Math.max(touchedAt, Number(localStorage.getItem(TOUCHED)) || 0);
+  const mark = () => {
+    const now = Date.now();
+    // Not at every step of the wheel.
+    if (now - touchedAt > 1000) localStorage.setItem(TOUCHED, String(now));
+    touchedAt = now;
+  };
+  mark();
   const look = () => {
     const minutes = savedAutolock();
-    if (isBusy()) touchedAt = Date.now();
-    else if (minutes > 0 && Date.now() - touchedAt >= minutes * 60_000) {
-      touchedAt = Date.now();
+    if (isBusy()) mark();
+    else if (minutes > 0 && Date.now() - lastTouch() >= minutes * 60_000) {
+      mark();
       lock();
     }
   };
   // A device that has slept must lock before the first touch counts.
   const touch = () => {
     look();
-    touchedAt = Date.now();
+    mark();
   };
   const touches = ['pointerdown', 'keydown', 'wheel'];
   for (const type of touches) addEventListener(type, touch, true);

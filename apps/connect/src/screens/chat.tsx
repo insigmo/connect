@@ -73,18 +73,22 @@ function Head({ person }: { person: Person }) {
   }, [person.id]);
   return (
     <div class="chead">
-      <IconButton icon="back" class="plain back" label={t.common.back} onClick={() => store.back()} />
+      {store.solo === null && <IconButton icon="back" class="plain back" label={t.common.back} onClick={() => store.back()} />}
       <div class="whom">
         <Face id={person.id} name={name} />
         <div class="who">
           <h1 ref={heading} tabIndex={-1}>
-            <button
-              type="button"
-              title={t.chat.person(name)}
-              onClick={() => store.push({ kind: 'person', contact: person.id })}
-            >
+            {store.solo === null ? (
+              <button
+                type="button"
+                title={t.chat.person(name)}
+                onClick={() => store.push({ kind: 'person', contact: person.id })}
+              >
+                <bdi>{name}</bdi>
+              </button>
+            ) : (
               <bdi>{name}</bdi>
-            </button>
+            )}
           </h1>
           {isTyping ? (
             <p class="typing" role="status">
@@ -98,20 +102,25 @@ function Head({ person }: { person: Person }) {
         </div>
       </div>
       <IconButton icon="search" class="plain find" label={t.chat.search} onClick={() => store.set({ isFinding: true })} />
-      <IconButton
-        icon="video"
-        class={call}
-        label={t.chat.video}
-        disabled={person.blocked}
-        onClick={() => void store.startCall(person.id, true)}
-      />
-      <IconButton
-        icon="phone"
-        class={call}
-        label={t.chat.call}
-        disabled={person.blocked}
-        onClick={() => void store.startCall(person.id, false)}
-      />
+      {/* A call is shown by the main window, so it begins there. */}
+      {store.solo === null && (
+        <>
+          <IconButton
+            icon="video"
+            class={call}
+            label={t.chat.video}
+            disabled={person.blocked}
+            onClick={() => void store.startCall(person.id, true)}
+          />
+          <IconButton
+            icon="phone"
+            class={call}
+            label={t.chat.call}
+            disabled={person.blocked}
+            onClick={() => void store.startCall(person.id, false)}
+          />
+        </>
+      )}
     </div>
   );
 }

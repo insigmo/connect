@@ -540,6 +540,7 @@ export const backend: Backend = {
     ];
     return { relays: [], public: true, fixed: false, own: ownRelays, links, local: isFoundLocally };
   },
+  async openChatWindow() {},
   async setLocalDiscovery(on) {
     isFoundLocally = on;
   },

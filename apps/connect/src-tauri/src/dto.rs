@@ -219,11 +219,15 @@ pub(crate) enum AppEvent {
     InviteOpened,
     FilesDropped {
         files: Vec<PickedFile>,
+        /// The conversation of a window of its own, where this happens.
+        window: Option<String>,
     },
     /// The user drags files over the window, or has stopped.
     #[cfg_attr(mobile, allow(dead_code, reason = "nothing is dragged on a phone"))]
     FilesOver {
         on: bool,
+        /// The conversation of a window of its own, where this happens.
+        window: Option<String>,
     },
     Call {
         call: CallDto,
@@ -1046,8 +1050,12 @@ mod tests {
         let contact = "01".into();
         let expected = json!({ "type": "typing", "contact": "01" });
         assert_eq!(event(AppEvent::Typing { contact }), expected);
-        let expected = json!({ "type": "filesOver", "on": true });
-        assert_eq!(event(AppEvent::FilesOver { on: true }), expected);
+        let expected = json!({ "type": "filesOver", "on": true, "window": null });
+        let over = AppEvent::FilesOver {
+            on: true,
+            window: None,
+        };
+        assert_eq!(event(over), expected);
         let (millis, level) = (1_240, 50);
         let expected = json!({ "type": "recording", "millis": 1240, "level": 50 });
         assert_eq!(event(AppEvent::Recording { millis, level }), expected);

@@ -271,27 +271,33 @@ function Head({ group }: { group: Group }) {
   }, [group.id]);
   return (
     <div class="chead">
-      <IconButton icon="back" class="plain back" label={t.common.back} onClick={() => store.back()} />
+      {store.solo === null && <IconButton icon="back" class="plain back" label={t.common.back} onClick={() => store.back()} />}
       <div class="whom">
         <Face id={group.id} name={name} />
         <div class="who">
           <h1 ref={heading} tabIndex={-1}>
-            <button
-              type="button"
-              title={t.group.about(name)}
-              onClick={() => store.push({ kind: 'groupInfo', group: group.id })}
-            >
+            {store.solo === null ? (
+              <button
+                type="button"
+                title={t.group.about(name)}
+                onClick={() => store.push({ kind: 'groupInfo', group: group.id })}
+              >
+                <bdi>{name}</bdi>
+              </button>
+            ) : (
               <bdi>{name}</bdi>
-            </button>
+            )}
           </h1>
           <p>{group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
         </div>
       </div>
-      <IconButton
-        icon="people"
-        label={t.group.membersOf(name)}
-        onClick={() => store.push({ kind: 'groupInfo', group: group.id })}
-      />
+      {store.solo === null && (
+        <IconButton
+          icon="people"
+          label={t.group.membersOf(name)}
+          onClick={() => store.push({ kind: 'groupInfo', group: group.id })}
+        />
+      )}
     </div>
   );
 }
@@ -362,6 +368,11 @@ export function GroupPage({ group: id }: { group: string }) {
               <p class="meta">{group.standing === 'gone' ? t.group.gone : t.group.count(group.members.length)}</p>
             </div>
           </div>
+          {!store.backend.isPhone() && (
+            <button type="button" class="big quiet" onClick={() => void store.popOut(groupKey(id), name)}>
+              {t.chat.popOut}
+            </button>
+          )}
           <button type="button" class="big quiet" onClick={() => store.push({ kind: 'media', talk: groupKey(id) })}>
             {t.media.title}
           </button>

@@ -17,6 +17,7 @@
 // to entries of the system's key storage that are named after these profiles;
 // they are deleted at the end. No other profile is touched.
 
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -32,6 +33,26 @@ mkdirSync(pictures, { recursive: true });
 
 let steps = 0;
 const step = (text) => console.log(`${String((steps += 1)).padStart(2)}. ${text}`);
+
+/** Asks one window of a program to close, as its cross does. */
+function closeWindow(pid, title) {
+  const script = [
+    "Add-Type -Namespace Test -Name User -MemberDefinition @'",
+    "[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr after, string type, string title);",
+    "[DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint process);",
+    "[DllImport(\"user32.dll\")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);",
+    "'@",
+    "$window = [System.IntPtr]::Zero",
+    "$count = 0",
+    "while (($window = [Test.User]::FindWindowEx([System.IntPtr]::Zero, $window, [NullString]::Value, $env:TITLE)) -ne [System.IntPtr]::Zero) {",
+    "  $owner = 0",
+    "  $null = [Test.User]::GetWindowThreadProcessId($window, [ref]$owner)",
+    "  if ($owner -eq $env:PROCESS) { $null = [Test.User]::PostMessage($window, 0x10, [System.IntPtr]::Zero, [System.IntPtr]::Zero); $count++ }",
+    "}",
+    "if ($count -ne 1) { throw \"windows found: $count\" }",
+  ].join('\n');
+  execFileSync('powershell', ['-NoProfile', '-Command', script], { env: { ...process.env, TITLE: title, PROCESS: String(pid) } });
+}
 
 async function run() {
   const address = await startRelay();
@@ -288,6 +309,31 @@ async function run() {
     await screen(oleg).getByText('Собеседник завершил разговор').waitFor();
     await oleg.button('Закрыть').click();
     step('both call at once and get one call');
+
+    await ira.page.getByRole('navigation').getByRole('button', { name: 'Чаты', exact: true }).click();
+    await ira.chat('Олег');
+    await field(ira).fill('Начато в главном окне');
+    await ira.page.locator('.chead').getByRole('button', { name: 'Олег', exact: true }).click();
+    await ira.button('Открыть в отдельном окне').click();
+    const pages = () => ira.browser.contexts()[0].pages();
+    await until('the second window', () => pages().length === 2);
+    const own = pages().find((page) => page !== ira.page);
+    own.on('pageerror', (error) => ira.errors.push(error.message));
+    await own.locator('.app.solo .chead').getByText('Олег').waitFor();
+    const written = own.getByRole('textbox', { name: 'Сообщение' });
+    await until('the draft in the window', async () => (await written.inputValue()) === 'Начато в главном окне');
+    await written.fill('Из отдельного окна');
+    await own.getByRole('button', { name: 'Отправить' }).click();
+    await oleg.message('Из отдельного окна').waitFor();
+    await oleg.say('Вижу');
+    await own.locator('.row', { hasText: 'Вижу' }).waitFor();
+    // Closing it must leave the app and its main window as they were.
+    closeWindow(ira.child.pid, 'Олег');
+    await until('the window to be gone', () => pages().length === 1);
+    await ira.chat('Олег');
+    await oleg.say('А главное окно?');
+    await ira.message('А главное окно?').waitFor();
+    step('a conversation in a window of its own, which closes without the app');
 
     await ira.page.getByRole('navigation').getByRole('button', { name: 'Звонки', exact: true }).click();
     await until('all calls in the list', async () => (await ira.page.locator('.calls li').count()) === 4);

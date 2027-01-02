@@ -15,9 +15,11 @@ async function chooseBackend(): Promise<Backend> {
 }
 
 const backend = await chooseBackend();
-const store = new Store(backend);
+// The app names the conversation of a window that is given up to one.
+const solo = (window as { connectTalk?: string }).connectTalk ?? null;
+const store = new Store(backend, solo);
 setStore(store);
-if (!backend.isPhone()) keepTray(store, backend);
+if (!backend.isPhone() && solo === null) keepTray(store, backend);
 // Android asks this at every press of its back button or the gesture for it.
 Object.assign(window, { connectBack: () => store.closeLast() });
 lookNative();
