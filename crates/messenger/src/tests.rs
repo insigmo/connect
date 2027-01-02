@@ -384,6 +384,7 @@ async fn tell_event(conn: &Connection, event: &ConversationChange) {
     let message = Message::Event(ConversationEvent {
         id: event.id,
         event: event.encode(),
+        quiet: false,
     });
     tell(conn, &message).await;
 }

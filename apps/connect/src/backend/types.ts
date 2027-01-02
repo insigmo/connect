@@ -193,6 +193,8 @@ export interface Person {
   photo: string | null;
   /** What they say about themselves, often nothing. */
   about: string;
+  /** The message that both sides see pinned. */
+  pinned: Quote | null;
 }
 
 export interface ContactRequest {
@@ -261,6 +263,8 @@ export interface Group {
   addedAt: number;
   /** The group of one for what the user saves for themselves. */
   saved: boolean;
+  /** The message that everyone sees pinned. */
+  pinned: Quote | null;
 }
 
 /** Who should have a message, and whether they do. */
@@ -351,6 +355,8 @@ export interface Draft {
   text: string;
   files: string[];
   replyTo: MessageRef | null;
+  /** It is to make no sound where it arrives. */
+  quiet?: boolean;
 }
 
 /** A copy of a file that the user has saved. */
@@ -580,6 +586,8 @@ export interface Notice {
   text: string | null;
   file: string | null;
   missedCall: boolean;
+  /** Everything new asks to make no sound. */
+  quiet: boolean;
   unread: number;
 }
 
@@ -657,6 +665,10 @@ export interface Backend {
   edit(contact: string, id: string, text: string): Promise<void>;
   remove(contact: string, id: string): Promise<void>;
   react(contact: string, message: MessageRef, reaction: string | null): Promise<void>;
+  /** Pins a message for both sides, or takes the pin away. */
+  pinMessage(contact: string, message: MessageRef | null): Promise<void>;
+  /** The same for a group and all its members. */
+  pinInGroup(group: string, id: string | null): Promise<void>;
   markRead(contact: string, through: number): Promise<void>;
 
   /** Returns the id of the new group. */

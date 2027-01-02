@@ -184,3 +184,44 @@ async fn a_sticker_is_kept_sent_and_taken_away() {
         Err(Code::FileUnavailable)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pin_is_shared_and_a_quiet_message_says_so() {
+    let (relays, _server) = relay().await;
+    let (mut host, guest) = tokio::join!(
+        Computer::new("Ира", &relays),
+        Computer::new("Олег", &relays)
+    );
+    let (host_id, guest_id) = introduce(&host, &guest).await;
+    host.app.set_visible(false);
+    let mut quiet = draft("без звука");
+    quiet.quiet = true;
+    guest.app.send(&host_id, quiet).await.unwrap();
+    let heard = async {
+        loop {
+            if let Some(AppEvent::Notice { notice }) = host.events.recv().await {
+                return notice;
+            }
+        }
+    };
+    let notice = timeout(LIMIT, heard).await.expect("no notice");
+    assert!(notice.quiet);
+
+    let pinned = async |computer: &Computer| {
+        let overview = serde_json::to_value(computer.app.overview().await.unwrap()).unwrap();
+        overview["people"][0]["pinned"]["text"].clone()
+    };
+    let start = PageStartDto::Newest;
+    let shown = host.app.messages(&guest_id, start, 1).await.unwrap();
+    let id = serde_json::to_value(shown).unwrap()[0]["id"].clone();
+    let message: ReferenceDto =
+        serde_json::from_value(serde_json::json!({ "mine": false, "id": id })).unwrap();
+    host.app
+        .pin_message(&guest_id, Some(&message))
+        .await
+        .unwrap();
+    assert_eq!(pinned(&host).await, "без звука");
+    until("the pin", async || pinned(&guest).await == "без звука").await;
+    guest.app.pin_message(&host_id, None).await.unwrap();
+    until("no pin", async || pinned(&host).await.is_null()).await;
+}

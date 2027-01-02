@@ -109,6 +109,8 @@ pub(crate) struct GroupDto {
     added_at: u64,
     /// The group of one for what the owner saves for themselves.
     saved: bool,
+    /// The message that everyone sees pinned.
+    pinned: Option<GroupQuoteDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -250,8 +252,14 @@ impl GroupDto {
             at: message.stored_at,
         });
         let saved = store.setting(SAVED)?.as_deref() == Some(group.id.as_bytes());
+        let pinned = store.group_pinned(&group.id)?;
+        let pinned = pinned.map(|target| quote(store, &group.id, &names, target));
+        let pinned = pinned
+            .transpose()?
+            .filter(|quote| quote.state == QuoteState::Known);
         Ok(Self {
             saved,
+            pinned,
             id: hex(group.id.as_bytes()),
             name: group.name,
             standing: match group.standing {
@@ -508,10 +516,22 @@ impl App {
             text: draft.text,
             files: self.paths.outgoing(&draft.files)?,
             reply_to: reply_to.transpose()?,
+            quiet: draft.quiet,
         };
         self.messenger()?.send_to_group(group, outgoing).await?;
         self.paths.forget(&draft.files);
         Ok(())
+    }
+
+    /// Pins a message for the whole group, or takes the pin away.
+    pub(crate) async fn pin_in_group(
+        &self,
+        group: &str,
+        message: Option<&str>,
+    ) -> Result<(), Code> {
+        let group = parse_group(group)?;
+        let message = message.map(parse_entry).transpose()?;
+        Ok(self.messenger()?.pin_in_group(group, message).await?)
     }
 
     pub(crate) async fn edit_in_group(
@@ -656,6 +676,7 @@ mod tests {
             }),
             added_at: 5,
             saved: false,
+            pinned: None,
         };
         let expected = json!({
             "id": "01", "name": "Hiking", "standing": "joined", "role": "creator",
@@ -664,7 +685,7 @@ mod tests {
                 "mine": false, "author": who, "text": "Hi", "fileName": null,
                 "deleted": false, "hidden": false, "at": 7,
             },
-            "addedAt": 5, "saved": false,
+            "addedAt": 5, "saved": false, "pinned": null,
         });
         assert_eq!(to_value(group).unwrap(), expected);
     }

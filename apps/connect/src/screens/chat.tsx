@@ -52,6 +52,7 @@ function Conversation({ person, at }: { person: Person; at: number | undefined }
       unread={person.unread}
       at={at}
       head={<Head person={person} />}
+      pinned={person.pinned}
       first={t.chat.first}
       note={(last) => (isWaiting(last) ? t.chat.waitNote(name) : null)}
       canRead={!isLocked}

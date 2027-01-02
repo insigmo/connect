@@ -28,6 +28,7 @@ const group: Group = {
   last: null,
   addedAt: 1,
   saved: false,
+  pinned: null,
 };
 
 describe('a mention', () => {

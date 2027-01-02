@@ -22,6 +22,7 @@ async fn a_stranger_learns_nothing_and_leaves_nothing() {
     let message = Message::Event(ConversationEvent {
         id: event.id,
         event: event.encode(),
+        quiet: false,
     });
     let _ = conn.send_message(&message.encode()).await;
     // Not even a hello comes before the end.
@@ -45,7 +46,12 @@ async fn messages_of_a_newer_version_are_ignored() {
     // has to know.
     let id = EventId::generate().unwrap();
     let event = vec![99, 1, 2, 3];
-    tell(&conn, &Message::Event(ConversationEvent { id, event })).await;
+    let unreadable = ConversationEvent {
+        id,
+        event,
+        quiet: false,
+    };
+    tell(&conn, &Message::Event(unreadable)).await;
     let expected = Message::Acknowledgement(Acknowledgement { event: id });
     assert_eq!(hear(&conn).await, expected);
     let contact = rogue.id();

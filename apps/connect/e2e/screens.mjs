@@ -87,6 +87,12 @@ const screens = [
     await open('Марина')(page);
     await rowMenu(page);
   }],
+  ['chat-pinned', 'people', async (page) => {
+    await open('Марина')(page);
+    await rowMenu(page);
+    await open('Закрепить')(page);
+    await page.locator('.pinned-bar').waitFor();
+  }],
   ['chat-choose', 'people', async (page) => {
     await open('Марина')(page);
     await rowMenu(page);

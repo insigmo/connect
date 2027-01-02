@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import type { Message, MessageFile } from '../backend/types';
+import type { Message, MessageFile, Quote } from '../backend/types';
 import { clock, messageTime, plain } from '../format';
 import { t } from '../i18n';
 import { useHold } from '../hold';
@@ -309,6 +309,8 @@ interface MessageMenuProps {
   talk: Talk;
   at: Point;
   canChange: boolean;
+  /** What is pinned in this conversation. */
+  pinned: Quote | null;
   onRecipients?: ((message: Message) => void) | undefined;
   onForward: () => void;
   onChoose: () => void;
@@ -317,7 +319,8 @@ interface MessageMenuProps {
 }
 
 export function MessageMenu(props: MessageMenuProps) {
-  const { message, talk, at, canChange, onRecipients, onForward, onChoose, onRemove, onClose } = props;
+  const { message, talk, at, canChange, pinned, onRecipients, onForward, onChoose, onRemove, onClose } = props;
+  const isPinned = pinned !== null && pinned.id === message.id && pinned.mine === message.mine;
   const store = useStore();
   const isLocked = store.state.status.phase === 'ready' && store.state.status.locked;
   const own = message.reactions.find((entry) => entry.mine)?.reaction;
@@ -351,6 +354,14 @@ export function MessageMenu(props: MessageMenuProps) {
         {canChange && (
           <MenuItem icon="reply" onClick={then(() => answer(store, talk, message))}>
             {t.chat.reply}
+          </MenuItem>
+        )}
+        {canChange && !message.call && (
+          <MenuItem
+            icon={isPinned ? 'unpin' : 'pin'}
+            onClick={then(() => void store.attempt(talk.pin(isPinned ? null : { mine: message.mine, id: message.id })))}
+          >
+            {isPinned ? t.chat.unpin : t.chat.pin}
           </MenuItem>
         )}
         {canChange && message.mine && (

@@ -229,6 +229,9 @@ export const en: Texts = {
   },
 
   chat: {
+    pin: 'Pin',
+    unpin: 'Unpin',
+    pinned: 'Pinned',
     popOut: 'Open in a window of its own',
     choose: 'Choose whom to talk to',
     log: (name: string) => `Conversation with ${name}`,
@@ -512,6 +515,8 @@ export const en: Texts = {
   },
 
   later: {
+    how: 'How to send',
+    quiet: 'Send without sound',
     title: 'Send later',
     text: 'The message leaves at this time if the app is running then: there is no server that would send it for you.',
     when: 'When to send',
@@ -519,7 +524,7 @@ export const en: Texts = {
     planned: 'Scheduled. Find or cancel it in Settings, among what waits to be sent.',
     waiting: 'Scheduled',
     cancel: 'Cancel sending',
-    hold: 'Hold to send later',
+    hold: 'Hold for no sound or later',
   },
 
   media: {
@@ -823,6 +828,7 @@ export const en: Texts = {
       'Key combinations of your own, a few words about yourself, what was copied.',
       'The page "Network": your own servers and the path to each contact.',
       'A chat in a window of its own, and finding contacts in the local network.',
+      'Saved messages, polls in groups, a pinned message and sending without sound.',
     ],
   },
 

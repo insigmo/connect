@@ -68,6 +68,13 @@ pub(crate) enum GroupAction {
         target: EntryHash,
         reaction: Option<String>,
     },
+    /// Pins a message for the whole group, or takes the pin away. Older versions keep
+    /// the entry without effect.
+    Pin {
+        target: Option<EntryHash>,
+        /// One more than the highest that the author knows. The highest counts.
+        revision: u32,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +84,10 @@ pub(crate) struct GroupChange {
     /// When the author claims to have made the change, in Unix seconds.
     pub(crate) sent_at: u64,
     pub(crate) action: GroupAction,
+    /// A message that is to make no sound. It follows the rest in one byte, which
+    /// older versions pass over.
+    #[serde(skip)]
+    pub(crate) quiet: bool,
 }
 
 impl GroupChange {
@@ -87,18 +98,24 @@ impl GroupChange {
             salt,
             sent_at,
             action,
+            quiet: false,
         })
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
         // As for the events of conversations: nothing can go wrong in memory.
-        postcard::to_stdvec(self).expect("in-memory types always serialise")
+        let mut bytes = postcard::to_stdvec(self).expect("in-memory types always serialise");
+        if self.quiet {
+            bytes.push(1);
+        }
+        bytes
     }
 
     /// Returns nothing if a newer version wrote it or if it breaks a rule. Such an
     /// entry is kept for the others and has no effect.
     pub(crate) fn decode(payload: &[u8]) -> Option<Self> {
-        let (change, _later_fields) = postcard::take_from_bytes::<Self>(payload).ok()?;
+        let (mut change, later_fields) = postcard::take_from_bytes::<Self>(payload).ok()?;
+        change.quiet = later_fields.first() == Some(&1);
         change.action.validate().is_ok().then_some(change)
     }
 }
@@ -120,6 +137,7 @@ impl GroupAction {
                 check(named, InvalidContent::FileName)
             }
             Self::Edit { text, .. } => is_short(text),
+            Self::Pin { .. } => Ok(()),
             Self::Delete { edits, .. } => check(
                 edits.len() < MAX_GROUP_VERSIONS,
                 InvalidContent::TooManyEdits,

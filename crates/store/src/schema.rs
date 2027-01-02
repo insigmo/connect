@@ -20,11 +20,12 @@ const MIGRATIONS: &[Migration] = &[
     |tx| Ok(tx.execute_batch(VERSION_7)?),
     |tx| Ok(tx.execute_batch(VERSION_8)?),
     |tx| Ok(tx.execute_batch(VERSION_9)?),
+    |tx| Ok(tx.execute_batch(VERSION_10)?),
 ];
 
 /// Version of the tables that this crate makes. It reads the pieces of an
 /// [`export`](crate::Store::export) up to this one.
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 
 /// `outgoing` is 1 for what the owner wrote and 0 for what the contact wrote.
 ///
@@ -281,6 +282,31 @@ ALTER TABLE contacts ADD COLUMN photo_mark BLOB;
 
 const VERSION_9: &str = "
 ALTER TABLE contacts ADD COLUMN about TEXT NOT NULL DEFAULT '';
+";
+
+/// A message that arrives without a sound, and the pinned message of a conversation.
+///
+/// `pin` is the id of the pinned message of a contact, `pin_mine` whether the owner
+/// wrote it and `pin_setter` whether the owner pinned it. In a group everyone keeps
+/// their last change, and the one with the highest revision counts.
+const VERSION_10: &str = "
+ALTER TABLE messages ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE group_messages ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contacts ADD COLUMN pin BLOB;
+ALTER TABLE contacts ADD COLUMN pin_mine INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contacts ADD COLUMN pin_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contacts ADD COLUMN pin_setter INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE group_pins (
+    group_number INTEGER NOT NULL REFERENCES groups ON DELETE CASCADE,
+    author BLOB NOT NULL,
+    period INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    target BLOB,
+    revision INTEGER NOT NULL,
+    sent_at INTEGER NOT NULL,
+    PRIMARY KEY (group_number, author)
+) STRICT;
 ";
 
 pub(crate) fn version(conn: &Connection) -> Result<i64, StoreError> {

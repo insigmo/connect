@@ -84,6 +84,7 @@ macro_rules! handler {
             crate::commands::remove,
             crate::commands::react,
             crate::commands::mark_read,
+            crate::commands::pin_message,
             crate::commands::pick_files,
             crate::commands::shelf::pick_stored,
             crate::commands::shelf::paste_file,
@@ -145,6 +146,7 @@ macro_rules! handler {
             crate::commands::call_history,
             crate::commands::groups::create_group,
             crate::commands::groups::saved_messages,
+            crate::commands::groups::pin_in_group,
             crate::commands::groups::add_to_group,
             crate::commands::groups::remove_from_group,
             crate::commands::groups::set_group_admin,
@@ -513,6 +515,15 @@ pub(crate) async fn react(
     reaction: Option<String>,
 ) -> Result<(), Code> {
     app.react(&contact, &message, reaction).await
+}
+
+#[tauri::command]
+pub(crate) async fn pin_message(
+    app: Shared<'_>,
+    contact: String,
+    message: Option<ReferenceDto>,
+) -> Result<(), Code> {
+    app.pin_message(&contact, message.as_ref()).await
 }
 
 #[tauri::command]

@@ -100,6 +100,8 @@ pub struct Draft {
     pub files: Vec<OutgoingFile>,
     /// The message that this one answers.
     pub reply_to: Option<MessageRef>,
+    /// It is to make no sound where it arrives.
+    pub quiet: bool,
 }
 
 impl Draft {
@@ -606,6 +608,7 @@ impl Messenger {
             text,
             files: outgoing,
             reply_to,
+            quiet,
         } = draft;
         let attachments = if outgoing.is_empty() {
             Vec::new()
@@ -623,13 +626,29 @@ impl Messenger {
         };
         let queued = self
             .change_conversation(contact, move |store| {
-                store.send_message(&contact, message.id, content, now())
+                store.send_message(&contact, message.id, content, now())?;
+                if quiet {
+                    store.set_quiet(&contact, message)?;
+                }
+                Ok(())
             })
             .await;
         if queued.is_err() {
             self.release(contact, used).await?;
         }
         queued.map(|()| message)
+    }
+
+    /// Pins a message for both sides of a conversation, or takes the pin away.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::pin_message`] or another [`Error`].
+    pub async fn pin(&self, contact: ProfileId, message: Option<MessageRef>) -> Result<(), Error> {
+        self.change_conversation(contact, move |store| {
+            store.pin_message(&contact, message, now())
+        })
+        .await
     }
 
     /// Changes the text of one of the owner's messages.

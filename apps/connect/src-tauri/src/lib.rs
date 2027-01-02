@@ -225,7 +225,7 @@ fn report(events: &AppHandle, event: AppEvent) {
         let _ = window.request_user_attention(attention);
     }
     #[cfg(desktop)]
-    if matches!(event, AppEvent::Notice { .. })
+    if matches!(&event, AppEvent::Notice { notice } if !notice.quiet)
         && let Some(window) = events.get_webview_window(WINDOW)
     {
         let attention = Some(tauri::UserAttentionType::Informational);

@@ -2,7 +2,7 @@
 
 import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Message } from '../backend/types';
+import type { Message, Quote } from '../backend/types';
 import { loadAround, type Loaded, loadNewer, loadNewest, loadOlder, loadUnread, type Read, reload } from '../conversation';
 import { dayTitle, isSameDay, messageTime, nowSeconds } from '../format';
 import { errorText, t } from '../i18n';
@@ -11,14 +11,14 @@ import { hasKeyboard } from '../platform';
 import { toggle } from '../shelf';
 import { useStore, useValue } from '../store';
 import type { Talk } from '../talk';
-import { IconButton, Unread } from '../ui';
+import { Icon, IconButton, Unread } from '../ui';
 import { isVoice, type Sound } from '../voice';
 import { CallRow } from './call';
 import { Composer } from './composer';
 import { soundOf } from './file';
 import { FindBar } from './find';
 import { canForward, ForwardDialog } from './forward';
-import { answer, edit, keyOf, MessageMenu, MessageRow, RemoveDialog, transcript } from './message';
+import { answer, edit, keyOf, MessageMenu, MessageRow, RemoveDialog, transcript, quoteText } from './message';
 import { picturesOf, type Shown, Viewer } from './viewer';
 
 /** Distance in pixels from an end of the list at which more is loaded. */
@@ -47,6 +47,8 @@ interface ThreadProps {
   unread: number;
   at: number | undefined;
   head: ComponentChildren;
+  /** The message that everyone in the conversation sees pinned. */
+  pinned: Quote | null;
   /** Stands above the first message. */
   first: string;
   /** Stands below the last message. */
@@ -339,6 +341,26 @@ export function Thread(props: ThreadProps) {
       ) : (
         props.head
       )}
+      {props.pinned && (
+        <div class="pinned-bar">
+          <Icon name="pin" />
+          <button
+            type="button"
+            onClick={() => {
+              const position = props.pinned!.position;
+              if (position === null) return;
+              setAtEnd(false);
+              void showMessage(position);
+            }}
+          >
+            <strong>{t.chat.pinned}</strong>
+            <span>{quoteText(props.pinned)}</span>
+          </button>
+          {!props.stopped && (
+            <IconButton icon="close" class="plain" label={t.chat.unpin} onClick={() => void store.attempt(talk.pin(null))} />
+          )}
+        </div>
+      )}
       <div
         class="scroll"
         ref={list}
@@ -421,6 +443,7 @@ export function Thread(props: ThreadProps) {
           talk={talk}
           at={menu.at}
           canChange={!props.stopped}
+          pinned={props.pinned}
           onRecipients={props.onRecipients}
           onForward={() => setForwarded([inMenu])}
           onChoose={() => setChosen([menu.key])}

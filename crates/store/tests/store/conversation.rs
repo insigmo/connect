@@ -698,3 +698,66 @@ fn a_cleared_conversation_stays_empty_on_this_device_only() {
     assert_eq!(bob.texts(profile(1)), ["after"]);
     assert_eq!(alice.reopen().texts(profile(2)), ["after"]);
 }
+
+#[test]
+fn both_sides_see_the_same_pin_and_the_newer_one_wins() {
+    let (mut alice, mut bob) = alice_and_bob();
+    let first = alice.say(profile(2), 1, "first");
+    let second = alice.say(profile(2), 2, "second");
+    deliver(&mut alice, &mut bob);
+    let pin = |person: &mut Person, with: u8, target| {
+        person
+            .store
+            .pin_message(&profile(with), target, NOW)
+            .unwrap();
+    };
+    let pinned = |person: &Person, with: u8| person.store.pinned(&profile(with)).unwrap();
+
+    pin(&mut alice, 2, Some(first));
+    assert_eq!(deliver(&mut alice, &mut bob), [APPLIED]);
+    assert_eq!(pinned(&bob, 1), Some(first));
+
+    // Both at once: the two devices agree on one of them.
+    pin(&mut alice, 2, Some(second));
+    pin(&mut bob, 1, None);
+    deliver(&mut alice, &mut bob);
+    deliver(&mut bob, &mut alice);
+    assert_eq!(pinned(&alice, 2), pinned(&bob, 1));
+
+    pin(&mut bob, 1, Some(second));
+    deliver(&mut bob, &mut alice);
+    assert_eq!(pinned(&alice.reopen(), 2), Some(second));
+
+    let unknown = bob.store.pin_message(&profile(1), Some(by(1, 9)), NOW);
+    assert!(matches!(unknown, Err(StoreError::UnknownMessage)));
+    let foreign = event(Change::Pin {
+        target: Some(by(3, 1)),
+        revision: 99,
+    });
+    let outcome = bob.store.receive(&profile(1), &foreign, NOW).unwrap();
+    assert!(matches!(outcome, ReceiveOutcome::Rejected(_)));
+}
+
+#[test]
+fn a_message_can_ask_to_make_no_sound() {
+    let (mut alice, mut bob) = alice_and_bob();
+    let loud = alice.say(profile(2), 1, "loud");
+    let quiet = alice.say(profile(2), 2, "quiet");
+    alice.store.set_quiet(&profile(2), quiet).unwrap();
+    let waiting = alice.queue(profile(2));
+    let flags: Vec<_> = waiting
+        .iter()
+        .map(|event| alice.store.is_quiet(&profile(2), event.id).unwrap())
+        .collect();
+    assert_eq!(flags, [false, true]);
+
+    deliver(&mut alice, &mut bob);
+    // What arrives is marked by whoever hands it over.
+    bob.store.set_quiet(&profile(1), quiet).unwrap();
+    let seen: Vec<_> = bob
+        .conversation(profile(1))
+        .iter()
+        .map(|message| (message.reference, message.quiet))
+        .collect();
+    assert_eq!(seen, [(loud, false), (quiet, true)]);
+}

@@ -20,6 +20,7 @@ const GROUP: Group = {
   last: null,
   addedAt: 5,
   saved: false,
+  pinned: null,
 };
 const own: Message = { ...message, id: '02', position: 2, mine: true, text: 'Моё' };
 const picture = (hash: string) => ({ hash, name: `${hash}.png`, size: 10, state: 'present' as const });
@@ -366,5 +367,39 @@ describe('saved messages', () => {
     expect(names()).toContain(t.saved.title);
     // No page about members, and no way to add any.
     expect(document.querySelector(`.chead [aria-label="${t.group.title}"]`)).toBeNull();
+  });
+});
+
+describe('a pinned message and sending without sound', () => {
+  const pin = { mine: false, id: message.id, state: 'known' as const, text: 'Встреча в восемь', fileName: null, position: 1 };
+
+  it('pins from the menu of a message', async () => {
+    const { sent } = await open([message]);
+    expect(document.querySelector('.pinned-bar')).toBeNull();
+    await rightClick(document.querySelector('.row .m')!);
+    await press(t.chat.pin);
+    expect(sent('pinMessage')).toEqual([[person.id, { mine: false, id: message.id }]]);
+  });
+
+  it('shows what is pinned above the conversation and takes it away', async () => {
+    const { sent } = await open([message], {}, { people: [{ ...person, pinned: pin }] });
+    expect(document.querySelector('.pinned-bar')!.textContent).toContain('Встреча в восемь');
+    await press(t.chat.unpin);
+    // The same from the menu of the message.
+    await rightClick(document.querySelector('.row .m')!);
+    const items = [...document.querySelectorAll<HTMLButtonElement>('.menu button')];
+    await act(async () => items.find((item) => item.textContent === t.chat.unpin)!.click());
+    expect(sent('pinMessage')).toEqual([
+      [person.id, null],
+      [person.id, null],
+    ]);
+  });
+
+  it('sends without sound from the dialog behind the button', async () => {
+    const { sent } = await open([message]);
+    await write('.send textarea', 'тихо');
+    await rightClick(document.querySelector('.holds')!);
+    await press(t.later.quiet);
+    expect(sent('send')).toEqual([[person.id, { text: 'тихо', files: [], replyTo: null, quiet: true }]]);
   });
 });

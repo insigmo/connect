@@ -26,6 +26,8 @@ pub struct GroupDraft {
     pub files: Vec<OutgoingFile>,
     /// The message that this one answers.
     pub reply_to: Option<EntryHash>,
+    /// It is to make no sound where it arrives.
+    pub quiet: bool,
 }
 
 impl GroupDraft {
@@ -215,6 +217,7 @@ impl Messenger {
             text,
             files: outgoing,
             reply_to,
+            quiet,
         } = draft;
         // The name of the message is known only when it is signed, and what is signed names
         // the files. Until then something else has to keep them.
@@ -233,7 +236,7 @@ impl Messenger {
             reply_to,
         };
         let sent = self
-            .store_group_message(group, content, hashes.clone())
+            .store_group_message(group, content, quiet, hashes.clone())
             .await;
         if !hashes.is_empty() {
             self.context.files.post(move |files| {
@@ -252,6 +255,7 @@ impl Messenger {
         &self,
         group: GroupId,
         message: GroupContent,
+        quiet: bool,
         hashes: Vec<ContentHash>,
     ) -> Result<EntryHash, Error> {
         let context = self.context.clone();
@@ -272,11 +276,32 @@ impl Messenger {
                 });
                 Ok(result.recv().map_err(|_| Error::Stopped)??)
             };
-            let id = store.send_group_message(&context.signer(), &group, message, now(), keep)?;
+            let signer = context.signer();
+            let id = if quiet {
+                store.send_quiet_group_message(&signer, &group, message, now(), keep)?
+            } else {
+                store.send_group_message(&signer, &group, message, now(), keep)?
+            };
             let _ = store.retry_group_now(&group);
             Ok::<_, Error>(id)
         };
         self.context.db.run(send).await?
+    }
+
+    /// Pins a message for the whole group, or takes the pin away.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::pin_in_group`] or another [`Error`].
+    pub async fn pin_in_group(
+        &self,
+        group: GroupId,
+        message: Option<EntryHash>,
+    ) -> Result<(), Error> {
+        self.change_group(group, move |store, signer| {
+            store.pin_in_group(signer, &group, message, now())
+        })
+        .await
     }
 
     /// Changes the text of one of the owner's messages.

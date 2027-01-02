@@ -187,6 +187,14 @@ pub enum Change {
         /// The messages that were read.
         messages: Vec<MessageId>,
     },
+    /// Pins a message of the conversation for both sides, or takes the pin away.
+    /// Versions before 4 of the protocol do not know it.
+    Pin {
+        /// The message, or nothing.
+        target: Option<MessageRef>,
+        /// One more than the highest that the sender knows. The highest wins.
+        revision: u32,
+    },
 }
 
 impl fmt::Debug for Change {
@@ -219,6 +227,11 @@ impl fmt::Debug for Change {
                 .field("reaction", &reaction.as_deref().map(Redacted))
                 .finish(),
             Self::Read { messages } => f.debug_struct("Read").field("messages", messages).finish(),
+            Self::Pin { target, revision } => f
+                .debug_struct("Pin")
+                .field("target", target)
+                .field("revision", revision)
+                .finish(),
         }
     }
 }
@@ -382,6 +395,10 @@ pub(crate) fn validate(
             messages.len() <= MAX_READ_MESSAGES,
             InvalidContent::TooManyRead,
         ),
+        Change::Pin { target, .. } => target.map_or(Ok(()), |target| {
+            let takes_part = target.author == *owner || target.author == *contact;
+            check(takes_part, InvalidContent::ForeignAuthor)
+        }),
     }
 }
 

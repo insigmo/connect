@@ -14,6 +14,8 @@ export interface Talk {
   edit(message: string, text: string): Promise<void>;
   remove(message: string): Promise<void>;
   react(message: MessageRef, reaction: string | null): Promise<void>;
+  /** Pins a message for everyone in the conversation, or takes the pin away. */
+  pin(message: MessageRef | null): Promise<void>;
   markRead(through: number): Promise<void>;
   requestFile(message: string, hash: string): Promise<void>;
 }
@@ -26,6 +28,7 @@ export const talkWith = (backend: Backend, contact: string): Talk => ({
   edit: (message, text) => backend.edit(contact, message, text),
   remove: (message) => backend.remove(contact, message),
   react: (message, reaction) => backend.react(contact, message, reaction),
+  pin: (message) => backend.pinMessage(contact, message),
   markRead: (through) => backend.markRead(contact, through),
   requestFile: (message, hash) => backend.requestFile(contact, message, hash),
 });
@@ -42,6 +45,7 @@ export const talkIn = (backend: Backend, group: string): Talk => ({
   edit: (message, text) => backend.editInGroup(group, message, text),
   remove: (message) => backend.deleteInGroup(group, message),
   react: (message, reaction) => backend.reactInGroup(group, message.id, reaction),
+  pin: (message) => backend.pinInGroup(group, message?.id ?? null),
   markRead: (through) => backend.markGroupRead(group, through),
   requestFile: (message, hash) => backend.requestGroupFile(group, message, hash),
 });

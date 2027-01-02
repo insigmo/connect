@@ -34,6 +34,7 @@ const group: Group = {
   last: null,
   addedAt: 2,
   saved: false,
+  pinned: null,
 };
 const from = (author: Member, change: Partial<Message> = {}): Message => ({
   ...message,

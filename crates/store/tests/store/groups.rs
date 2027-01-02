@@ -1040,3 +1040,38 @@ fn chains_that_nobody_was_let_in_for_are_not_wanted() {
     }
     assert_eq!(stored, 31);
 }
+
+#[test]
+fn a_group_shares_one_pin_and_knows_which_message_is_quiet() {
+    let (group, mut members) = group_of(3);
+    let first = members[0].say(&group, "first");
+    let quiet =
+        members[1]
+            .act(|store, signer| {
+                let content = GroupContent::text("quiet");
+                store.send_quiet_group_message(signer, &group, content, NOW, |_| {
+                    Ok::<_, StoreError>(())
+                })
+            })
+            .unwrap();
+    meet(&mut members, &group);
+    assert!(members[2].message(&group, quiet).quiet);
+    assert!(!members[2].message(&group, first).quiet);
+
+    let pin = |member: &mut Member, target| {
+        member
+            .act(|store, signer| store.pin_in_group(signer, &group, target, NOW))
+            .unwrap();
+    };
+    let pinned = |member: &Member| member.person.store.group_pinned(&group).unwrap();
+    pin(&mut members[1], Some(first));
+    meet(&mut members, &group);
+    assert!(members.iter().all(|member| pinned(member) == Some(first)));
+    // Whoever has seen a pin replaces it, whatever their place in the order of members.
+    pin(&mut members[2], Some(quiet));
+    meet(&mut members, &group);
+    assert!(members.iter().all(|member| pinned(member) == Some(quiet)));
+    pin(&mut members[0], None);
+    meet(&mut members, &group);
+    assert!(members.iter().all(|member| pinned(member).is_none()));
+}

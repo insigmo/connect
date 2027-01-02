@@ -45,6 +45,7 @@ async fn send_one(messenger: &Messenger, message: &ScheduledDto) -> Result<(), C
             text,
             files: Vec::new(),
             reply_to: None,
+            quiet: false,
         };
         messenger.send_to_group(parse_group(group)?, draft).await?;
     } else {
@@ -52,6 +53,7 @@ async fn send_one(messenger: &Messenger, message: &ScheduledDto) -> Result<(), C
             text,
             files: Vec::new(),
             reply_to: None,
+            quiet: false,
         };
         messenger.send(parse_profile(&message.talk)?, draft).await?;
     }

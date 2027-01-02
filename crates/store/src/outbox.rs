@@ -89,6 +89,25 @@ impl Store {
         Ok(events)
     }
 
+    /// Whether the message that a waiting event carries is to make no sound.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn is_quiet(&self, contact: &ProfileId, event: EventId) -> Result<bool, StoreError> {
+        let (contact_id, _) =
+            find_contact(&self.conn, contact)?.ok_or(StoreError::UnknownContact)?;
+        let quiet = self
+            .conn
+            .prepare_cached(
+                "SELECT messages.quiet FROM outbox JOIN messages ON messages.id = outbox.message
+                 WHERE outbox.contact = ?1 AND event_id = ?2 AND is_message = 1",
+            )?
+            .query_row(params![contact_id, event.as_bytes()], |row| row.get(0))
+            .optional()?;
+        Ok(quiet.unwrap_or(false))
+    }
+
     /// Records that `contact` confirmed an event, which removes it from the
     /// queue, and ends any waiting for a retry. Returns `false` if the event
     /// was not in this contact's queue, for example after a second

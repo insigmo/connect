@@ -18,6 +18,7 @@ export const person: Person = {
   addedAt: 1,
   photo: null,
   about: '',
+  pinned: null,
   last: null,
 };
 export const message: Message = {

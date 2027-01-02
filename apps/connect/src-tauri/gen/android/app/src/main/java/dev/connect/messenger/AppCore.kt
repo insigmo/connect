@@ -61,6 +61,8 @@ internal class Notice(from: JSONObject) {
   val text = from.textOrNull("text")
   val file = from.textOrNull("file")
   val isMissedCall = from.getBoolean("missedCall")
+  /** Everything new asks to make no sound. */
+  val isQuiet = from.getBoolean("quiet")
   val unread = from.getInt("unread")
 
   private fun JSONObject.textOrNull(name: String) = if (isNull(name)) null else getString(name)

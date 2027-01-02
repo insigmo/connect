@@ -97,7 +97,7 @@ describe('the name of a voice message', () => {
     const { backend } = standIn({ people });
     await show(backend);
     expect(document.querySelector('.card .last')!.textContent).toBe(t.people.you + t.voice.title);
-    const notice = { talk: person.id, request: false, group: false, title: 'Марина', author: null, text: null, file: NAME, missedCall: false, unread: 1 };
+    const notice = { talk: person.id, request: false, group: false, title: 'Марина', author: null, text: null, file: NAME, missedCall: false, quiet: false, unread: 1 };
     expect(t.notices.show(notice).text).toBe(t.voice.title);
   });
 });

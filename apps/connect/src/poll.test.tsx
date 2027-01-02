@@ -17,6 +17,7 @@ const GROUP: Group = {
   last: null,
   addedAt: 5,
   saved: false,
+  pinned: null,
 };
 const TEXT = '📊 Куда?\n1️⃣ Лес\n2️⃣ Озеро';
 

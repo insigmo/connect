@@ -14,7 +14,7 @@ use connect_core::{
 use connect_net::{Connection, MAX_INTRODUCTION_RELAYS, MessageError, PeerAddress};
 use connect_store::{
     AddContactOutcome, Change, ContactState, Event as ConversationChange, EventId, FollowState,
-    ReceiveOutcome, Store, StoreError,
+    MessageRef, ReceiveOutcome, Store, StoreError,
 };
 use tokio::{
     select,
@@ -36,8 +36,9 @@ use crate::{
     },
     peers::{Dial, Session},
     protocol::{
-        Acknowledgement, Card, ConversationEvent, FIRST_WITH_GROUPS, Hello, MAX_FILE_REQUESTS,
-        MAX_UNACKNOWLEDGED, Message, Outdated, Photo, Signal, VERSION, Violation,
+        Acknowledgement, Card, ConversationEvent, FIRST_WITH_GROUPS, FIRST_WITH_PINS, Hello,
+        MAX_FILE_REQUESTS, MAX_UNACKNOWLEDGED, Message, Outdated, Photo, Signal, VERSION,
+        Violation,
     },
     transfer::{self, Answer},
 };
@@ -535,9 +536,26 @@ async fn send_events(context: &Arc<Context>, session: &Session, outbound: &Outbo
         sent.retain(|id| events.iter().any(|event| event.id == *id));
         for event in events {
             if sent.insert(event.id) {
+                let id = event.id;
+                let is_unknown = matches!(event.change, Change::Pin { .. })
+                    && session.version() < FIRST_WITH_PINS;
+                if is_unknown {
+                    // An older version could not read it: it does without the pin.
+                    context
+                        .db
+                        .run(move |store| store.acknowledge(&contact, id))
+                        .await??;
+                    continue;
+                }
+                let quiet = matches!(event.change, Change::Message { .. })
+                    && context
+                        .db
+                        .run(move |store| store.is_quiet(&contact, id))
+                        .await??;
                 let message = Message::Event(ConversationEvent {
-                    id: event.id,
+                    id,
                     event: event.encode(),
+                    quiet,
                 });
                 outbound.send(&message).await?;
             }
@@ -683,7 +701,7 @@ impl Reader<'_> {
 
     async fn event(&self, message: ConversationEvent) -> Result<(), End> {
         let contact = self.session.contact;
-        let id = message.id;
+        let (id, quiet) = (message.id, message.quiet);
         match ConversationChange::decode(&message.event) {
             Ok(event) if event.id == id => {
                 let has_files = matches!(
@@ -693,7 +711,7 @@ impl Reader<'_> {
                 let (outcome, unused) = self
                     .context
                     .db
-                    .run(move |store| receive(store, &contact, &event, now()))
+                    .run(move |store| receive(store, &contact, &event, quiet, now()))
                     .await??;
                 if !outcome.should_acknowledge() {
                     return Err(End::Refused);
@@ -742,6 +760,7 @@ fn receive(
     store: &mut Store,
     contact: &ProfileId,
     event: &ConversationChange,
+    quiet: bool,
     now: u64,
 ) -> Result<(ReceiveOutcome, files::Uses), StoreError> {
     let used = match &event.change {
@@ -751,6 +770,16 @@ fn receive(
         _ => Vec::new(),
     };
     let outcome = store.receive(contact, event, now)?;
+    if quiet
+        && outcome == ReceiveOutcome::Applied
+        && let Change::Message { id, .. } = event.change
+    {
+        let message = MessageRef {
+            author: *contact,
+            id,
+        };
+        store.set_quiet(contact, message)?;
+    }
     Ok((outcome, used))
 }
 

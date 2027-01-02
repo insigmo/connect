@@ -141,6 +141,7 @@ const person = (personId: string, name: string, more: Partial<Person> = {}): Per
   last: null,
   photo: null,
   about: '',
+  pinned: null,
   ...more,
 });
 
@@ -215,6 +216,7 @@ let groups: Group[] = scene.startsWith('group')
         last: null,
         addedAt: now - 86_400,
         saved: false,
+        pinned: null,
       },
       {
         id: CHOIR,
@@ -227,6 +229,7 @@ let groups: Group[] = scene.startsWith('group')
         last: null,
         addedAt: now,
         saved: false,
+        pinned: null,
       },
     ]
   : [];
@@ -652,11 +655,21 @@ export const backend: Backend = {
     emit({ type: 'people' });
   },
 
+  async pinMessage(contact, reference) {
+    const found = reference && conversation(contact).find((entry) => entry.mine === reference.mine && entry.id === reference.id);
+    find(contact).pinned = found ? quoteOf(found) : null;
+    changed(contact);
+  },
+  async pinInGroup(group, id) {
+    const found = id && (groupMessages[group] ?? []).find((entry) => entry.id === id);
+    findGroup(group).pinned = found ? quoteOf(found) : null;
+    groupChanged(group);
+  },
   async savedMessages() {
     const found = groups.find((entry) => entry.saved);
     if (found) return found.id;
     const group = '5a'.repeat(32);
-    groups.push({ id: group, name: null, standing: 'joined', role: 'creator', invitedBy: [], members: [me], unread: 0, last: null, addedAt: Math.floor(Date.now() / 1000), saved: true });
+    groups.push({ id: group, name: null, standing: 'joined', role: 'creator', invitedBy: [], members: [me], unread: 0, last: null, addedAt: Math.floor(Date.now() / 1000), saved: true, pinned: null });
     emit({ type: 'groups' });
     return group;
   },
@@ -675,6 +688,7 @@ export const backend: Backend = {
       last: null,
       addedAt: Math.floor(Date.now() / 1000),
       saved: false,
+      pinned: null,
     });
     emit({ type: 'groups' });
     return group;

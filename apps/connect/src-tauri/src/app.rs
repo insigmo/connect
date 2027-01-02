@@ -694,6 +694,7 @@ impl App {
             text: draft.text,
             files: self.paths.outgoing(&draft.files)?,
             reply_to: reply_to.transpose()?,
+            quiet: draft.quiet,
         };
         messenger.send(contact, outgoing).await?;
         // Only now, so that the user can try again after a failure.
@@ -733,6 +734,18 @@ impl App {
         let contact = parse_profile(contact)?;
         let message = message.parse(messenger.profile(), contact)?;
         Ok(messenger.react(contact, message, reaction).await?)
+    }
+
+    /// Pins a message for both sides, or takes the pin away.
+    pub(crate) async fn pin_message(
+        &self,
+        contact: &str,
+        message: Option<&ReferenceDto>,
+    ) -> Result<(), Code> {
+        let messenger = self.messenger()?;
+        let contact = parse_profile(contact)?;
+        let message = message.map(|message| message.parse(messenger.profile(), contact));
+        Ok(messenger.pin(contact, message.transpose()?).await?)
     }
 
     pub(crate) async fn mark_read(&self, contact: &str, through: i64) -> Result<(), Code> {

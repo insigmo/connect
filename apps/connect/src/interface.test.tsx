@@ -630,7 +630,7 @@ describe('the interface', () => {
     const takeOpenedTalk = vi.fn<Backend['takeOpenedTalk']>().mockResolvedValueOnce(null).mockResolvedValue(person.id);
     const { backend, sent, emit } = standIn({ people: [person] }, [message], { takeOpenedTalk });
     const store = await show(backend);
-    const nothing = { request: false, group: false, title: null, author: null, text: null, file: null, missedCall: false, unread: 2 };
+    const nothing = { request: false, group: false, title: null, author: null, text: null, file: null, missedCall: false, quiet: false, unread: 2 };
     await emit({ type: 'notice', notice: { ...nothing, talk: person.id, title: 'Марина', text: 'Привет' } });
     await emit({ type: 'notice', notice: { ...nothing, talk: person.id } });
     expect(sent('showNotice')).toEqual([['Марина', 'Привет'], ['Новое сообщение', '2 новых сообщения']]);

@@ -94,7 +94,9 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
 
   // Files are only held until the app closes, so they cannot wait for a later time.
   const canPlan = !editing && !replyTo && files.length === 0 && text.trim() !== '';
-  const plan = () => canPlan && setPlanning(true);
+  // The same dialog also sends without a sound.
+  const canHold = !editing && canSend;
+  const plan = () => canHold && setPlanning(true);
   const hold = useHold(plan);
 
   /** What stands for the file when it is sent: a smaller copy of a picture, if wished. */
@@ -106,12 +108,13 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
     if (!smaller || (!isJpeg(file.name) && smaller.length >= file.size)) return file.token;
     return (await backend.pasteFile(file.name.replace(/\.\w+$/, '.jpg'), smaller)).token;
   };
-  const sendWithFiles = async () => {
+  const sendWithFiles = async (quiet: boolean) => {
     const tokens: string[] = [];
     const originals = files.map((file) => file.token);
     try {
       for (const file of files) tokens.push(await prepared(file));
-      await talk.send({ text: text.trim(), files: tokens, replyTo: replyTo && { mine: replyTo.mine, id: replyTo.id } });
+      const answered = replyTo && { mine: replyTo.mine, id: replyTo.id };
+      await talk.send({ text: text.trim(), files: tokens, replyTo: answered, ...(quiet && { quiet }) });
     } catch (error) {
       // The copies are made again the next time.
       const copies = tokens.filter((token) => !originals.includes(token));
@@ -122,10 +125,10 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
     if (replaced.length > 0) void backend.forgetFiles(replaced).catch(() => {});
   };
 
-  const send = async () => {
+  const send = async (quiet = false) => {
     if (!canSend) return;
     setSending(true);
-    const isDone = await store.attempt(editing ? talk.edit(editing.id, text.trim()) : sendWithFiles());
+    const isDone = await store.attempt(editing ? talk.edit(editing.id, text.trim()) : sendWithFiles(quiet));
     setSending(false);
     if (!isDone) return;
     stopHearing();
@@ -324,7 +327,7 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
           ) : (
             <span
               class="holds"
-              title={canPlan ? t.later.hold : undefined}
+              title={canHold ? t.later.hold : undefined}
               {...hold}
               onContextMenu={(event) => {
                 event.preventDefault();
@@ -345,7 +348,13 @@ export function Composer({ talk, name, onSent, onEditLast, onStepReply }: Compos
       {/* A dialog has a form of its own, which must not be inside that of the composer. */}
       {isPolling && <PollDialog talk={talk} onSent={onSent} onClose={() => setPolling(false)} />}
       {isPlanning && (
-        <LaterDialog talk={key} text={text.trim()} onPlanned={() => store.compose(key, emptyComposition)} onClose={() => setPlanning(false)} />
+        <LaterDialog
+          talk={key}
+          text={canPlan ? text.trim() : null}
+          onPlanned={() => store.compose(key, emptyComposition)}
+          onQuiet={() => void send(true)}
+          onClose={() => setPlanning(false)}
+        />
       )}
     </>
   );

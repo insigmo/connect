@@ -123,6 +123,8 @@ pub struct Message {
     /// content is empty. A call can only be read: nobody can answer, change or
     /// delete it.
     pub call: Option<CallRecord>,
+    /// Its author asked that it makes no sound.
+    pub quiet: bool,
 }
 
 /// Which part of a conversation to read.
@@ -223,6 +225,83 @@ impl Store {
             fill_slot(&tx, contact_id, &slot, true, &owner, content, now, now)?;
         }
         enqueue(&tx, contact_id, change, Some(slot.id), now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Marks a message as one that is to make no sound: when it is sent, or on arrival.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn set_quiet(
+        &mut self,
+        contact: &ProfileId,
+        message: MessageRef,
+    ) -> Result<(), StoreError> {
+        let (contact_id, _) =
+            find_contact(&self.conn, contact)?.ok_or(StoreError::UnknownContact)?;
+        self.conn.execute(
+            "UPDATE messages SET quiet = 1
+             WHERE contact = ?1 AND outgoing = ?2 AND message_id = ?3",
+            params![
+                contact_id,
+                message.author == self.owner,
+                message.id.as_bytes()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The message that is pinned in the conversation, if one is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownContact`] or a database error.
+    pub fn pinned(&self, contact: &ProfileId) -> Result<Option<MessageRef>, StoreError> {
+        let (contact_id, _) =
+            find_contact(&self.conn, contact)?.ok_or(StoreError::UnknownContact)?;
+        let (id, is_mine): (Option<[u8; 16]>, bool) = self.conn.query_row(
+            "SELECT pin, pin_mine FROM contacts WHERE id = ?1",
+            [contact_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(id.map(|id| MessageRef {
+            author: if is_mine { self.owner } else { *contact },
+            id: MessageId::from_bytes(id),
+        }))
+    }
+
+    /// Pins a message for both sides of a conversation, or takes the pin away.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownMessage`], the errors of
+    /// [`send_message`](Self::send_message) about the contact, or a database error.
+    pub fn pin_message(
+        &mut self,
+        contact: &ProfileId,
+        target: Option<MessageRef>,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        let owner = self.owner;
+        let tx = self.transaction()?;
+        let contact_id = approved_contact(&tx, contact)?;
+        if let Some(target) = target {
+            let takes_part = target.author == owner || target.author == *contact;
+            let found = find_slot(&tx, contact_id, target.author == owner, target.id)?;
+            if !takes_part || found.is_none_or(|slot| slot.deleted || slot.is_call) {
+                return Err(StoreError::UnknownMessage);
+            }
+        }
+        let last: u32 = tx.query_row(
+            "SELECT pin_revision FROM contacts WHERE id = ?1",
+            [contact_id],
+            |row| row.get(0),
+        )?;
+        let revision = last.saturating_add(1);
+        put_pin(&tx, contact_id, &owner, target, revision, true)?;
+        enqueue(&tx, contact_id, Change::Pin { target, revision }, None, now)?;
         tx.commit()?;
         Ok(())
     }
@@ -560,7 +639,8 @@ impl Store {
             "SELECT messages.id, contacts.profile, messages.outgoing, messages.message_id,
                     messages.position, messages.text, messages.reply_outgoing, messages.reply_id,
                     messages.sent_at, messages.stored_at, messages.revision, messages.deleted,
-                    messages.status, messages.call, messages.call_video, messages.call_duration
+                    messages.status, messages.call, messages.call_video, messages.call_duration,
+                    messages.quiet
              FROM messages JOIN contacts ON contacts.id = messages.contact {rest}"
         ))?;
         let mut rows = statement.query(params)?;
@@ -616,6 +696,7 @@ impl Store {
             reactions,
             file_states,
             call: CallRecord::from_db(row.get(13)?, row.get(14)?, row.get(15)?)?,
+            quiet: row.get(16)?,
         })
     }
 }
@@ -623,6 +704,28 @@ impl Store {
 /// Never more than [`MAX_PAGE_LEN`].
 pub(crate) fn page_len(limit: usize) -> i64 {
     i64::try_from(limit.min(MAX_PAGE_LEN)).unwrap_or(0)
+}
+
+fn put_pin(
+    conn: &Connection,
+    contact_id: i64,
+    owner: &ProfileId,
+    target: Option<MessageRef>,
+    revision: u32,
+    by_owner: bool,
+) -> Result<(), StoreError> {
+    conn.prepare_cached(
+        "UPDATE contacts SET pin = ?2, pin_mine = ?3, pin_revision = ?4, pin_setter = ?5
+         WHERE id = ?1",
+    )?
+    .execute(params![
+        contact_id,
+        target.as_ref().map(|target| target.id.as_bytes()),
+        target.is_some_and(|target| target.author == *owner),
+        revision,
+        by_owner
+    ])?;
+    Ok(())
 }
 
 /// Stores a valid event of an approved contact. Returns whether it changed
@@ -695,6 +798,20 @@ fn apply(
                 return Ok(Err(Rejection::UnknownMessage));
             };
             apply_reaction(conn, &slot, false, *revision, reaction.as_deref())?
+        }
+        Change::Pin { target, revision } => {
+            let (last, by_owner): (u32, bool) = conn.query_row(
+                "SELECT pin_revision, pin_setter FROM contacts WHERE id = ?1",
+                [contact_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            // Of two made at the same time, both sides take that of the greater profile.
+            let last_by = if by_owner { owner } else { from };
+            let is_newer = (*revision, from.as_bytes()) > (last, last_by.as_bytes());
+            if is_newer {
+                put_pin(conn, contact_id, owner, *target, *revision, false)?;
+            }
+            is_newer
         }
         Change::Read { messages } => {
             let mut statement = conn.prepare_cached(

@@ -146,6 +146,7 @@ impl Computer {
 
 fn draft(text: &str) -> DraftDto {
     DraftDto {
+        quiet: false,
         text: text.into(),
         files: Vec::new(),
         reply_to: None,

@@ -120,6 +120,15 @@ pub(crate) async fn react_in_group(
 }
 
 #[tauri::command]
+pub(crate) async fn pin_in_group(
+    app: Shared<'_>,
+    group: String,
+    id: Option<String>,
+) -> Result<(), Code> {
+    app.pin_in_group(&group, id.as_deref()).await
+}
+
+#[tauri::command]
 pub(crate) async fn mark_group_read(
     app: Shared<'_>,
     group: String,

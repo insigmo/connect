@@ -335,12 +335,28 @@ async function run() {
     await ira.message('А главное окно?').waitFor();
     step('a conversation in a window of its own, which closes without the app');
 
+    // The real commands have names of their own for what the interface passes.
+    await field(ira).fill('Пришло тихо');
+    await ira.page.locator('.holds').click({ button: 'right' });
+    await ira.button('Отправить без звука').click();
+    await oleg.message('Пришло тихо').waitFor();
+    await ira.message('Пришло тихо').click({ button: 'right' });
+    await ira.button('Закрепить').click();
+    const pinned = (person) => person.page.locator('.pinned-bar');
+    await pinned(oleg).getByText('Пришло тихо').waitFor();
+    await pinned(oleg).getByRole('button', { name: 'Открепить' }).click();
+    await until('no pin', async () => (await pinned(ira).count()) === 0);
+    step('a message is sent without sound, pinned for both and unpinned by the other');
+
     await ira.button('Новый чат').click();
     await ira.button('Избранное').click();
     await field(ira).fill('Заметка себе');
     await ira.page.getByRole('button', { name: 'Отправить' }).click();
     await ira.message('Заметка себе').waitFor();
-    step('a note is saved for oneself');
+    await ira.message('Заметка себе').click({ button: 'right' });
+    await ira.button('Закрепить').click();
+    await ira.page.locator('.pinned-bar').getByText('Заметка себе').waitFor();
+    step('a note is saved for oneself and pinned in its group');
 
     await ira.page.getByRole('navigation').getByRole('button', { name: 'Звонки', exact: true }).click();
     await until('all calls in the list', async () => (await ira.page.locator('.calls li').count()) === 4);

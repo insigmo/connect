@@ -50,7 +50,10 @@ use crate::groups::wire::GroupWire;
 
 /// Number of this protocol. It grows when a new kind or field appears that the
 /// other side should know about before it is used.
-pub(crate) const VERSION: u16 = 3;
+pub(crate) const VERSION: u16 = 4;
+
+/// The first version that knows a pinned message. A pin is not sent to an older one.
+pub(crate) const FIRST_WITH_PINS: u16 = 4;
 
 /// The first version that can make calls.
 pub(crate) const FIRST_WITH_CALLS: u16 = 2;
@@ -139,6 +142,10 @@ pub(crate) struct ConversationEvent {
     /// version cannot read the rest.
     pub id: EventId,
     pub event: Vec<u8>,
+    /// The message in it is to make no sound. It follows the rest in one byte, which
+    /// older versions pass over.
+    #[serde(skip)]
+    pub quiet: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,7 +297,13 @@ impl Message {
         match self {
             Self::Hello(body) => frame(HELLO, body),
             Self::Outdated(body) => frame(OUTDATED, body),
-            Self::Event(body) => frame(EVENT, body),
+            Self::Event(body) => {
+                let mut bytes = frame(EVENT, body);
+                if body.quiet {
+                    bytes.push(1);
+                }
+                bytes
+            }
             Self::Acknowledgement(body) => frame(ACKNOWLEDGEMENT, body),
             Self::FileRequest(body) => frame(FILE_REQUEST, body),
             Self::FilePart(body) => frame(FILE_PART, body),
@@ -307,7 +320,12 @@ impl Message {
         Ok(Some(match u16::from_be_bytes(*kind) {
             HELLO => Self::Hello(read(body)?),
             OUTDATED => Self::Outdated(read(body)?),
-            EVENT => Self::Event(read(body)?),
+            EVENT => {
+                let (mut event, later_fields) =
+                    postcard::take_from_bytes::<ConversationEvent>(body).map_err(|_| Violation)?;
+                event.quiet = later_fields.first() == Some(&1);
+                Self::Event(event)
+            }
             ACKNOWLEDGEMENT => Self::Acknowledgement(read(body)?),
             FILE_REQUEST => {
                 let request: FileRequest = read(body)?;
@@ -442,10 +460,27 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_event_says_so_after_the_rest() {
+        let event = |quiet| {
+            Message::Event(ConversationEvent {
+                id: EventId::from_bytes([1; 16]),
+                event: vec![7; 3],
+                quiet,
+            })
+        };
+        let (loud, quiet) = (event(false).encode(), event(true).encode());
+        // A version that knows nothing of it reads the same and passes over the rest.
+        assert_eq!(quiet[..loud.len()], loud[..]);
+        assert_eq!(Message::decode(&loud), Ok(Some(event(false))));
+        assert_eq!(Message::decode(&quiet), Ok(Some(event(true))));
+    }
+
+    #[test]
     fn the_largest_event_fits_into_one_message() {
         let event = Message::Event(ConversationEvent {
             id: EventId::from_bytes([1; 16]),
             event: vec![0; connect_store::MAX_EVENT_LEN],
+            quiet: true,
         });
         assert!(event.encode().len() <= connect_net::MAX_MESSAGE_LEN);
     }

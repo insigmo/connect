@@ -589,6 +589,8 @@ pub(crate) struct PersonDto {
     pub(crate) photo: Option<String>,
     /// What they say about themselves, often nothing.
     pub(crate) about: String,
+    /// The message that both sides see pinned.
+    pub(crate) pinned: Option<QuoteDto>,
 }
 
 /// Names the picture of `owner`, a contact or `me`, in an address for the webview.
@@ -613,7 +615,14 @@ impl PersonDto {
             at: message.stored_at,
         });
         let photo = contact.photo;
+        let pinned = store.pinned(&contact.profile)?;
+        let pinned = pinned.map(|target| quote(store, &contact.profile, target));
+        // One that is gone, or has not arrived yet, is not shown.
+        let pinned = pinned
+            .transpose()?
+            .filter(|quote| quote.state == QuoteState::Known);
         Ok(Self {
+            pinned,
             photo: photo.map(|mark| photo_id(&contact.profile.to_string(), mark)),
             about: contact.about.clone(),
             id: contact.profile.to_string(),
@@ -923,6 +932,9 @@ pub(crate) struct DraftDto {
     pub(crate) text: String,
     pub(crate) files: Vec<String>,
     pub(crate) reply_to: Option<ReferenceDto>,
+    /// It is to make no sound where it arrives.
+    #[serde(default)]
+    pub(crate) quiet: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

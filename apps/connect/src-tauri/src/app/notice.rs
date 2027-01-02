@@ -20,7 +20,7 @@ use super::{
     shelf::read_shelf,
 };
 use crate::{
-    dto::{AppEvent, Overview},
+    dto::{AppEvent, Overview, parse_profile},
     error::Code,
 };
 
@@ -44,6 +44,10 @@ pub(crate) enum NoticesDto {
 /// Something new. The texts around it belong to whoever shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts for the interface"
+)]
 pub(crate) struct NoticeDto {
     /// The conversation: a profile, or a group after `group:`. A later notice
     /// about it takes the place of an earlier one.
@@ -58,6 +62,8 @@ pub(crate) struct NoticeDto {
     pub(crate) text: Option<String>,
     pub(crate) file: Option<String>,
     pub(crate) missed_call: bool,
+    /// Everything new asks to make no sound.
+    pub(crate) quiet: bool,
     /// Messages that the user has not read.
     pub(crate) unread: u64,
     /// How many of them have come since the last look.
@@ -151,6 +157,7 @@ fn standing(overview: &Overview) -> Vec<NoticeDto> {
             text: last.map(|last| last.text.clone()),
             file: last.and_then(|last| last.file_name.clone()),
             missed_call: false,
+            quiet: false,
             unread: if is_invited { 1 } else { group.unread },
             fresh: 0,
         }
@@ -202,6 +209,33 @@ fn is_called(store: &Store, notice: &NoticeDto, name: &str) -> Result<bool, Stor
         .any(|message| mentions(&message.content.text, name)))
 }
 
+/// Whether all the new messages of a conversation ask to make no sound.
+fn is_quiet(store: &Store, notice: &NoticeDto) -> Result<bool, StoreError> {
+    if notice.request {
+        return Ok(false);
+    }
+    let depth = usize::try_from(notice.fresh.min(MENTION_DEPTH)).unwrap_or_default();
+    let owner = store.owner();
+    let new: Vec<bool> = if let Some(group) = notice.talk.strip_prefix("group:") {
+        let Ok(group) = parse_group(group) else {
+            return Ok(false);
+        };
+        let newest = store.group_messages(&group, PageStart::Newest, depth)?;
+        let others = newest.iter().filter(|message| message.author != owner);
+        others.map(|message| message.quiet).collect()
+    } else {
+        let Ok(contact) = parse_profile(&notice.talk) else {
+            return Ok(false);
+        };
+        let newest = store.messages(&contact, PageStart::Newest, depth)?;
+        let others = newest
+            .iter()
+            .filter(|message| message.reference.author != owner);
+        others.map(|message| message.quiet).collect()
+    };
+    Ok(!new.is_empty() && new.into_iter().all(|quiet| quiet))
+}
+
 fn read_setting(store: &Store) -> Result<NoticesDto, StoreError> {
     let stored = store.setting(SETTING)?;
     let parse = |stored: Vec<u8>| serde_json::from_slice(&stored).ok();
@@ -243,7 +277,8 @@ impl App {
                             || !muted.contains(&notice.talk)
                             || is_called(store, &notice, &name)?;
                         if is_wanted {
-                            heard.push(notice);
+                            let quiet = is_quiet(store, &notice)?;
+                            heard.push(NoticeDto { quiet, ..notice });
                         }
                     }
                     Ok(heard)
@@ -307,6 +342,7 @@ mod tests {
 
     fn person(id: &str, unread: u64, text: &str) -> PersonDto {
         PersonDto {
+            pinned: None,
             id: id.into(),
             name: format!("Name of {id}"),
             blocked: false,

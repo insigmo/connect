@@ -249,6 +249,7 @@ export function GroupChat({ group: id, at }: { group: string; at?: number | unde
         unread={group.unread}
         at={at}
         head={<Head group={group} />}
+        pinned={group.pinned}
         first={group.saved ? t.saved.first : t.group.first}
         note={() => (hasNobody && !group.saved ? t.group.alone : null)}
         canRead={!isLocked}

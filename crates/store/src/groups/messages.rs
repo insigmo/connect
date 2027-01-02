@@ -33,6 +33,10 @@ pub type UnusedGroupFiles = Vec<(EntryHash, ContentHash)>;
 
 /// A stored message of a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about a message"
+)]
 pub struct GroupMessage {
     /// Names it on all devices.
     pub id: EntryHash,
@@ -61,6 +65,8 @@ pub struct GroupMessage {
     pub recipients: usize,
     /// See [`recipients`](Self::recipients).
     pub received: usize,
+    /// Its author asked that it makes no sound.
+    pub quiet: bool,
 }
 
 /// Where an entry stands and who wrote it.
@@ -221,6 +227,12 @@ pub(crate) fn apply(
             }
             let sent_at = change.sent_at;
             let message = add_message(conn, group.number, placed, Some(content), sent_at, now)?;
+            if change.quiet {
+                conn.execute(
+                    "UPDATE group_messages SET quiet = 1 WHERE id = ?1",
+                    [message],
+                )?;
+            }
             let is_from_here =
                 author == own.profile && own.generation == Some(placed.chain.generation);
             for (number, attachment) in (0_i64..).zip(&content.attachments) {
@@ -267,6 +279,10 @@ pub(crate) fn apply(
         }
         GroupAction::Reaction { target, reaction } => {
             put_reaction(conn, group.number, placed, target, reaction.as_deref())?;
+        }
+        GroupAction::Pin { target, revision } => {
+            let at = change.sent_at;
+            put_pin(conn, group.number, placed, *target, *revision, at)?;
         }
     }
     Ok(Vec::new())
@@ -334,6 +350,38 @@ fn put_reaction(
     Ok(())
 }
 
+fn put_pin(
+    conn: &Connection,
+    group: i64,
+    placed: &Placed,
+    target: Option<EntryHash>,
+    revision: u32,
+    sent_at: u64,
+) -> Result<(), StoreError> {
+    conn.prepare_cached(
+        "INSERT INTO group_pins
+             (group_number, author, period, generation, sequence, target, revision, sent_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT DO UPDATE SET
+             period = excluded.period, generation = excluded.generation,
+             sequence = excluded.sequence, target = excluded.target,
+             revision = excluded.revision, sent_at = excluded.sent_at
+         WHERE (excluded.period, excluded.generation, excluded.sequence)
+             > (period, generation, sequence)",
+    )?
+    .execute(params![
+        group,
+        placed.chain.author.as_bytes(),
+        placed.chain.period,
+        time_to_db(placed.chain.generation),
+        time_to_db(placed.sequence),
+        target.as_ref().map(EntryHash::as_bytes),
+        revision,
+        time_to_db(sent_at)
+    ])?;
+    Ok(())
+}
+
 /// Takes an entry whose author has deleted its content. `deletion` is how they said so.
 pub(crate) fn apply_erased(
     conn: &Connection,
@@ -380,7 +428,7 @@ pub(crate) fn hide_what_does_not_count(
     }
     // Only the newest edit and reaction are kept, so an earlier one has to be found again.
     for author in affected {
-        for table in ["group_edits", "group_reactions"] {
+        for table in ["group_edits", "group_reactions", "group_pins"] {
             conn.execute(
                 &format!("DELETE FROM {table} WHERE group_number = ?1 AND author = ?2"),
                 params![group.number, author.as_bytes()],
@@ -413,7 +461,9 @@ fn replay(
             hash: EntryHash::from_bytes(row.get(2)?),
         };
         let payload: Vec<u8> = row.get(3)?;
-        match GroupChange::decode(&payload).map(|change| change.action) {
+        let change = GroupChange::decode(&payload);
+        let sent_at = change.as_ref().map_or(0, |change| change.sent_at);
+        match change.map(|change| change.action) {
             Some(GroupAction::Edit { target, text }) => {
                 put_edit(conn, group.number, &placed, &target, Some(&text))?;
             }
@@ -422,6 +472,9 @@ fn replay(
             }
             Some(GroupAction::Reaction { target, reaction }) => {
                 put_reaction(conn, group.number, &placed, &target, reaction.as_deref())?;
+            }
+            Some(GroupAction::Pin { target, revision }) => {
+                put_pin(conn, group.number, &placed, target, revision, sent_at)?;
             }
             Some(GroupAction::Message(_)) | None => {}
         }
@@ -496,8 +549,81 @@ impl Store {
         then: impl FnOnce(EntryHash) -> Result<(), E>,
     ) -> Result<EntryHash, E> {
         let action = GroupAction::Message(content);
-        let (id, _) = self.write_to_group(signer, group, now, |_, _| Ok(action), then)?;
+        let (id, _) = self.write_to_group(signer, group, now, false, |_, _| Ok(action), then)?;
         Ok(id)
+    }
+
+    /// As [`send_group_message`](Self::send_group_message), but it makes no sound.
+    ///
+    /// # Errors
+    ///
+    /// As there.
+    pub fn send_quiet_group_message<E: From<StoreError>>(
+        &mut self,
+        signer: &GroupSigner<'_>,
+        group: &GroupId,
+        content: GroupContent,
+        now: u64,
+        then: impl FnOnce(EntryHash) -> Result<(), E>,
+    ) -> Result<EntryHash, E> {
+        let action = GroupAction::Message(content);
+        let (id, _) = self.write_to_group(signer, group, now, true, |_, _| Ok(action), then)?;
+        Ok(id)
+    }
+
+    /// Pins a message for the whole group, or takes the pin away.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownMessage`], [`StoreError::MessageDeleted`] or the
+    /// errors of [`send_group_message`](Self::send_group_message).
+    pub fn pin_in_group(
+        &mut self,
+        signer: &GroupSigner<'_>,
+        group: &GroupId,
+        target: Option<EntryHash>,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        let pin = |conn: &Connection, group: i64| {
+            if let Some(target) = target
+                && find_target(conn, group, &target)?.is_deleted
+            {
+                return Err(StoreError::MessageDeleted);
+            }
+            let last: u32 = conn.query_row(
+                "SELECT coalesce(max(revision), 0) FROM group_pins WHERE group_number = ?1",
+                [group],
+                |row| row.get(0),
+            )?;
+            Ok(GroupAction::Pin {
+                target,
+                revision: last.saturating_add(1),
+            })
+        };
+        self.write_to_group(signer, group, now, false, pin, |_| Ok::<_, StoreError>(()))?;
+        Ok(())
+    }
+
+    /// The message that is pinned in the group, if one is. What blocked people pinned
+    /// does not count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UnknownGroup`] or a database error.
+    pub fn group_pinned(&self, group: &GroupId) -> Result<Option<EntryHash>, StoreError> {
+        let group = self.known_group(group)?;
+        let mut statement = self.conn.prepare_cached(
+            "SELECT author, target FROM group_pins WHERE group_number = ?1
+             ORDER BY revision DESC, sent_at DESC, author DESC",
+        )?;
+        let mut rows = statement.query([group.number])?;
+        while let Some(row) = rows.next()? {
+            if !is_blocked(&self.conn, &profile_from_db(row.get(0)?)?)? {
+                let target: Option<[u8; 32]> = row.get(1)?;
+                return Ok(target.map(EntryHash::from_bytes));
+            }
+        }
+        Ok(None)
     }
 
     /// Changes the text of one of the owner's messages.
@@ -527,7 +653,7 @@ impl Store {
             }
             Ok(GroupAction::Edit { target, text })
         };
-        self.write_to_group(signer, group, now, edit, |_| Ok::<_, StoreError>(()))?;
+        self.write_to_group(signer, group, now, false, edit, |_| Ok::<_, StoreError>(()))?;
         Ok(())
     }
 
@@ -552,7 +678,9 @@ impl Store {
             let edits = edits_of(conn, group, &owner, &target)?;
             Ok(GroupAction::Delete { target, edits })
         };
-        let done = self.write_to_group(signer, group, now, delete, |_| Ok::<_, StoreError>(()));
+        let done = self.write_to_group(signer, group, now, false, delete, |_| {
+            Ok::<_, StoreError>(())
+        });
         done.map(|(_, unused)| unused)
     }
 
@@ -576,7 +704,14 @@ impl Store {
             }
             Ok(GroupAction::Reaction { target, reaction })
         };
-        self.write_to_group(signer, group, now, react, |_| Ok::<_, StoreError>(()))?;
+        self.write_to_group(
+            signer,
+            group,
+            now,
+            false,
+            react,
+            |_| Ok::<_, StoreError>(()),
+        )?;
         Ok(())
     }
 
@@ -586,6 +721,7 @@ impl Store {
         signer: &GroupSigner<'_>,
         group: &GroupId,
         now: u64,
+        quiet: bool,
         action: impl FnOnce(&Connection, i64) -> Result<GroupAction, StoreError>,
         then: impl FnOnce(EntryHash) -> Result<(), E>,
     ) -> Result<(EntryHash, UnusedGroupFiles), E> {
@@ -601,7 +737,8 @@ impl Store {
         let tx = self.transaction()?;
         let action = action(&tx, group.number)?;
         action.validate().map_err(StoreError::from)?;
-        let change = GroupChange::new(action, now)?;
+        let mut change = GroupChange::new(action, now)?;
+        change.quiet = quiet;
         let payload = change.encode();
         let id = ChainId {
             author: owner,
@@ -733,6 +870,11 @@ impl Store {
             file_states,
             recipients: 0,
             received: 0,
+            quiet: self.conn.query_row(
+                "SELECT quiet FROM group_messages WHERE id = ?1",
+                [row.get::<_, i64>(0)?],
+                |row| row.get(0),
+            )?,
         };
         if !deleted {
             message.reactions = self.reactions_to(group.number, &id)?;

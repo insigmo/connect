@@ -50,6 +50,7 @@ internal object Notices {
       .setAutoCancel(true)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setSilent(notice.isQuiet)
       // Until the phone is unlocked nobody learns who wrote.
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPublicVersion(
