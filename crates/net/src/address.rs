@@ -2,7 +2,7 @@ use std::{fmt, net::SocketAddr, str::FromStr};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use connect_core::identity::NodeId;
-use iroh::{EndpointAddr, RelayUrl};
+use knocknock::iroh::{EndpointAddr, RelayUrl};
 use serde::{Deserialize, Serialize};
 
 use crate::key;

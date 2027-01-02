@@ -9,11 +9,11 @@ use connect_core::{
     identity::{DeviceRecord, NodeId, ProfileId},
     quantum::QuantumId,
 };
-use iroh::{
-    TransportAddr,
-    endpoint::{
-        ConnectionError, Path, PathId, ReadError, ReadExactError, ReadToEndError, RecvStream,
-        SendDatagramError, SendStream, TransportErrorCode, VarInt, WriteError,
+use knocknock::{
+    PeerConnection, Route,
+    iroh::endpoint::{
+        ConnectionError, ReadError, ReadExactError, ReadToEndError, RecvStream, SendDatagramError,
+        SendStream, TransportErrorCode, VarInt, WriteError,
     },
 };
 
@@ -189,18 +189,16 @@ impl PathInfo {
     }
 }
 
-impl From<&Path<'_>> for PathInfo {
-    fn from(path: &Path<'_>) -> Self {
-        let (kind, remote) = match path.remote_addr() {
-            TransportAddr::Ip(addr) => (PathKind::Direct, addr.to_string()),
-            TransportAddr::Relay(url) => (PathKind::Relay, url.to_string()),
-            // Other transports exist only if a caller installs one.
-            other => (PathKind::Relay, format!("{other:?}")),
-        };
+impl From<Route> for PathInfo {
+    fn from(route: Route) -> Self {
         Self {
-            kind,
-            rtt: path.rtt(),
-            remote,
+            kind: if route.relay {
+                PathKind::Relay
+            } else {
+                PathKind::Direct
+            },
+            rtt: route.rtt,
+            remote: route.remote,
         }
     }
 }
@@ -219,7 +217,7 @@ impl fmt::Debug for PathInfo {
 /// Clones share the connection. It closes when the last clone is dropped.
 #[derive(Clone)]
 pub struct Connection {
-    pub(crate) inner: iroh::endpoint::Connection,
+    pub(crate) inner: PeerConnection,
     record: DeviceRecord,
     proven: Option<QuantumId>,
     media: Arc<Shared>,
@@ -227,13 +225,13 @@ pub struct Connection {
 
 impl Connection {
     pub(crate) fn new(
-        inner: iroh::endpoint::Connection,
+        inner: PeerConnection,
         record: DeviceRecord,
         proven: Option<QuantumId>,
         media: Arc<Shared>,
     ) -> Self {
-        inner.set_max_concurrent_uni_streams(VarInt::from_u32(MAX_MESSAGE_STREAMS));
-        inner.set_max_concurrent_bi_streams(VarInt::from_u32(MAX_SIGNAL_STREAMS));
+        inner.set_max_concurrent_uni_streams(MAX_MESSAGE_STREAMS);
+        inner.set_max_concurrent_bi_streams(MAX_SIGNAL_STREAMS);
         Self {
             inner,
             record,
@@ -390,7 +388,11 @@ impl Connection {
     ///
     /// Returns [`CloseReason`] once the connection has ended.
     pub async fn recv_datagram(&self) -> Result<Bytes, CloseReason> {
-        Ok(self.inner.read_datagram().await?)
+        match self.inner.read_datagram().await {
+            Ok(datagram) => Ok(datagram),
+            // It fails only once the connection has ended.
+            Err(_) => Err(self.closed().await),
+        }
     }
 
     /// Largest datagram that fits now. It changes together with the path.
@@ -424,8 +426,8 @@ impl Connection {
     }
 
     /// Hands the control over the sending rate to a call. Without it, ordinary
-    /// congestion control applies, which slows down at every loss and so ruins a
-    /// call on a radio link.
+    /// congestion control applies, which fills and drains the queue to measure the
+    /// path and slows down on a bad radio link, so that a call suffers.
     ///
     /// Returns `None` while an earlier [`MediaControl`] of this connection
     /// exists.
@@ -438,9 +440,7 @@ impl Connection {
     /// after the connection has ended.
     #[must_use]
     pub fn path(&self) -> Option<PathInfo> {
-        let paths = self.inner.paths();
-        let selected = paths.iter().find(Path::is_selected);
-        selected.as_ref().map(PathInfo::from)
+        self.inner.route().map(PathInfo::from)
     }
 
     /// Follows changes of the path in use, starting with the current one.
@@ -483,7 +483,7 @@ impl fmt::Debug for Connection {
 #[derive(Debug)]
 pub struct PathChanges<'a> {
     conn: &'a Connection,
-    last: Option<PathId>,
+    last: Option<Route>,
 }
 
 impl PathChanges<'_> {
@@ -493,13 +493,9 @@ impl PathChanges<'_> {
     /// Nothing is queued: a slow caller gets the latest path and may miss short
     /// ones in between. Can be cancelled without losing a change.
     pub async fn next(&mut self) -> Option<PathInfo> {
-        let last = self.last;
-        let mut stream = self.conn.inner.paths_stream();
-        let path = stream
-            .wait_any(|path| path.is_selected() && Some(path.id()) != last)
-            .await?;
-        self.last = Some(path.id());
-        Some(PathInfo::from(&path))
+        let route = self.conn.inner.route_after(self.last.as_ref()).await?;
+        self.last = Some(route.clone());
+        Some(route.into())
     }
 }
 

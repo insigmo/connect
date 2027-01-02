@@ -23,9 +23,8 @@ async fn member(relay: &RelayUrl) -> Member {
     let key = InviteKey::generate();
     let proof = InviteAddressProof::issue(&profile, key.address());
     let relays = Relays::Urls(vec![relay.clone()]);
-    let endpoint = InviteEndpoint::bind_with(key, &proof, relays, SOON, |builder| {
-        builder.ca_tls_config(CaTlsConfig::insecure_skip_verify())
-    });
+    let trusted = Some(CaTlsConfig::insecure_skip_verify());
+    let endpoint = InviteEndpoint::bind_with(key, &proof, relays, SOON, trusted);
     let endpoint = endpoint.await.unwrap();
     assert!(endpoint.wait_for_relay(SOON).await);
     Member { endpoint, proof }
@@ -73,7 +72,7 @@ async fn members_talk_through_a_relay_and_see_no_address() {
     };
     timeout(SOON, talk).await.unwrap();
     for link in [&there, &here] {
-        let paths = link.inner.paths();
+        let paths = link.inner.iroh().unwrap().paths();
         assert!(paths.iter().all(|path| path.remote_addr().is_relay()));
     }
     there.close();

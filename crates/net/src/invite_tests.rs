@@ -17,7 +17,7 @@ use connect_core::{
 };
 use iroh::{
     EndpointAddr, EndpointId, RelayMode, TransportAddr,
-    endpoint::{Builder, QuicTransportConfig, presets},
+    endpoint::{QuicTransportConfig, presets},
     test_utils::run_relay_server,
     tls::CaTlsConfig,
 };
@@ -37,8 +37,9 @@ const SOON: Duration = Duration::from_secs(20);
 const NOW: u64 = 1_800_000_000;
 const LATER: u64 = NOW + 100 * ONE_TIME_LIFETIME_SECS;
 
-fn trust_test_relay(builder: Builder) -> Builder {
-    builder.ca_tls_config(CaTlsConfig::insecure_skip_verify())
+/// The relay of a test has a certificate that nobody else trusts.
+fn test_relay() -> CaTlsConfig {
+    CaTlsConfig::insecure_skip_verify()
 }
 
 fn loopback() -> SocketAddr {
@@ -76,7 +77,7 @@ async fn open(
     let proof = InviteAddressProof::issue(profile, key.address());
     let key = InviteKey::from_secret_bytes(&key.secret_bytes());
     let relays = Relays::Urls(relays.to_vec());
-    let endpoint = InviteEndpoint::bind_with(key, &proof, relays, limit, trust_test_relay)
+    let endpoint = InviteEndpoint::bind_with(key, &proof, relays, limit, Some(test_relay()))
         .await
         .unwrap();
     assert!(endpoint.wait_for_relay(SOON).await);
@@ -189,8 +190,9 @@ async fn raw_peer(relay: &RelayUrl, alpn: &[u8]) -> iroh::Endpoint {
         .bind_addr(loopback())
         .unwrap()
         .transport_config(config)
+        .ca_tls_config(test_relay())
         .alpns(vec![alpn.to_vec()]);
-    let peer = trust_test_relay(builder).bind().await.unwrap();
+    let peer = builder.bind().await.unwrap();
     timeout(SOON, peer.online()).await.unwrap();
     peer
 }
@@ -212,7 +214,7 @@ async fn knows_ip_of(peer: &iroh::Endpoint, id: EndpointId) -> bool {
 
 /// Our endpoint has no IP address to give away, however long a peer waits.
 fn assert_no_ip(endpoint: &InviteEndpoint) {
-    assert!(endpoint.inner.bound_sockets().is_empty());
+    assert!(endpoint.inner.inner().bound_sockets().is_empty());
     assert_eq!(endpoint.inner.addr().ip_addrs().count(), 0);
 }
 
@@ -285,7 +287,7 @@ async fn a_decision_made_later_reaches_the_person_who_asks_again() {
             &person.profile,
             &person.record(),
             config,
-            trust_test_relay,
+            Some(test_relay()),
         )
         .await
         .unwrap();
@@ -544,7 +546,7 @@ async fn a_hostile_stranger_learns_neither_ip_nor_device() {
         &inviter.profile,
         &inviter.record(),
         config,
-        trust_test_relay,
+        Some(test_relay()),
     )
     .await
     .unwrap();
@@ -832,8 +834,9 @@ async fn a_stranger_without_post_quantum_keys_is_not_heard() {
     let builder = iroh::Endpoint::builder(presets::Minimal)
         .crypto_provider(classical_only())
         .relay_mode(RelayMode::custom([relay.clone()]))
+        .ca_tls_config(test_relay())
         .clear_ip_transports();
-    let peer = trust_test_relay(builder).bind().await.unwrap();
+    let peer = builder.bind().await.unwrap();
     timeout(SOON, peer.online()).await.unwrap();
 
     let dial = async {

@@ -1,7 +1,7 @@
 use std::fmt;
 
 use connect_core::identity::{InviteAddress, NodeId};
-use iroh::{EndpointId, SecretKey};
+use knocknock::iroh::{EndpointId, SecretKey};
 use zeroize::Zeroizing;
 
 macro_rules! secret_key_type {

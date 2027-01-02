@@ -291,52 +291,85 @@ async fn changes() {
     show("3 s without network", &outage, &periods);
 }
 
-/// How fast a file goes without a call, one network after the other.
+/// How long a file takes without a call, one network after the other. A file that is
+/// not there after a limit counts as far as it came.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "takes a minute"]
 async fn bulk() {
-    let length = Duration::from_secs(from_env("SECONDS", 6));
+    const MIB: usize = 1024 * 1024;
+    let limit = Duration::from_secs(from_env("SECONDS", 12));
     let seed = from_env("SEED", 1);
-    let lossy = |mbits, rtt, share| Shape::new(mbits, rtt).loss(Loss::Random(share));
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let plain = Shape::new;
+    let lossy = |mbits, rtt, share| plain(mbits, rtt).loss(Loss::Random(share));
     let cases = [
-        ("no network between", None),
-        ("50 Mbit/s, 40 ms", Some(Shape::new(50.0, 40))),
-        ("50 Mbit/s, 40 ms, 1% lost", Some(lossy(50.0, 40, 0.01))),
-        ("50 Mbit/s, 100 ms, 1% lost", Some(lossy(50.0, 100, 0.01))),
-        ("20 Mbit/s, 40 ms, 5% lost", Some(lossy(20.0, 40, 0.05))),
-        ("5 Mbit/s, 300 ms", Some(Shape::new(5.0, 300))),
+        ("no network between", 128, None),
+        ("50 Mbit/s, 40 ms", 12, Some(plain(50.0, 40))),
+        ("50 Mbit/s, 40 ms, 1% lost", 12, Some(lossy(50.0, 40, 0.01))),
+        (
+            "50 Mbit/s, 100 ms, 1% lost",
+            8,
+            Some(lossy(50.0, 100, 0.01)),
+        ),
+        ("20 Mbit/s, 40 ms, 5% lost", 4, Some(lossy(20.0, 40, 0.05))),
+        ("5 Mbit/s, 300 ms", 2, Some(plain(5.0, 300))),
+        (
+            "20 Mbit/s, 20 to 80 ms",
+            4,
+            Some(plain(20.0, 20).jitter(30 * MS)),
+        ),
+        // Wi-Fi at home: the radio waits for its turn.
+        (
+            "50 Mbit/s, 4 to 64 ms",
+            12,
+            Some(plain(50.0, 4).jitter(30 * MS)),
+        ),
+        (
+            "50 Mbit/s, 4 ms with pauses",
+            12,
+            Some(plain(50.0, 4).pause(100 * MS, 10 * MS, 80 * MS)),
+        ),
+        ("50 Mbit/s, 10 ms, then 40 ms", 12, Some(plain(50.0, 40))),
     ];
-    for (name, shape) in cases {
+    for (name, mebibytes, shape) in cases {
+        if !name.contains(&only) {
+            continue;
+        }
         let pair = match shape {
-            Some(shape) => Pair::new(seed, &[shape]).await,
             None => Pair::direct().await,
+            // It connects over a better network than it gets.
+            Some(shape) if name.contains("then") => Pair::new(seed, &[shape]).await,
+            Some(shape) => Pair::over(seed, shape).await,
         };
-        let part = vec![7; MAX_MESSAGE_LEN];
+        let block = vec![7; MAX_MESSAGE_LEN];
         let started = Instant::now();
-        let send = async {
-            loop {
-                pair.a.file_turn(part.len()).await;
-                pair.a.send_message(&part).await.unwrap();
+        let upload = async {
+            for _ in 0..mebibytes * MIB / block.len() {
+                pair.a.file_turn(block.len()).await;
+                pair.a.send_message(&block).await.unwrap();
             }
+            std::future::pending::<()>().await;
         };
-        let mut received = 0;
-        let mut first_mebibyte = None;
+        let received = AtomicUsize::new(0);
         let receive = async {
-            loop {
-                received += pair.b.recv_message().await.unwrap().len();
-                if received >= 1024 * 1024 && first_mebibyte.is_none() {
-                    first_mebibyte = Some(started.elapsed());
-                }
+            while received.load(Ordering::Relaxed) < mebibytes * MIB {
+                let len = pair.b.recv_message().await.unwrap().len();
+                received.fetch_add(len, Ordering::Relaxed);
             }
         };
         tokio::select! {
-            () = send => unreachable!(),
-            () = receive => unreachable!(),
-            () = tokio::time::sleep(length) => {}
+            () = upload => unreachable!(),
+            () = receive => {}
+            () = tokio::time::sleep(limit) => {}
         }
-        let rate = received as f64 * 8.0 / 1e3 / length.as_secs_f64();
-        let first = first_mebibyte.map_or(f64::NAN, |after| after.as_secs_f64() * 1e3);
-        println!("bulk | {name} | {rate:.0} kbit/s | first MiB {first:.0} ms");
+        let took = started.elapsed().as_secs_f64();
+        let received = received.into_inner();
+        println!(
+            "\nbulk | {name} | {:.0} kbit/s | {:.0} ms | {:.0}%",
+            received as f64 * 8.0 / 1e3 / took,
+            took * 1e3,
+            100.0 * received as f64 / (mebibytes * MIB) as f64,
+        );
         pair.close().await;
     }
 }

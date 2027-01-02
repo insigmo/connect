@@ -45,6 +45,11 @@
 //!
 //! The caller passes a [`PeerAddress`] around. The crate publishes one only
 //! through a [`Beacon`], and only when the caller asks for it.
+//!
+//! # The transport
+//!
+//! The endpoints, the key exchange, the relays and the congestion control are those
+//! of the crate `knocknock`. What Connect chooses there is in `transport.rs`.
 
 mod address;
 mod beacon;
@@ -56,8 +61,7 @@ mod key;
 mod media;
 mod member_link;
 mod move_endpoint;
-mod quantum;
-mod relay;
+mod transport;
 
 #[cfg(test)]
 mod frozen_tests;
@@ -83,14 +87,13 @@ pub use invite_endpoint::{
     Answer, ContactError, IncomingRequest, Introduction, InviteEndpoint, MAX_INTRODUCTION_RELAYS,
     ReceivedRequest, Stranger,
 };
-pub use iroh::RelayUrl;
 pub use key::{DeviceKey, InviteKey};
+pub use knocknock::{RelayState, iroh::RelayUrl};
 pub use media::{GRANT_LIFETIME, MAX_GRANT, MediaControl, Rates};
 pub use member_link::{MAX_GREETING_LEN, MemberLink, ReceivedLink};
 pub use move_endpoint::{
     IncomingMove, MAX_MOVE_FRAME_LEN, MoveConnection, MoveEndpoint, MoveReceiver, MoveSender,
 };
-pub use relay::RelayState;
 
 /// Protocol name sent in the TLS handshake. The number changes with every
 /// incompatible change, so that different versions refuse each other cleanly.

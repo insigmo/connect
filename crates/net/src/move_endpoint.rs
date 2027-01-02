@@ -1,9 +1,9 @@
-use std::{fmt, sync::Arc, time::Duration};
+use std::{fmt, time::Duration};
 
 use connect_core::identity::NodeId;
-use iroh::endpoint::{
-    ConnectError as IrohConnectError, ConnectOptions, QuicTransportConfig, RecvStream, SendStream,
-    VarInt,
+use knocknock::{
+    PeerConnection, PeerEndpoint,
+    iroh::endpoint::{Incoming, RecvStream, SendStream},
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -11,16 +11,13 @@ use crate::{
     BindError, CloseReason, Config, ConnectError, DeviceKey, Endpoint, MOVE_ALPN, MessageError,
     PeerAddress,
     connection::{CLOSE_DONE, CLOSE_REFUSED, read_part, write_part},
-    endpoint, key,
+    endpoint::reach,
+    key, transport,
 };
 
 /// Largest frame of a [`MoveConnection`], in bytes: a part of a file of 256 KiB and
 /// a few bytes around it.
 pub const MAX_MOVE_FRAME_LEN: usize = 256 * 1024 + 64;
-
-/// Unread data accepted from the peer. Enough for 80 MB/s in a home network and for
-/// 160 Mbit/s over a delay of 400 ms.
-const WINDOW: u32 = 8 * 1024 * 1024;
 
 /// A device that has no profile yet and waits for one.
 ///
@@ -33,9 +30,8 @@ const WINDOW: u32 = 8 * 1024 * 1024;
 /// welcome has to be found out on the [`MoveConnection`].
 #[derive(Clone)]
 pub struct MoveEndpoint {
-    inner: iroh::Endpoint,
+    inner: PeerEndpoint,
     node: NodeId,
-    has_relays: bool,
     connect_timeout: Duration,
 }
 
@@ -49,17 +45,18 @@ impl MoveEndpoint {
     pub async fn bind(key: DeviceKey, config: Config) -> Result<Self, BindError> {
         let node = key.node_id();
         let connect_timeout = config.connect_timeout;
-        let (builder, relays) = endpoint::builder(key, config, &Arc::default())?;
-        let inner = builder
-            .alpns(vec![MOVE_ALPN.to_vec()])
-            .transport_config(transport_config())
-            .bind()
-            .await
-            .map_err(|error| BindError::Network(Box::new(error)))?;
+        let quic = transport::for_a_move();
+        let inner = PeerEndpoint::bind(
+            &transport::NEW_DEVICE,
+            key.into_inner(),
+            reach(config)?,
+            Some(quic),
+        )
+        .await
+        .map_err(|error| BindError::Network(Box::new(error)))?;
         Ok(Self {
             inner,
             node,
-            has_relays: !relays.is_empty(),
             connect_timeout,
         })
     }
@@ -79,27 +76,28 @@ impl MoveEndpoint {
 
     /// See [`Endpoint::wait_for_relay`].
     pub async fn wait_for_relay(&self, limit: Duration) -> bool {
-        self.has_relays && timeout(limit, self.inner.online()).await.is_ok()
+        self.inner.wait_for_relay(limit).await
     }
 
     /// See [`Endpoint::network_changed`].
     pub async fn network_changed(&self) {
-        self.inner.network_change().await;
+        self.inner.network_changed().await;
     }
 
     /// Waits for the next connection. Returns `None` once the endpoint is closed.
     /// It can be cancelled without losing a connection.
     pub async fn receive(&self) -> Option<IncomingMove> {
-        let inner = self.inner.accept().await?;
+        let inner = self.inner.accept_incoming().await?;
         Some(IncomingMove {
             inner,
+            endpoint: self.inner.clone(),
             limit: self.connect_timeout,
         })
     }
 
     /// Closes all connections, tells the peers, and stops the endpoint.
     pub async fn close(&self) {
-        self.inner.close().await;
+        self.inner.clone().close().await;
     }
 }
 
@@ -127,15 +125,12 @@ impl Endpoint {
         &self,
         address: &PeerAddress,
     ) -> Result<MoveConnection, ConnectError> {
-        let options = ConnectOptions::new().with_transport_config(transport_config());
+        let quic = Some(transport::for_a_move());
         let connecting = async {
-            let handshake = async {
-                let connecting =
-                    self.inner
-                        .connect_with_opts(address.to_iroh(), MOVE_ALPN, options);
-                Ok::<_, IrohConnectError>(connecting.await?.await?)
-            };
-            let conn = handshake.await?;
+            let dialing = self
+                .inner
+                .connect_with(address.to_iroh(), &[MOVE_ALPN], quic);
+            let conn = dialing.await?;
             let (send, recv) = conn.open_bi().await?;
             MoveConnection::new(conn, send, recv)
         };
@@ -148,7 +143,8 @@ impl Endpoint {
 /// An incoming connection whose sender is not known yet. Dropping it refuses the
 /// connection.
 pub struct IncomingMove {
-    inner: iroh::endpoint::Incoming,
+    inner: Incoming,
+    endpoint: PeerEndpoint,
     limit: Duration,
 }
 
@@ -161,7 +157,7 @@ impl IncomingMove {
     pub async fn accept(self) -> Result<MoveConnection, ConnectError> {
         let deadline = Instant::now() + self.limit;
         let accepting = async {
-            let conn = self.inner.accept()?.await?;
+            let conn = self.endpoint.finish_accept_with(self.inner, None).await?;
             let (send, recv) = conn.accept_bi().await?;
             MoveConnection::new(conn, send, recv)
         };
@@ -180,7 +176,7 @@ impl fmt::Debug for IncomingMove {
 /// An encrypted connection between an old and a new device: frames in both
 /// directions, reliable and in order. It closes when it is dropped.
 pub struct MoveConnection {
-    inner: iroh::endpoint::Connection,
+    inner: PeerConnection,
     peer: NodeId,
     sender: MoveSender,
     receiver: MoveReceiver,
@@ -194,11 +190,11 @@ pub struct MoveReceiver(RecvStream);
 
 impl MoveConnection {
     fn new(
-        inner: iroh::endpoint::Connection,
+        inner: PeerConnection,
         send: SendStream,
         recv: RecvStream,
     ) -> Result<Self, ConnectError> {
-        let peer = key::node_id(inner.remote_id()).ok_or(ConnectError::WrongNode)?;
+        let peer = key::node_id(inner.peer()).ok_or(ConnectError::WrongNode)?;
         Ok(Self {
             inner,
             peer,
@@ -309,16 +305,4 @@ impl fmt::Debug for MoveReceiver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("MoveReceiver(..)")
     }
-}
-
-/// One stream that may use the whole connection.
-fn transport_config() -> QuicTransportConfig {
-    QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(VarInt::from_u32(1))
-        .max_concurrent_uni_streams(VarInt::from_u32(0))
-        .stream_receive_window(VarInt::from_u32(WINDOW))
-        .receive_window(VarInt::from_u32(WINDOW))
-        .send_window(u64::from(WINDOW))
-        .datagram_receive_buffer_size(None)
-        .build()
 }

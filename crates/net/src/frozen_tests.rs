@@ -22,10 +22,11 @@ use crate::{
     InviteKey, MEMBER_ALPN, MOVE_ALPN, PROVEN_ALPN, PeerAddress, Relays,
     beacon::open,
     connection::{CLOSE_DONE, CLOSE_REFUSED, write_frame},
-    endpoint::{PROOF_LABEL, protocols},
+    endpoint::PROOF_LABEL,
     file_handover::{AskWire, RECEIVED, SEND},
     invite_endpoint::{ReplyWire, RequestWire, decode, encode},
     member_link::OpeningWire,
+    transport::{DEVICE, LOCAL_SERVICE, NEW_DEVICE, STRANGERS},
 };
 
 const SOON: Duration = Duration::from_secs(10);
@@ -85,7 +86,17 @@ fn address() -> PeerAddress {
 
 #[test]
 fn the_names_of_the_protocols() {
-    assert_eq!(protocols(), [&b"connect/2"[..], b"connect/1"]);
+    // The preferred one first.
+    assert_eq!(DEVICE.alpns, [&b"connect/2"[..], b"connect/1"]);
+    assert_eq!(
+        STRANGERS.alpns,
+        [
+            &b"connect-invite/1"[..],
+            b"connect-member/1",
+            b"connect-file/1"
+        ]
+    );
+    assert_eq!(NEW_DEVICE.alpns, [b"connect-move/1"]);
     assert_eq!(ALPN, b"connect/1");
     assert_eq!(PROVEN_ALPN, b"connect/2");
     assert_eq!(INVITE_ALPN, b"connect-invite/1");
@@ -97,8 +108,7 @@ fn the_names_of_the_protocols() {
         (CLOSE_DONE.into_inner(), CLOSE_REFUSED.into_inner()),
         (0, 1)
     );
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    assert_eq!(crate::endpoint::LOCAL_SERVICE, "connect-p2p");
+    assert_eq!(LOCAL_SERVICE, "connect-p2p");
 }
 
 #[test]

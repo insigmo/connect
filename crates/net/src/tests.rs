@@ -24,7 +24,7 @@ use iroh::{
 };
 use rustls::crypto::{
     CryptoProvider,
-    ring::{self, kx_group},
+    aws_lc_rs::{self, kx_group},
 };
 use tokio::{net::UdpSocket, time::timeout};
 
@@ -65,11 +65,10 @@ fn record_for(node: NodeId) -> DeviceRecord {
 async fn start(config: Config) -> (Endpoint, DeviceRecord) {
     let key = DeviceKey::generate();
     let (profile, record) = signed(key.node_id());
-    let endpoint = Endpoint::bind_with(key, &profile, &record, config, |builder| {
-        builder.ca_tls_config(CaTlsConfig::insecure_skip_verify())
-    })
-    .await
-    .unwrap();
+    let trusted = Some(CaTlsConfig::insecure_skip_verify());
+    let endpoint = Endpoint::bind_with(key, &profile, &record, config, trusted)
+        .await
+        .unwrap();
     (endpoint, record)
 }
 
@@ -123,11 +122,10 @@ async fn raw_peer(alpn: &[u8]) -> iroh::Endpoint {
 }
 
 /// Only X25519, which a quantum computer would break.
-#[expect(deprecated, reason = "the peer of the test has no post-quantum keys")]
 pub(crate) fn classical_only() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         kx_groups: vec![kx_group::X25519],
-        ..ring::default_provider()
+        ..aws_lc_rs::default_provider()
     })
 }
 
@@ -392,17 +390,19 @@ async fn a_call_controls_the_rate_and_gives_messages_the_smaller_one() {
     let (b, _) = start_direct().await;
     let (at_a, at_b) = connect_pair(&a, &b).await;
     let granted = || {
-        let path = at_a.inner.paths().iter().next().unwrap().id();
-        let state = at_a.inner.congestion_state(path).unwrap();
+        let bare = at_a.inner.iroh().unwrap();
+        let path = bare.paths().iter().next().unwrap().id();
+        let state = bare.congestion_state(path).unwrap();
         state.metrics().pacing_rate.map(|rate| rate * 8)
     };
-    assert_eq!(granted(), None);
+    let is_usual = |rate| rate != Some(ALONE) && rate != Some(SHARED);
+    assert!(is_usual(granted()));
 
     let mut control = at_a.start_media().unwrap();
     assert!(at_a.start_media().is_none(), "one call at a time");
     timeout(SOON, async {
         // First it makes sure that no message from before is on its way.
-        while granted().is_none() {
+        while is_usual(granted()) {
             control.set_rates(RATES);
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -424,7 +424,7 @@ async fn a_call_controls_the_rate_and_gives_messages_the_smaller_one() {
     .expect("the transfer is over");
 
     drop(control);
-    assert_eq!(granted(), None);
+    assert!(is_usual(granted()));
     assert!(at_a.start_media().is_some());
     a.close().await;
     b.close().await;
@@ -806,6 +806,75 @@ async fn relay_only_traffic_is_reported_as_relayed() {
     b.close().await;
 }
 
+/// Somebody who writes an address of their own into what they hand out would learn the
+/// IP address of everyone who follows it, if a hidden device dialled it.
+#[tokio::test]
+async fn a_hidden_device_dials_no_address_that_it_is_told() {
+    let (_, url, _relay) = run_relay_server().await.unwrap();
+    let trap = std::net::UdpSocket::bind(loopback()).unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let bait = vec![trap.local_addr().unwrap()];
+    let (open, _) = start(config(Relays::Urls(vec![url.clone()]))).await;
+    let (hidden, _) = start(Config {
+        paths: Paths::RelayOnly,
+        local_discovery: true,
+        ..config(Relays::Urls(vec![url.clone()]))
+    })
+    .await;
+    assert!(open.wait_for_relay(SOON).await && hidden.wait_for_relay(SOON).await);
+    assert!(hidden.inner.inner().bound_sockets().is_empty());
+
+    let address = PeerAddress::new(open.node_id(), vec![url], bait.clone());
+    let (dialed, accepted) = tokio::join!(hidden.connect(&address), accept(&open));
+    let (at_hidden, at_open) = (dialed.unwrap(), accepted.unwrap());
+    at_hidden.send_message(b"hidden").await.unwrap();
+    assert_eq!(at_open.recv_message().await.unwrap(), b"hidden");
+    // Long enough to try every address that is known.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for conn in [&at_hidden, &at_open] {
+        assert_eq!(conn.path().unwrap().kind, PathKind::Relay);
+    }
+    let known = open
+        .inner
+        .inner()
+        .remote_info(key::endpoint_id(hidden.node_id()));
+    let known = known.await.unwrap();
+    assert!(known.addrs().all(|known| known.addr().is_relay()));
+    let caught = trap.recv_from(&mut [0; 2048]);
+    assert!(caught.is_err(), "a packet reached the trap: {caught:?}");
+
+    // The same bait catches a device that is not hidden.
+    let address = PeerAddress::new(DeviceKey::generate().node_id(), vec![], bait);
+    let _ = timeout(Duration::from_secs(1), open.connect(&address)).await;
+    assert!(trap.recv_from(&mut [0; 2048]).is_ok());
+    open.close().await;
+    hidden.close().await;
+}
+
+/// Who is asked where somebody is learns that the two know each other.
+#[tokio::test]
+async fn nobody_outside_is_asked_for_an_address() {
+    let (_, url, _relay) = run_relay_server().await.unwrap();
+    for relays in [Relays::None, Relays::Urls(vec![url])] {
+        let (endpoint, _) = start(Config {
+            local_discovery: true,
+            ..config(relays.clone())
+        })
+        .await;
+        assert!(endpoint.inner.inner().address_lookup().unwrap().is_empty());
+        assert_eq!(endpoint.inner.relays(), relays.into_urls());
+        endpoint.close().await;
+    }
+    // The parts of the transport that would do it are not even built: they need these.
+    let built = include_str!("../../../Cargo.lock");
+    for package in ["iroh-mainline-address-lookup", "k256"] {
+        assert!(
+            !built.contains(&format!("name = \"{package}\"")),
+            "{package}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_relayed_connection_becomes_direct_without_reconnecting() {
     let (_, url, _relay) = run_relay_server().await.unwrap();
@@ -947,8 +1016,11 @@ async fn time_until_a_dead_direct_path_is_left() {
     assert!(a.wait_for_relay(SOON).await && b.wait_for_relay(SOON).await);
     let front = UdpSocket::bind(loopback()).await.unwrap();
     // The two have no common address family, so this is the only direct way.
-    b.inner.add_external_addr(front.local_addr().unwrap()).await;
-    let inside = b.inner.bound_sockets()[0];
+    b.inner
+        .inner()
+        .add_external_addr(front.local_addr().unwrap())
+        .await;
+    let inside = b.inner.inner().bound_sockets()[0];
     let alive = Arc::new(AtomicBool::new(true));
     let forwarder = tokio::spawn(forward(front, inside, alive.clone()));
     let address = b.address().without_direct();

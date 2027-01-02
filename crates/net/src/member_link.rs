@@ -1,9 +1,9 @@
 use std::fmt;
 
 use connect_core::identity::{InviteAddress, InviteAddressProof, ProfileId};
-use iroh::{
-    EndpointAddr, RelayUrl,
-    endpoint::{ConnectError as IrohConnectError, ConnectOptions, SendStream, VarInt},
+use knocknock::{
+    PeerConnection,
+    iroh::{RelayUrl, endpoint::SendStream},
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedSemaphorePermit;
@@ -14,8 +14,7 @@ use crate::{
     connection::{
         CLOSE_DONE, CLOSE_REFUSED, MAX_MESSAGE_STREAMS, RECEIVE_WINDOW, read_frame, write_frame,
     },
-    invite_endpoint::{decode, encode, transport_config},
-    key,
+    invite_endpoint::{decode, encode},
 };
 
 /// Longest greeting of a [`MemberLink`], in bytes.
@@ -38,15 +37,15 @@ pub(crate) struct OpeningWire<'a> {
 /// when the last clone is dropped.
 #[derive(Clone)]
 pub struct MemberLink {
-    pub(crate) inner: iroh::endpoint::Connection,
+    pub(crate) inner: PeerConnection,
     profile: ProfileId,
 }
 
 impl MemberLink {
-    fn new(inner: iroh::endpoint::Connection, profile: ProfileId) -> Self {
+    fn new(inner: PeerConnection, profile: ProfileId) -> Self {
         // Until now the peer could send no more than its greeting.
-        inner.set_receive_window(VarInt::from_u32(RECEIVE_WINDOW));
-        inner.set_max_concurrent_uni_streams(VarInt::from_u32(MAX_MESSAGE_STREAMS));
+        inner.set_receive_window(RECEIVE_WINDOW);
+        inner.set_max_concurrent_uni_streams(MAX_MESSAGE_STREAMS);
         Self { inner, profile }
     }
 
@@ -107,7 +106,7 @@ impl fmt::Debug for MemberLink {
 /// Somebody who says to be in a group with the owner. Their profile is proven. They have
 /// been told nothing yet. If it is dropped, the peer sees a failure.
 pub struct ReceivedLink {
-    conn: iroh::endpoint::Connection,
+    conn: PeerConnection,
     send: SendStream,
     profile: ProfileId,
     address: InviteAddress,
@@ -119,7 +118,7 @@ pub struct ReceivedLink {
 impl ReceivedLink {
     /// Reads what the peer sends first.
     pub(crate) async fn read(
-        conn: iroh::endpoint::Connection,
+        conn: PeerConnection,
         endpoint: InviteEndpoint,
         permit: OwnedSemaphorePermit,
     ) -> Result<Self, ContactError> {
@@ -127,7 +126,7 @@ impl ReceivedLink {
         let bytes = read_frame(&mut recv, MAX_OPENING_LEN).await?;
         let OpeningWire { proof, greeting } = decode(&bytes)?;
         let proof = InviteAddressProof::decode(proof).map_err(ContactError::BadProof)?;
-        if proof.address().as_bytes() != conn.remote_id().as_bytes() {
+        if proof.address().as_bytes() != conn.peer().as_bytes() {
             return Err(ContactError::WrongAddress);
         }
         Ok(Self {
@@ -207,7 +206,7 @@ impl InviteEndpoint {
     ) -> Result<MemberLink, ContactError> {
         let is_known = |relay: &String| {
             let relay = relay.parse::<RelayUrl>();
-            relay.is_ok_and(|relay| self.relays.contains(&relay))
+            relay.is_ok_and(|relay| self.inner.relays().contains(&relay))
         };
         if !relays.is_empty() && !relays.iter().any(is_known) {
             return Err(ContactError::UnknownRelay);
@@ -215,18 +214,11 @@ impl InviteEndpoint {
         if proof.profile() == self.proof.profile() {
             return Err(ContactError::OwnInvite);
         }
-        let addr = EndpointAddr::new(key::invite_endpoint_id(proof.address()));
-        let addr = self
-            .relays
-            .iter()
-            .cloned()
-            .fold(addr, EndpointAddr::with_relay_url);
-        let options = ConnectOptions::new().with_transport_config(transport_config());
+        let route = self.through_own_relays(proof.address());
         let conn = self
             .within_limit(async {
-                let connecting = self.inner.connect_with_opts(addr, MEMBER_ALPN, options);
-                let handshake = async { Ok::<_, IrohConnectError>(connecting.await?.await?) };
-                Ok(handshake.await.map_err(ConnectError::from)?)
+                let connecting = self.inner.connect_with(route, &[MEMBER_ALPN], None);
+                Ok(connecting.await.map_err(ConnectError::from)?)
             })
             .await?;
         let opening = async {

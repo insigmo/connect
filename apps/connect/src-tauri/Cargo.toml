@@ -3,8 +3,8 @@ name = "connect-app"
 description = "The Connect application for computers and phones"
 version.workspace = true
 edition.workspace = true
-# As for the network crate; the plugins need more than that.
-rust-version = "1.94"
+# As for the network crate.
+rust-version = "1.97"
 license.workspace = true
 publish.workspace = true
 

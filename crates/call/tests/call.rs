@@ -115,10 +115,10 @@ impl Stretch {
     }
 }
 
-/// A steady stream of datagrams with 5% loss: what a radio link does to a call.
-/// Returns the share that QUIC never sent.
+/// A steady stream of datagrams with 20% loss: the worst that a call has to get
+/// through. Returns the share that QUIC never sent.
 async fn withheld(granted: bool) -> f64 {
-    let shape = Shape::new(50.0, 40).loss(Loss::Random(0.05));
+    let shape = Shape::new(50.0, 60).loss(Loss::Random(0.2));
     let pair = Pair::new(1, &[shape]).await;
     let mut control = granted.then(|| pair.a.start_media().unwrap());
     let before = pair.a.datagrams_sent();

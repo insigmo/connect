@@ -3,8 +3,8 @@ name = "connect-net"
 description = "Authenticated peer-to-peer connections for Connect"
 version.workspace = true
 edition.workspace = true
-# iroh needs a newer compiler than the core crate.
-rust-version = "1.91"
+# knocknock needs a newer compiler than the core crate.
+rust-version = "1.97"
 license.workspace = true
 publish.workspace = true
 
@@ -18,32 +18,23 @@ bytes = "1.11"
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 connect-core = { path = "../core" }
 getrandom = "0.4.4"
-iroh = { workspace = true, features = ["fast-apple-datapath", "portmapper", "tls-ring-ml-kem"] }
-# The default congestion control, which iroh does not export. Same version as in
-# iroh.
-noq-proto = { version = "=1.7.0", default-features = false }
+knocknock.workspace = true
 # The public hash table of BitTorrent, for finding contacts who have moved.
 n0-mainline = "0.8.1"
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
-# For the check of relay certificates. Same version as in iroh.
-# `tls12` is for filters that speak nothing newer; iroh switches it on as well.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.24"
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
-# To find out who answers in the place of a relay. Same version as in iroh.
-tokio-rustls = { version = "0.26", default-features = false }
 zeroize = "1.9.2"
 
 # Finds contacts in the local network. Computers only: a phone drops what it does
 # not expect, and iOS lets only apps with a permit of Apple ask.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-iroh-mdns-address-lookup = "=0.6.1"
+knocknock = { workspace = true, features = ["mdns"] }
 
 [dev-dependencies]
+# The very one that knocknock brings: bare QUIC on the other side, and a relay.
 iroh = { workspace = true, features = ["test-utils"] }
-# Makes certificates for false relays. Same version as in iroh.
-rcgen = "0.14"
 # To play a peer that asks for a key exchange without post-quantum protection.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }

@@ -6,10 +6,12 @@ use connect_core::{
     identity::{DeviceRecord, InviteAddress, InviteAddressProof, ProfileId},
     invite::{Invite, InviteSecret},
 };
-use iroh::{
-    EndpointAddr, RelayUrl,
-    endpoint::{
-        Builder, ConnectionError, QuicTransportConfig, RecvStream, SendStream, VarInt, presets,
+use knocknock::{
+    Paths, PeerConnection, PeerEndpoint, Reach,
+    iroh::{
+        EndpointAddr, RelayUrl,
+        endpoint::{ConnectionError, Incoming, RecvStream, SendStream},
+        tls::CaTlsConfig,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -22,12 +24,8 @@ use zeroize::Zeroizing;
 use crate::{
     BindError, CloseReason, ConnectError, FILE_ALPN, FileAsk, INVITE_ALPN, InviteKey, MEMBER_ALPN,
     MessageError, PeerAddress, ReceivedLink, Relays,
-    connection::{
-        CLOSE_DONE, CLOSE_REFUSED, RECEIVE_WINDOW, read_frame, read_part, write_frame, write_part,
-    },
-    endpoint::relay_only,
-    key,
-    quantum::PostQuantumOnly,
+    connection::{CLOSE_DONE, CLOSE_REFUSED, read_frame, read_part, write_frame, write_part},
+    key, transport,
 };
 
 /// Most relays named in an [`Introduction`].
@@ -40,9 +38,6 @@ const MAX_RELAY_URL_LEN: usize = 255;
 const MAX_REQUEST_LEN: usize = 512;
 /// Above a device record and the largest allowed list of relays.
 const MAX_INTRODUCTION_LEN: usize = 1536;
-
-/// Unread data accepted from a stranger. Every message fits.
-const WINDOW: u32 = 4096;
 
 /// Why a contact request could not be made, received or answered.
 ///
@@ -225,9 +220,8 @@ pub(crate) enum ReplyWire {
 ///   the invite address to the device.
 #[derive(Clone)]
 pub struct InviteEndpoint {
-    pub(crate) inner: iroh::Endpoint,
+    pub(crate) inner: PeerEndpoint,
     pub(crate) proof: InviteAddressProof,
-    pub(crate) relays: Vec<RelayUrl>,
     step_limit: Duration,
     strangers: Arc<Semaphore>,
 }
@@ -250,43 +244,33 @@ impl InviteEndpoint {
         relays: Relays,
         step_limit: Duration,
     ) -> Result<Self, BindError> {
-        Self::bind_with(key, proof, relays, step_limit, |builder| builder).await
+        Self::bind_with(key, proof, relays, step_limit, None).await
     }
 
-    /// `adjust` lets tests trust the certificate of a local relay.
+    /// `trusted` lets tests trust the certificate of a local relay.
     pub(crate) async fn bind_with(
         key: InviteKey,
         proof: &InviteAddressProof,
         relays: Relays,
         step_limit: Duration,
-        adjust: impl FnOnce(Builder) -> Builder,
+        trusted: Option<CaTlsConfig>,
     ) -> Result<Self, BindError> {
         if proof.address() != key.address() {
             return Err(BindError::WrongProof);
         }
-        let relay_mode = relays.into_mode();
-        let relays: Vec<RelayUrl> = relay_mode.relay_map().urls();
-        if relays.is_empty() {
+        let mut reach = Reach::new(relays.into_urls());
+        if reach.relays.is_empty() {
             return Err(BindError::NoRelays);
         }
-        let builder = iroh::Endpoint::builder(presets::Minimal)
-            .secret_key(key.into_inner())
-            .alpns(vec![
-                INVITE_ALPN.to_vec(),
-                MEMBER_ALPN.to_vec(),
-                FILE_ALPN.to_vec(),
-            ])
-            .relay_mode(relay_mode)
-            .hooks(PostQuantumOnly)
-            .transport_config(transport_config());
-        let inner = adjust(relay_only(builder))
-            .bind()
+        reach.paths = Paths::RelayOnly;
+        reach.relay_certificates = trusted;
+        let quic = transport::for_strangers();
+        let inner = PeerEndpoint::bind(&transport::STRANGERS, key.into_inner(), reach, Some(quic))
             .await
             .map_err(|error| BindError::Network(Box::new(error)))?;
         Ok(Self {
             inner,
             proof: proof.clone(),
-            relays,
             step_limit,
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
         })
@@ -308,13 +292,13 @@ impl InviteEndpoint {
 
     /// See [`Endpoint::network_changed`](crate::Endpoint::network_changed).
     pub async fn network_changed(&self) {
-        self.inner.network_change().await;
+        self.inner.network_changed().await;
     }
 
     /// Waits until strangers can reach this endpoint. Returns `false` if that did
     /// not happen within `limit`.
     pub async fn wait_for_relay(&self, limit: Duration) -> bool {
-        timeout(limit, self.inner.online()).await.is_ok()
+        self.inner.wait_for_relay(limit).await
     }
 
     /// Asks the issuer of `invite` to become a contact, or asks again for the
@@ -355,7 +339,8 @@ impl InviteEndpoint {
         }
         let conn = self
             .within_limit(async {
-                let connecting = self.inner.connect(self.route_to(invite)?, INVITE_ALPN);
+                let route = self.route_to(invite)?;
+                let connecting = self.inner.connect_with(route, &[INVITE_ALPN], None);
                 Ok(connecting.await.map_err(ConnectError::from)?)
             })
             .await?;
@@ -375,18 +360,23 @@ impl InviteEndpoint {
     pub(crate) fn route_to(&self, invite: &Invite) -> Result<EndpointAddr, ContactError> {
         if let Some(hint) = invite.relay_hint() {
             let url: RelayUrl = hint.parse().map_err(|_| ContactError::UnknownRelay)?;
-            if !self.relays.contains(&url) {
+            if !self.inner.relays().contains(&url) {
                 return Err(ContactError::UnknownRelay);
             }
         }
-        let addr = EndpointAddr::new(key::invite_endpoint_id(invite.address()));
-        let relays = self.relays.iter().cloned();
-        Ok(relays.fold(addr, EndpointAddr::with_relay_url))
+        Ok(self.through_own_relays(invite.address()))
+    }
+
+    /// Where somebody is who is at one of the relays of this device.
+    pub(crate) fn through_own_relays(&self, address: InviteAddress) -> EndpointAddr {
+        let addr = EndpointAddr::new(key::invite_endpoint_id(address));
+        let relays = self.inner.relays().iter().cloned();
+        relays.fold(addr, EndpointAddr::with_relay_url)
     }
 
     async fn exchange(
         &self,
-        conn: &iroh::endpoint::Connection,
+        conn: &PeerConnection,
         invite: &Invite,
         name: &str,
         introduction: &Introduction,
@@ -426,7 +416,7 @@ impl InviteEndpoint {
     /// cancelled without losing a connection.
     pub async fn receive(&self) -> Option<IncomingRequest> {
         let permit = self.strangers.clone().acquire_owned().await.ok()?;
-        let inner = self.inner.accept().await?;
+        let inner = self.inner.accept_incoming().await?;
         Some(IncomingRequest {
             inner,
             endpoint: self.clone(),
@@ -437,7 +427,7 @@ impl InviteEndpoint {
     /// Closes all connections, tells the peers, and stops the endpoint. Takes a
     /// few seconds at most when a peer does not respond.
     pub async fn close(&self) {
-        self.inner.close().await;
+        self.inner.clone().close().await;
     }
 
     pub(crate) async fn within_limit<T>(
@@ -461,7 +451,7 @@ impl fmt::Debug for InviteEndpoint {
 /// A stranger whose request has not been read yet. Dropping it refuses the
 /// connection.
 pub struct IncomingRequest {
-    inner: iroh::endpoint::Incoming,
+    inner: Incoming,
     endpoint: InviteEndpoint,
     permit: OwnedSemaphorePermit,
 }
@@ -488,7 +478,10 @@ impl IncomingRequest {
     pub async fn meet(self) -> Result<Stranger, ContactError> {
         let endpoint = self.endpoint;
         let conn = endpoint
-            .within_limit(async { Ok(self.inner.accept()?.await.map_err(ConnectError::from)?) })
+            .within_limit(async {
+                let accepting = endpoint.inner.finish_accept_with(self.inner, None);
+                Ok(accepting.await.map_err(ConnectError::from)?)
+            })
             .await?;
         if conn.alpn() == MEMBER_ALPN {
             let reading = ReceivedLink::read(conn.clone(), endpoint.clone(), self.permit);
@@ -511,7 +504,7 @@ impl IncomingRequest {
     }
 
     async fn read_request(
-        conn: iroh::endpoint::Connection,
+        conn: PeerConnection,
         endpoint: InviteEndpoint,
         permit: OwnedSemaphorePermit,
     ) -> Result<ReceivedRequest, ContactError> {
@@ -522,7 +515,7 @@ impl IncomingRequest {
                 let request: RequestWire = decode(&bytes)?;
                 let proof =
                     InviteAddressProof::decode(request.proof).map_err(ContactError::BadProof)?;
-                if proof.address().as_bytes() != conn.remote_id().as_bytes() {
+                if proof.address().as_bytes() != conn.peer().as_bytes() {
                     return Err(ContactError::WrongAddress);
                 }
                 if !is_valid_name(request.name) {
@@ -565,7 +558,7 @@ impl fmt::Debug for IncomingRequest {
 /// [`wait`](Self::wait) or [`approve`](Self::approve). Do not keep it while the
 /// user decides. If it is dropped, the peer sees a failure and may try again.
 pub struct ReceivedRequest {
-    conn: iroh::endpoint::Connection,
+    conn: PeerConnection,
     send: SendStream,
     recv: RecvStream,
     profile: ProfileId,
@@ -663,17 +656,4 @@ pub(crate) fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, Conta
         Ok((message, [])) => Ok(message),
         _ => Err(ContactError::Malformed),
     }
-}
-
-/// One small stream and nothing else. More is allowed only after somebody was let in, see
-/// [`MemberLink`](crate::MemberLink).
-pub(crate) fn transport_config() -> QuicTransportConfig {
-    QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(VarInt::from_u32(1))
-        .max_concurrent_uni_streams(VarInt::from_u32(0))
-        .receive_window(VarInt::from_u32(WINDOW))
-        // What this device sends is its own decision.
-        .send_window(u64::from(RECEIVE_WINDOW))
-        .datagram_receive_buffer_size(None)
-        .build()
 }

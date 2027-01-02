@@ -227,6 +227,21 @@ impl Pair {
         }
     }
 
+    /// Connects over a path that was like this from the beginning.
+    pub async fn over(seed: u64, shape: Shape) -> Self {
+        let dialer = endpoint((Ipv4Addr::LOCALHOST, 0).into(), Relays::None).await;
+        let listener = endpoint((Ipv6Addr::LOCALHOST, 0).into(), Relays::None).await;
+        let path = Path::new(listener.address().direct()[0], shape, shape, seed * 100);
+        let address = PeerAddress::new(listener.node_id(), vec![], vec![path.entrance]);
+        let [a, b] = join(&dialer, &listener, &address).await;
+        Self {
+            a,
+            b,
+            paths: vec![path],
+            endpoints: [dialer, listener],
+        }
+    }
+
     /// Connects on this computer, with nothing in between.
     pub async fn direct() -> Self {
         let dialer = endpoint((Ipv4Addr::LOCALHOST, 0).into(), Relays::None).await;

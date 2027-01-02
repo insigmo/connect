@@ -5,26 +5,25 @@ use connect_core::{
     identity::{DeviceRecord, NodeId, ProfileId, ProfileKey},
     quantum::{End, QuantumId, QuantumKey, QuantumProof},
 };
-use iroh::{
-    RelayMode, RelayUrl,
-    endpoint::{
-        Builder, ConnectError as IrohConnectError, ConnectOptions, ConnectingError,
-        ConnectionError, PortmapperConfig, QuicTransportConfig, RecvStream, SendStream, VarInt,
-        presets,
+use knocknock::{
+    DialError, PeerConnection, PeerEndpoint, Reach, RelayState,
+    iroh::{
+        RelayMode, RelayUrl,
+        endpoint::{ConnectionError, Incoming as QuicIncoming, RecvStream, SendStream},
+        tls::CaTlsConfig,
     },
 };
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
-    time::{Instant, timeout, timeout_at},
+    time::{Instant, timeout_at},
 };
 
 use crate::{
-    ALPN, CloseReason, Connection, DeviceKey, MessageError, PROVEN_ALPN, PeerAddress,
-    connection::{self, CLOSE_REFUSED, read_frame, read_part, write_frame, write_part},
+    CloseReason, Connection, DeviceKey, MessageError, PROVEN_ALPN, PeerAddress,
+    connection::{CLOSE_REFUSED, read_frame, read_part, write_frame, write_part},
     key,
-    media::{CallAwareFactory, Shared},
-    quantum::PostQuantumOnly,
-    relay::{Refusals, RelayState, knock, watched_check},
+    media::Shared,
+    transport,
 };
 
 /// Incoming connections that may be in the handshake at the same time.
@@ -40,10 +39,6 @@ const MAX_PROOF_LEN: usize = 5300;
 /// What the two ends of a connection derive their shared secret for proofs with.
 pub(crate) const PROOF_LABEL: &[u8] = b"connect/quantum-proof";
 
-/// Tells the app in a local network from other programs that use iroh.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(crate) const LOCAL_SERVICE: &str = "connect-p2p";
-
 /// Which relay servers to use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Relays {
@@ -58,64 +53,31 @@ pub enum Relays {
 }
 
 impl Relays {
-    pub(crate) fn into_mode(self) -> RelayMode {
-        match self {
+    /// Each once.
+    pub(crate) fn into_urls(self) -> Vec<RelayUrl> {
+        let mode = match self {
             Self::None => RelayMode::Disabled,
             Self::Urls(urls) => RelayMode::custom(urls),
             Self::PublicForDevelopment => RelayMode::Default,
-        }
+        };
+        mode.relay_map().urls()
     }
 }
 
-/// Without IP transports iroh opens no UDP socket, and it neither looks for this
-/// device's IP addresses nor has any to offer to a peer.
-pub(crate) fn relay_only(builder: Builder) -> Builder {
-    builder
-        .clear_ip_transports()
-        .portmapper_config(PortmapperConfig::Disabled)
-}
-
-/// What every endpoint at the address of a device has in common, and its relays.
-/// Protocols and the transport are up to the caller.
-pub(crate) fn builder(
-    key: DeviceKey,
-    config: Config,
-    refusals: &Arc<Refusals>,
-) -> Result<(Builder, Vec<RelayUrl>), BindError> {
-    let relay_mode = config.relays.into_mode();
-    let relays: Vec<RelayUrl> = relay_mode.relay_map().urls();
-    let mut builder = iroh::Endpoint::builder(presets::Minimal)
-        .secret_key(key.into_inner())
-        .relay_mode(relay_mode)
-        .hooks(PostQuantumOnly)
-        .ca_tls_config(watched_check(refusals));
-    // Never where the address is to be hidden, and not for a test on one computer.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if config.local_discovery
-        && config.paths == Paths::DirectOrRelay
-        && (config.bind.is_empty() || !config.bind.iter().all(|addr| addr.ip().is_loopback()))
-    {
-        builder = builder.address_lookup(
-            iroh_mdns_address_lookup::MdnsAddressLookup::builder().service_name(LOCAL_SERVICE),
-        );
+/// How an endpoint at the address of a device is reached.
+pub(crate) fn reach(config: Config) -> Result<Reach, BindError> {
+    let mut reach = Reach::new(config.relays.into_urls());
+    reach.paths = match config.paths {
+        Paths::DirectOrRelay => knocknock::Paths::DirectOrRelay,
+        Paths::RelayOnly if reach.relays.is_empty() => return Err(BindError::NoRelays),
+        Paths::RelayOnly => knocknock::Paths::RelayOnly,
+    };
+    reach.bind = config.bind;
+    // Ignored where the address is to be hidden, and for a test on one computer.
+    if config.local_discovery && cfg!(not(any(target_os = "android", target_os = "ios"))) {
+        reach.local_discovery = Some(transport::LOCAL_SERVICE);
     }
-    if config.paths == Paths::RelayOnly {
-        if relays.is_empty() {
-            return Err(BindError::NoRelays);
-        }
-        builder = relay_only(builder);
-    } else if !config.bind.is_empty() {
-        if config.bind.iter().all(|addr| addr.ip().is_loopback()) {
-            builder = builder.portmapper_config(PortmapperConfig::Disabled);
-        }
-        builder = builder.clear_ip_transports();
-        for addr in config.bind {
-            builder = builder
-                .bind_addr(addr)
-                .map_err(|error| BindError::Network(Box::new(error)))?;
-        }
-    }
-    Ok((builder, relays))
+    Ok(reach)
 }
 
 /// Which paths a connection may take.
@@ -238,22 +200,12 @@ impl From<ConnectionError> for ConnectError {
     }
 }
 
-impl From<ConnectingError> for ConnectError {
-    fn from(error: ConnectingError) -> Self {
+impl From<DialError> for ConnectError {
+    fn from(error: DialError) -> Self {
         match error {
-            ConnectingError::ConnectionError { source, .. } => source.into(),
-            // By the only hook there is, `PostQuantumOnly`.
-            ConnectingError::LocallyRejected { .. } => Self::NotPostQuantum,
-            other => Self::Unreachable(Box::new(other)),
-        }
-    }
-}
-
-impl From<IrohConnectError> for ConnectError {
-    fn from(error: IrohConnectError) -> Self {
-        match error {
-            IrohConnectError::Connecting { source, .. } => source.into(),
-            IrohConnectError::Connection { source, .. } => source.into(),
+            DialError::NotPostQuantum => Self::NotPostQuantum,
+            DialError::Lost(reason) => reason.into(),
+            DialError::Unreachable(reason) => Self::Unreachable(reason),
             other => Self::Unreachable(Box::new(other)),
         }
     }
@@ -265,11 +217,9 @@ impl From<IrohConnectError> for ConnectError {
 /// notice only after a timeout that the device is gone.
 #[derive(Clone)]
 pub struct Endpoint {
-    pub(crate) inner: iroh::Endpoint,
+    pub(crate) inner: PeerEndpoint,
     node: NodeId,
     credentials: Arc<Credentials>,
-    relays: Arc<[RelayUrl]>,
-    refusals: Arc<Refusals>,
     pub(crate) connect_timeout: Duration,
     handshakes: Arc<Semaphore>,
 }
@@ -291,29 +241,26 @@ impl Endpoint {
         record: &DeviceRecord,
         config: Config,
     ) -> Result<Self, BindError> {
-        Self::bind_with(key, profile, record, config, |builder| builder).await
+        Self::bind_with(key, profile, record, config, None).await
     }
 
-    /// `adjust` lets tests trust the certificate of a local relay.
+    /// `trusted` lets tests trust the certificate of a local relay.
     pub(crate) async fn bind_with(
         key: DeviceKey,
         profile: &ProfileKey,
         record: &DeviceRecord,
         config: Config,
-        adjust: impl FnOnce(Builder) -> Builder,
+        trusted: Option<CaTlsConfig>,
     ) -> Result<Self, BindError> {
         let node = key.node_id();
         if record.node() != node || record.profile() != profile.public() {
             return Err(BindError::WrongRecord);
         }
         let connect_timeout = config.connect_timeout;
-        let refusals = Arc::new(Refusals::default());
-        let (builder, relays) = builder(key, config, &refusals)?;
-        let builder = builder
-            .alpns(protocols())
-            .transport_config(transport_config(&Arc::default()));
-        let inner = adjust(builder)
-            .bind()
+        let mut reach = reach(config)?;
+        reach.relay_certificates = trusted;
+        let quic = transport::with_call(&Arc::default());
+        let inner = PeerEndpoint::bind(&transport::DEVICE, key.into_inner(), reach, Some(quic))
             .await
             .map_err(|error| BindError::Network(Box::new(error)))?;
 
@@ -325,8 +272,6 @@ impl Endpoint {
                 profile: profile.public(),
                 quantum: profile.quantum(),
             }),
-            relays: relays.into(),
-            refusals,
             connect_timeout,
             handshakes: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
         })
@@ -348,27 +293,21 @@ impl Endpoint {
     /// Waits until the device can be reached through a relay. Returns `false` if
     /// that did not happen within `limit`, and at once if no relays are set.
     pub async fn wait_for_relay(&self, limit: Duration) -> bool {
-        !self.relays.is_empty() && timeout(limit, self.inner.online()).await.is_ok()
+        self.inner.wait_for_relay(limit).await
     }
 
     /// To be called when the device may have another network or other addresses.
     /// Computers notice that by themselves, Android tells only its apps. A call
     /// without a change does no harm.
     pub async fn network_changed(&self) {
-        self.inner.network_change().await;
+        self.inner.network_changed().await;
     }
 
     /// What is known about the relays now. Useful after
     /// [`wait_for_relay`](Self::wait_for_relay) failed, to tell the user why.
     #[must_use]
     pub fn relay_state(&self) -> RelayState {
-        if self.relays.is_empty() {
-            RelayState::NotConfigured
-        } else if self.inner.addr().relay_urls().next().is_some() {
-            RelayState::Connected
-        } else {
-            self.refusals.state()
-        }
+        self.inner.relay_state()
     }
 
     /// Like [`relay_state`](Self::relay_state), but looks closer if no relay has
@@ -378,13 +317,7 @@ impl Endpoint {
     /// Call it once after [`wait_for_relay`](Self::wait_for_relay) failed, not in
     /// a loop. It never makes a relay usable.
     pub async fn diagnose_relay(&self) -> RelayState {
-        let state = self.relay_state();
-        let (RelayState::NoAnswer, Some(relay)) = (state, self.relays.first()) else {
-            return state;
-        };
-        // The check of certificates in it reports to `refusals`.
-        knock(relay, self.inner.tls_config().clone()).await;
-        self.relay_state()
+        self.inner.diagnose_relay().await
     }
 
     /// Connects to a device and exchanges device records with it.
@@ -400,14 +333,11 @@ impl Endpoint {
     pub async fn connect(&self, address: &PeerAddress) -> Result<Connection, ConnectError> {
         let deadline = Instant::now() + self.connect_timeout;
         let media = Arc::default();
-        let options = ConnectOptions::new().with_transport_config(transport_config(&media));
-        let options = options.with_additional_alpns(vec![ALPN.to_vec()]);
-        let connecting = async {
-            let connecting = self
-                .inner
-                .connect_with_opts(address.to_iroh(), PROVEN_ALPN, options);
-            Ok::<_, IrohConnectError>(connecting.await?.await?)
-        };
+        let connecting = self.inner.connect_with(
+            address.to_iroh(),
+            transport::DEVICE.alpns,
+            Some(transport::with_call(&media)),
+        );
         let conn = timeout_at(deadline, connecting)
             .await
             .map_err(|_| ConnectError::Timeout)??;
@@ -423,7 +353,7 @@ impl Endpoint {
     /// cancelled without losing a connection.
     pub async fn accept(&self) -> Option<Incoming> {
         let permit = self.handshakes.clone().acquire_owned().await.ok()?;
-        let inner = self.inner.accept().await?;
+        let inner = self.inner.accept_incoming().await?;
         Some(Incoming {
             inner,
             endpoint: self.clone(),
@@ -434,12 +364,12 @@ impl Endpoint {
     /// Closes all connections, tells the peers, and stops the endpoint. Takes a
     /// few seconds at most when a peer does not respond.
     pub async fn close(&self) {
-        self.inner.close().await;
+        self.inner.clone().close().await;
     }
 
     async fn authenticate(
         &self,
-        conn: iroh::endpoint::Connection,
+        conn: PeerConnection,
         media: Arc<Shared>,
         deadline: Instant,
         end: End,
@@ -468,7 +398,7 @@ impl fmt::Debug for Endpoint {
 /// An incoming connection whose sender is not known yet. Dropping it refuses the
 /// connection.
 pub struct Incoming {
-    inner: iroh::endpoint::Incoming,
+    inner: QuicIncoming,
     endpoint: Endpoint,
     _permit: OwnedSemaphorePermit,
 }
@@ -488,11 +418,10 @@ impl Incoming {
     pub async fn accept(self) -> Result<Connection, ConnectError> {
         let deadline = Instant::now() + self.endpoint.connect_timeout;
         let media = Arc::default();
-        let config = (self.endpoint.inner)
-            .create_server_config_builder(protocols())
-            .set_transport_config(transport_config(&media))
-            .build();
-        let accepting = self.inner.accept_with(Arc::new(config))?;
+        let accepting = self
+            .endpoint
+            .inner
+            .finish_accept_with(self.inner, Some(transport::with_call(&media)));
         let conn = timeout_at(deadline, accepting)
             .await
             .map_err(|_| ConnectError::Timeout)??;
@@ -508,11 +437,6 @@ impl fmt::Debug for Incoming {
     }
 }
 
-/// The protocols this device accepts, the preferred one first.
-pub(crate) fn protocols() -> Vec<Vec<u8>> {
-    vec![PROVEN_ALPN.to_vec(), ALPN.to_vec()]
-}
-
 /// What a device shows to a peer.
 struct Credentials {
     /// The encoded device record.
@@ -525,7 +449,7 @@ struct Credentials {
 /// answers with its own on the same stream. With [`PROVEN_ALPN`] each record is
 /// followed by a proof of the second key.
 async fn exchange_records(
-    conn: &iroh::endpoint::Connection,
+    conn: &PeerConnection,
     own: &Arc<Credentials>,
     end: End,
 ) -> Result<(DeviceRecord, Option<QuantumId>), ConnectError> {
@@ -567,7 +491,7 @@ async fn aside<T: Send + 'static>(
 }
 
 /// A secret that only the two ends of this connection have.
-fn channel_binding(conn: &iroh::endpoint::Connection) -> Result<[u8; 32], ConnectError> {
+fn channel_binding(conn: &PeerConnection) -> Result<[u8; 32], ConnectError> {
     let mut binding = [0; 32];
     conn.export_keying_material(&mut binding, PROOF_LABEL, b"")
         .map_err(|_| ConnectError::BadProof)?;
@@ -591,7 +515,7 @@ async fn write_credentials(
 /// Reads the record of the peer, which is at the end `peer` of the connection,
 /// and its proof if there is a `binding` for one.
 async fn read_credentials(
-    conn: &iroh::endpoint::Connection,
+    conn: &PeerConnection,
     recv: &mut RecvStream,
     binding: Option<[u8; 32]>,
     peer: End,
@@ -610,30 +534,11 @@ async fn read_credentials(
     Ok((record, Some(proven)))
 }
 
-fn check_record(
-    conn: &iroh::endpoint::Connection,
-    bytes: &[u8],
-) -> Result<DeviceRecord, ConnectError> {
+fn check_record(conn: &PeerConnection, bytes: &[u8]) -> Result<DeviceRecord, ConnectError> {
     let record = DeviceRecord::decode(bytes)?;
-    if key::node_id(conn.remote_id()) == Some(record.node()) {
+    if key::node_id(conn.peer()) == Some(record.node()) {
         Ok(record)
     } else {
         Err(ConnectError::WrongNode)
     }
-}
-
-/// Limits what a peer can make this device hold in memory. Message streams are
-/// allowed only after authentication, see [`Connection::new`].
-///
-/// Each connection has its own configuration, because `media` belongs to it.
-fn transport_config(media: &Arc<Shared>) -> QuicTransportConfig {
-    QuicTransportConfig::builder()
-        .congestion_controller_factory(Arc::new(CallAwareFactory(media.clone())))
-        .max_concurrent_bidi_streams(VarInt::from_u32(1))
-        .max_concurrent_uni_streams(VarInt::from_u32(0))
-        .receive_window(VarInt::from_u32(connection::RECEIVE_WINDOW))
-        .send_window(u64::from(connection::RECEIVE_WINDOW))
-        .datagram_receive_buffer_size(Some(connection::DATAGRAM_BUFFER))
-        .datagram_send_buffer_size(connection::DATAGRAM_BUFFER)
-        .build()
 }

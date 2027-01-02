@@ -13,7 +13,10 @@
 use std::{fmt, time::Duration};
 
 use connect_core::invite::{Invite, InviteSecret};
-use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
+use knocknock::{
+    PeerConnection,
+    iroh::endpoint::{RecvStream, SendStream},
+};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::OwnedSemaphorePermit, time::timeout};
 use zeroize::Zeroizing;
@@ -82,12 +85,13 @@ impl InviteEndpoint {
         }
         let conn = self
             .within_limit(async {
-                let connecting = self.inner.connect(self.route_to(invite)?, FILE_ALPN);
+                let route = self.route_to(invite)?;
+                let connecting = self.inner.connect_with(route, &[FILE_ALPN], None);
                 Ok(connecting.await.map_err(ConnectError::from)?)
             })
             .await?;
         // Strangers may send little to this device; this one was asked for a file.
-        conn.set_receive_window(VarInt::from_u32(RECEIVE_WINDOW));
+        conn.set_receive_window(RECEIVE_WINDOW);
         let (mut send, mut recv) = conn.open_bi().await?;
         let header: FileHeader = self
             .within_limit(async {
@@ -116,7 +120,7 @@ impl InviteEndpoint {
 /// A file that is coming from a stranger.
 pub struct FileDownload {
     endpoint: InviteEndpoint,
-    conn: Connection,
+    conn: PeerConnection,
     send: SendStream,
     recv: RecvStream,
     header: FileHeader,
@@ -193,7 +197,7 @@ impl fmt::Debug for FileDownload {
 /// A stranger who shows a code and wants its file. Dropping it refuses them.
 pub struct FileAsk {
     endpoint: InviteEndpoint,
-    conn: Connection,
+    conn: PeerConnection,
     send: SendStream,
     recv: RecvStream,
     secret: InviteSecret,
@@ -202,7 +206,7 @@ pub struct FileAsk {
 
 impl FileAsk {
     pub(crate) async fn read(
-        conn: Connection,
+        conn: PeerConnection,
         endpoint: InviteEndpoint,
         permit: OwnedSemaphorePermit,
     ) -> Result<Self, ContactError> {

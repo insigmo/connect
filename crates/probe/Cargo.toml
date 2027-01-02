@@ -3,8 +3,8 @@ name = "connect-probe"
 description = "Measures a peer-to-peer connection between two devices"
 version.workspace = true
 edition.workspace = true
-# iroh needs a newer compiler than the core crate.
-rust-version = "1.91"
+# The network crate needs a newer compiler than the core crate.
+rust-version = "1.97"
 license.workspace = true
 publish.workspace = true
 

@@ -10,7 +10,10 @@ license = "MPL-2.0"
 publish = false
 
 [workspace.dependencies]
-# Pinned exactly, so that measurements do not change by themselves.
+# The transport, and with it iroh at an exact version, so that measurements do not
+# change by themselves. Without its default features it has no servers of its own.
+knocknock = { git = "https://github.com/insigmo/knocknock", tag = "v0.3.0", default-features = false }
+# Only for tests, which want to speak with it directly. Same version as in knocknock.
 iroh = { version = "=1.7.0", default-features = false }
 tokio = "1.44"
 
